@@ -36,7 +36,7 @@ session)
     while IFS= read -r -d '' file; do
         relative=${file#"$work/session"}
         # Sessions seed their own configuration on login; no tmpfiles preset.
-        [[ $relative != /usr/lib/tmpfiles.d/aqueous.conf ]] || continue
+        [[ $relative != /usr/lib/user-tmpfiles.d/aqueous.conf ]] || continue
         target=$(printf '%s' "$relative" | transform)
         case $relative in
             */wallpapers/*) copy "$file" "$target";;

@@ -44,7 +44,7 @@
         "usr/share/xdg-desktop-portal/aqueous-portals.conf",
         "usr/lib/systemd/user/aqueous-session.target",
         "usr/lib/systemd/user/aqueous-shell-failed.service",
-        "usr/lib/tmpfiles.d/aqueous.conf",
+        "usr/lib/user-tmpfiles.d/aqueous.conf",
         "usr/share/aqueous/wm.toml",
         "usr/share/aqueous/outputs.toml",
         "usr/share/aqueous/input.toml",
