@@ -1,0 +1,134 @@
+drm: retire destroyed page-flips and skip stale events
+
+nvidia-drm delivers late and duplicate page-flip events: a rejected commit
+can still event afterwards, and a successful commit can be evented twice
+during a rapid multi-output commit burst (modeset, rejected overlay commit,
+composition recovery). wlroots frees a page_flip as soon as its event drives
+connectors_len to 0 (or on commit failure), so a second event for the same
+flip calls drm_page_flip_destroy on freed memory whose address has often
+been reused by a later commit, and wl_list_remove faults (GPF/SIGSEGV).
+The plain atomic backend rarely rejects or duplicates commits and a single
+steady SDR output rarely opens the window, which is why overlay planes
+appeared stable on single-output setups.
+
+Keep destroyed page_flips allocated for a grace period instead of freeing
+them immediately: move them to a retired list (purged once 256 newer flips
+have retired, far longer than the few-frame window in which stale events
+arrive). Because retired flips stay allocated, their addresses are not
+reused underneath a pending event, and handle_page_flip can safely test
+whether an incoming event's flip is still in the live list and skip it if
+not. This absorbs both late events for rejected commits and duplicate
+events for successful ones, on any driver, without changing commit
+behaviour. Backend teardown frees the retired list.
+
+
+diff --git a/backend/drm/backend.c b/backend/drm/backend.c
+index 117295cf..e379fadb 100644
+
+diff --git a/backend/drm/backend.c b/backend/drm/backend.c
+index 117295cf..e379fadb 100644
+--- a/backend/drm/backend.c
++++ b/backend/drm/backend.c
+@@ -49,6 +49,10 @@ static void backend_destroy(struct wlr_backend *backend) {
+ 	wl_list_for_each_safe(page_flip, page_flip_tmp, &drm->page_flips, link) {
+ 		drm_page_flip_destroy(page_flip);
+ 	}
++	wl_list_for_each_safe(page_flip, page_flip_tmp, &drm->retired_page_flips, link) {
++		wl_list_remove(&page_flip->link);
++		free(page_flip);
++	}
+ 
+ 	wlr_backend_finish(backend);
+ 
+@@ -244,6 +248,8 @@ struct wlr_backend *wlr_drm_backend_create(struct wlr_session *session,
+ 	wl_list_init(&drm->fbs);
+ 	wl_list_init(&drm->connectors);
+ 	wl_list_init(&drm->page_flips);
++	wl_list_init(&drm->retired_page_flips);
++	drm->retired_page_flip_count = 0;
+ 
+ 	drm->dev = dev;
+ 	drm->fd = dev->fd;
+diff --git a/backend/drm/drm.c b/backend/drm/drm.c
+index 4defca53..2d4307c8 100644
+--- a/backend/drm/drm.c
++++ b/backend/drm/drm.c
+@@ -577,7 +577,33 @@ void drm_page_flip_destroy(struct wlr_drm_page_flip *page_flip) {
+ 
+ 	wl_list_remove(&page_flip->link);
+ 	free(page_flip->connectors);
+-	free(page_flip);
++	page_flip->connectors = NULL;
++
++	// Retire instead of free: nvidia-drm can deliver a late or duplicate event
++	// for a flip already destroyed. Keep the allocation so handle_page_flip can
++	// recognise the event as stale (flip absent from the live list) without a
++	// use-after-free, and so the address is not reused underneath a pending
++	// event. Retired flips are purged once enough newer flips have retired.
++	struct wlr_drm_backend *drm = page_flip->backend;
++	wl_list_insert(&drm->retired_page_flips, &page_flip->link);
++	drm->retired_page_flip_count++;
++	while (drm->retired_page_flip_count > 256) {
++		struct wlr_drm_page_flip *old =
++			wl_container_of(drm->retired_page_flips.prev, old, link);
++		wl_list_remove(&old->link);
++		free(old);
++		drm->retired_page_flip_count--;
++	}
++}
++
++static bool drm_page_flip_is_live(struct wlr_drm_page_flip *page_flip) {
++	struct wlr_drm_page_flip *f;
++	wl_list_for_each(f, &page_flip->backend->page_flips, link) {
++		if (f == page_flip) {
++			return true;
++		}
++	}
++	return false;
+ }
+ 
+ static struct wlr_drm_page_flip *drm_page_flip_create(struct wlr_drm_backend *drm,
+@@ -600,6 +626,7 @@ static struct wlr_drm_page_flip *drm_page_flip_create(struct wlr_drm_backend *dr
+ 			.crtc_id = conn->crtc->id,
+ 		};
+ 	}
++	page_flip->backend = drm;
+ 	wl_list_insert(&drm->page_flips, &page_flip->link);
+ 	return page_flip;
+ }
+@@ -2402,6 +2429,12 @@ static void handle_page_flip(int fd, unsigned seq,
+ 		unsigned tv_sec, unsigned tv_usec, unsigned crtc_id, void *data) {
+ 	struct wlr_drm_page_flip *page_flip = data;
+ 
++	// Skip late/duplicate events for a flip already destroyed (nvidia-drm).
++	// Retired flips stay allocated, so this membership test is safe.
++	if (!drm_page_flip_is_live(page_flip)) {
++		return;
++	}
++
+ 	struct wlr_drm_connector *conn = drm_page_flip_pop(page_flip, crtc_id);
+ 	if (conn != NULL) {
+ 		conn->pending_page_flip = NULL;
+diff --git a/include/backend/drm/drm.h b/include/backend/drm/drm.h
+index 8fafe0fd..72ee789e 100644
+--- a/include/backend/drm/drm.h
++++ b/include/backend/drm/drm.h
+@@ -134,6 +134,10 @@ struct wlr_drm_backend {
+ 	struct wl_list connectors; // wlr_drm_connector.link
+ 
+ 	struct wl_list page_flips; // wlr_drm_page_flip.link
++	// Destroyed flips kept allocated briefly so late/duplicate events (nvidia-drm)
++	// can be recognised as stale instead of dereferencing freed, reused memory.
++	struct wl_list retired_page_flips; // wlr_drm_page_flip.link
++	size_t retired_page_flip_count;
+ 
+ 	/* Only initialized on multi-GPU setups */
+ 	struct wlr_drm_renderer mgpu_renderer;
+@@ -206,6 +210,7 @@ struct wlr_drm_page_flip {
+ 	size_t connectors_len;
+ 	// True if DRM_MODE_PAGE_FLIP_ASYNC was set
+ 	bool async;
++	struct wlr_drm_backend *backend;
+ };
+ 
+ struct wlr_drm_page_flip_connector {

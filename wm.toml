@@ -202,6 +202,12 @@ color_pipeline = "auto"
 # frame). Startup-only: restart Aqueous after changing this. An explicit
 # AQUEOUS_TRACE_FLIP environment variable overrides this setting.
 trace_flip = false
+# Experimental post-blend encode for NVIDIA color pipelines, which end in
+# linear light: the final encode moves behind blending onto the CRTC gamma
+# LUT. Off by default; requires color_pipeline = "on". Startup-only: restart
+# Aqueous after changing this. AQUEOUS_DRM_COLOR_PIPELINE_POST_BLEND=1 (or 0)
+# overrides this setting.
+color_pipeline_post_blend = false
 
 # -----------------------------------------------------------------------------
 # Per-workspace layout overrides. Each [[workspace]] block forces one workspace
