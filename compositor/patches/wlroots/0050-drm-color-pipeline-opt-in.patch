@@ -1,0 +1,76 @@
+drm: make plane color pipelines opt-in and enable them on AMD and NVIDIA
+
+The base color recipe (named 1D curve, 3x4 matrix, multiplier) needs no
+vendor-specific LUT policy, so the blanket nvidia-drm/nouveau exclusion in
+drm_color_pipeline_init is removed. Both vendors now negotiate
+DRM_CLIENT_CAP_PLANE_COLOR_PIPELINE when enabled; legacy-interface and
+multi-GPU-secondary backends stay excluded. Driver identification is kept
+for logging only and no longer disables a backend when it fails.
+
+Because no GPU/display combination has completed physical color acceptance
+yet, the feature becomes explicitly opt-in while validation is in progress:
+only AQUEOUS_DRM_COLOR_PIPELINE=on negotiates the capability. The shipped
+default "auto" and "off" both leave the hardware pipeline disabled, so
+pushing this update changes nothing for existing users until they opt in.
+After validation passes, a separate change will flip "auto" to the validated
+behavior. See docs/color-pipeline-base-plan.md sections 2.1 and 2.6.
+
+--- a/backend/drm/color_pipeline.c
++++ b/backend/drm/color_pipeline.c
+@@ -53,40 +53,32 @@
+ 
+ void drm_color_pipeline_init(struct wlr_drm_backend *drm) {
+ 	const char *mode = getenv("AQUEOUS_DRM_COLOR_PIPELINE");
+-	if (mode && strcmp(mode, "off") == 0) {
+-		wlr_log(WLR_DEBUG, "DRM color pipelines compiled in; disabled by startup policy");
+-		return;
+-	}
+-	if (mode && strcmp(mode, "auto") != 0) {
+-		wlr_log(WLR_ERROR, "Invalid AQUEOUS_DRM_COLOR_PIPELINE (expected off or auto)");
++	/* Opt-in rollout: until physical color acceptance passes on AMD and
++	 * NVIDIA, only an explicit "on" negotiates the capability. The shipped
++	 * default "auto" and "off" both keep the hardware pipeline disabled. */
++	if (!mode || strcmp(mode, "on") != 0) {
++		if (mode && strcmp(mode, "auto") != 0 && strcmp(mode, "off") != 0) {
++			wlr_log(WLR_ERROR, "Invalid AQUEOUS_DRM_COLOR_PIPELINE (expected on, auto or off)");
++		} else {
++			wlr_log(WLR_DEBUG, "DRM color pipelines compiled in; disabled by startup policy (opt-in: on)");
++		}
+ 		return;
+ 	}
+ 	if (drm->iface == &legacy_iface || drm->parent) {
+ 		wlr_log(WLR_INFO, "Color pipelines unavailable on legacy/multi-GPU backend");
+ 		return;
+ 	}
+-	// Check the driver owning this DRM fd before opting into colorop semantics.
+-	// Both NVIDIA kernel module variants report nvidia-drm; Nouveau also drives
+-	// NVIDIA hardware. An unrelated GPU must not disable this backend's support.
++	/* The base recipe emits only named curves, a 3x4 matrix and a multiplier,
++	 * so no vendor needs a blanket exclusion. Log the driver owning this fd;
++	 * an unrelated GPU must not affect this backend's support. */
+ 	drmVersion *version = drmGetVersion(drm->fd);
+-	if (!version || !version->name) {
+-		drmFreeVersion(version);
+-		wlr_log(WLR_INFO, "DRM fd %d: color pipelines disabled; driver identification failed", drm->fd);
+-		return;
+-	}
+-	bool nvidia = strcmp(version->name, "nvidia-drm") == 0 ||
+-		strcmp(version->name, "nouveau") == 0;
+-	drmFreeVersion(version);
+-	if (nvidia) {
+-		wlr_log(WLR_INFO, "DRM fd %d: color pipelines disabled by NVIDIA compatibility policy", drm->fd);
+-		return;
+-	}
+-
++	const char *driver = version && version->name ? version->name : "unknown";
+ 	drm->color_pipeline_enabled =
+ 		drmSetClientCap(drm->fd, DRM_CLIENT_CAP_PLANE_COLOR_PIPELINE, 1) == 0;
+-	wlr_log(WLR_INFO, "DRM fd %d (%s): color pipeline capability %s", drm->fd,
++	wlr_log(WLR_INFO, "DRM fd %d (%s, %s): color pipeline capability %s", drm->fd, driver,
+ 		drm->iface == &atomic_iface ? "atomic" : "libliftoff",
+-		drm->color_pipeline_enabled ? "enabled (experimental)" : "unavailable");
++		drm->color_pipeline_enabled ? "enabled (opt-in)" : "unavailable");
++	drmFreeVersion(version);
+ }
+ 
+ static bool read_node(int fd, uint32_t id, struct colorop *op, uint32_t *next) {

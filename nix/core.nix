@@ -159,6 +159,8 @@ let
       "${src}/compositor/patches/wlroots/0047-xwayland-incoming-selection-focus.patch"
       "${src}/compositor/patches/wlroots/0048-xwayland-outgoing-selection-focus.patch"
       "${src}/compositor/patches/wlroots/0049-cursor-linear-gpu-copy.patch"
+      "${src}/compositor/patches/wlroots/0050-drm-color-pipeline-opt-in.patch"
+      "${src}/compositor/patches/wlroots/0051-drm-amd-matrix-clamp.patch"
     ];
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending

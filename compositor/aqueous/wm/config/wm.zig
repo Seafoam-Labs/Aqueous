@@ -7,7 +7,11 @@ const scaling = @import("scaling");
 
 pub const max_mappings = 32;
 
-pub const DrmColorPipeline = enum { auto, off };
+/// DRM hardware color-pipeline policy. Opt-in rollout: while physical
+/// validation is in progress, `auto` (the default) behaves like `off`; only
+/// `on` enables the base implementation on AMD and NVIDIA. After validation,
+/// `auto` will resolve to the validated behavior.
+pub const DrmColorPipeline = enum { auto, on, off };
 
 /// Who draws server-side decorations. `compositor` keeps the built-in
 /// border-only SSD rendering; `shell` hands decoration drawing to a connected
@@ -168,7 +172,9 @@ pub const Snapshot = struct {
     /// Startup-only DRM overlay-plane optimization. Selecting wlroots'
     /// libliftoff interface must happen before backend creation.
     overlay_planes: bool = false,
-    /// Startup-only DRM color-pipeline capability negotiation.
+    /// Startup-only DRM color-pipeline capability negotiation. During the
+    /// opt-in rollout `auto` keeps the hardware pipeline disabled; see
+    /// DrmColorPipeline.
     color_pipeline: DrmColorPipeline = .auto,
 
     pub fn resolveOutput(snapshot: *const Snapshot, identity: OutputIdentity) ?layout.LayoutId {
@@ -542,6 +548,12 @@ test "render color pipeline defaults auto and ignores invalid overrides" {
     try std.testing.expect(snapshot.overlay_planes);
     apply(&snapshot, &layout_snapshot, "[render]\ncolor_pipeline = \"auto\"");
     try std.testing.expectEqual(DrmColorPipeline.auto, snapshot.color_pipeline);
+    // Explicit opt-in is the only value that enables the hardware pipeline
+    // while validation is in progress; auto and off both stay disabled.
+    apply(&snapshot, &layout_snapshot, "[render]\ncolor_pipeline = \"on\"");
+    try std.testing.expectEqual(DrmColorPipeline.on, snapshot.color_pipeline);
+    apply(&snapshot, &layout_snapshot, "[render]\ncolor_pipeline = \"ON\"");
+    try std.testing.expectEqual(DrmColorPipeline.on, snapshot.color_pipeline);
 }
 
 test "Num Lock parsing records only valid explicit values" {

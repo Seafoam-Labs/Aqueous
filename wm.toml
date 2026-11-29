@@ -179,9 +179,11 @@ rollback_seconds = 0
 # across AMD and NVIDIA KMS drivers; rules select individual windows below.
 [render]
 overlay_planes = false
-# Experimental DRM hardware color conversion: "auto" (default) or "off".
-# "auto" disables this on NVIDIA and tries supported pipelines on other GPUs.
-# Startup-only: restart Aqueous after changing this. An explicit
+# Experimental DRM hardware color conversion: "auto" (default), "on" or "off".
+# Opt-in rollout: while physical validation is in progress, "auto" behaves
+# like "off" on every GPU. Only "on" enables the base hardware pipeline on
+# AMD and NVIDIA, with renderer fallback whenever it cannot express the
+# transform. Startup-only: restart Aqueous after changing this. An explicit
 # AQUEOUS_DRM_COLOR_PIPELINE environment variable overrides this setting.
 color_pipeline = "auto"
 

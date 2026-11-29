@@ -18,6 +18,9 @@
 static unsigned live_blobs, created_blobs, destroyed_sources, cap_calls;
 static int fail_blob_after = -1, fail_property_after = -1;
 static bool cursor_visible, cyclic, unknown_mandatory, cap_failure;
+/* 0: curve -> matrix -> curve (no bypass, no multiplier).
+ * 1: amdgpu-like curve -> multiplier -> matrix -> curve, all bypassable. */
+static int mock_topology;
 static uint64_t written[128][16];
 static struct drm_color_ctm_3x4 last_matrix;
 
@@ -73,16 +76,34 @@ int drmModeAtomicAddProperty(drmModeAtomicReq *req, uint32_t object, uint32_t pr
 	return 0;
 }
 
-/* Three nodes: decode, matrix, encode. Enum values are deliberately >31. */
+/* Topology 0: three nodes (decode, matrix, encode), enum values >31.
+ * Topology 1: four bypassable nodes (decode, multiplier, matrix, encode). */
 drmModeObjectProperties *drmModeObjectGetProperties(int fd, uint32_t id, uint32_t type) {
 	drmModeObjectProperties *p = calloc(1, sizeof(*p));
-	p->count_props = type == DRM_MODE_OBJECT_PLANE ? 1 : 5;
-	p->props = calloc(p->count_props, sizeof(*p->props));
-	p->prop_values = calloc(p->count_props, sizeof(*p->prop_values));
 	if (type == DRM_MODE_OBJECT_PLANE) {
+		p->count_props = 1;
+		p->props = calloc(1, sizeof(*p->props));
+		p->prop_values = calloc(1, sizeof(*p->prop_values));
 		p->props[0] = 1;
 		return p;
 	}
+	if (mock_topology) {
+		assert(id >= 20 && id <= 23);
+		p->count_props = 4;
+		p->props = calloc(4, sizeof(*p->props));
+		p->prop_values = calloc(4, sizeof(*p->prop_values));
+		p->props[0] = 2; // TYPE
+		p->prop_values[0] = id == 21 ? DRM_COLOROP_MULTIPLIER :
+			id == 22 ? DRM_COLOROP_CTM_3X4 : DRM_COLOROP_1D_CURVE;
+		p->props[1] = 3; // NEXT
+		p->prop_values[1] = id == 23 ? 0 : id + 1;
+		p->props[2] = 8; // BYPASS
+		p->props[3] = id == 21 ? 7 : id == 22 ? 4 : 5; // MULTIPLIER / DATA / CURVE_1D_TYPE
+		return p;
+	}
+	p->count_props = 5;
+	p->props = calloc(p->count_props, sizeof(*p->props));
+	p->prop_values = calloc(p->count_props, sizeof(*p->prop_values));
 	assert(id >= 10 && id <= 12);
 	p->props[0] = 2; // TYPE
 	p->prop_values[0] = id == 11 ? DRM_COLOROP_CTM_3X4 : DRM_COLOROP_1D_CURVE;
@@ -100,7 +121,8 @@ void drmModeFreeObjectProperties(drmModeObjectProperties *p) {
 	free(p->props); free(p->prop_values); free(p);
 }
 drmModePropertyRes *drmModeGetProperty(int fd, uint32_t id) {
-	static const char *names[] = {"", "COLOR_PIPELINE", "TYPE", "NEXT", "DATA", "CURVE_1D_TYPE", "SIZE"};
+	static const char *names[] = {"", "COLOR_PIPELINE", "TYPE", "NEXT", "DATA", "CURVE_1D_TYPE", "SIZE",
+		"MULTIPLIER", "BYPASS"};
 	assert(id < sizeof(names) / sizeof(names[0]));
 	drmModePropertyRes *p = calloc(1, sizeof(*p));
 	p->prop_id = id;
@@ -108,13 +130,21 @@ drmModePropertyRes *drmModeGetProperty(int fd, uint32_t id) {
 	p->flags = DRM_MODE_PROP_ENUM;
 	if (id == 3 || id == 6) p->flags = DRM_MODE_PROP_RANGE | DRM_MODE_PROP_IMMUTABLE;
 	if (id == 4) p->flags = DRM_MODE_PROP_BLOB;
+	if (id == 7 || id == 8) {
+		p->flags = DRM_MODE_PROP_RANGE;
+		p->count_values = 2;
+		p->values = calloc(2, sizeof(*p->values));
+		p->values[0] = 0;
+		p->values[1] = id == 7 ? UINT64_MAX : 1;
+	}
 	if (id == 1 || id == 5) {
 		p->count_enums = 2;
 		p->enums = calloc(2, sizeof(*p->enums));
 		p->enums[0].value = id == 1 ? 0 : 70;
-		p->enums[1].value = id == 1 ? 10 : 71;
+		p->enums[1].value = id == 1 ? (mock_topology ? 20 : 10) : 71;
 		snprintf(p->enums[0].name, sizeof(p->enums[0].name), "%s", id == 1 ? "Bypass" : "sRGB EOTF");
-		snprintf(p->enums[1].name, sizeof(p->enums[1].name), "%s", id == 1 ? "Pipeline 10" : "Gamma 2.2 Inverse");
+		snprintf(p->enums[1].name, sizeof(p->enums[1].name), "%s",
+			id == 1 ? (mock_topology ? "Pipeline 20" : "Pipeline 10") : "Gamma 2.2 Inverse");
 	}
 	return p;
 }
@@ -214,10 +244,122 @@ static void scene_resources(void) {
 	wl_event_loop_destroy(loop);
 }
 
+static void amd_clamp(void) {
+	// fd 99 models amdgpu; fd 100 models nvidia-drm (no vendor clamp).
+	unknown_mandatory = false;
+	cyclic = false;
+	setenv("AQUEOUS_DRM_COLOR_PIPELINE", "on", 1);
+	struct wlr_drm_plane plane = { .id = 30 };
+	struct wlr_drm_crtc crtc = { .id = 31 };
+	struct wlr_drm_backend drm = { .fd = 99, .planes = &plane, .num_planes = 1 };
+	struct wlr_drm_connector conn = { .backend = &drm, .crtc = &crtc };
+	struct wlr_drm_connector_state state = { .connector = &conn };
+	cap_failure = false;
+	drm_color_pipeline_init(&drm);
+	assert(drm.color_pipeline_enabled);
+
+	// Over-range gain: diag(6, 1, 1) exceeds amdgpu's ±3.0 coefficient bound.
+	struct color_pipeline_recipe recipe = {0};
+	assert(color_pipeline_add_decode(&recipe, WLR_COLOR_TRANSFER_FUNCTION_SRGB));
+	const float gain[9] = {6, 0, 0, 0, 1, 0, 0, 0, 1};
+	assert(color_pipeline_add_matrix(&recipe, gain));
+	struct wlr_color_transform *encode =
+		wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_GAMMA22);
+	assert(encode && color_pipeline_add_transform(&recipe, encode));
+	wlr_color_transform_unref(encode);
+	struct wlr_buffer source;
+	wlr_buffer_init(&source, &source_impl, 64, 64);
+	struct wlr_buffer *buffer = color_pipeline_wrap(&source, &recipe);
+	assert(buffer);
+	wlr_buffer_drop(&source);
+
+	// A pipeline without a multiplier cannot express the compensation: the
+	// recipe must be rejected (renderer composition), never clamped in place.
+	mock_topology = 0;
+	drm_color_pipeline_discover(&drm, &plane);
+	assert(plane.color_pipeline && plane.color_pipeline->amd_matrix_clamp);
+	unsigned created_before = created_blobs;
+	assert(!drm_color_pipeline_add(&state, NULL, &plane, buffer));
+	drm_color_pipeline_state_finish(&state, false);
+	assert(created_blobs == created_before && !live_blobs);
+	drm_color_pipeline_finish(&plane);
+
+	// amdgpu's actual shape: degam curve -> multiplier -> CTM -> shaper curve.
+	mock_topology = 1;
+	drm_color_pipeline_discover(&drm, &plane);
+	assert(plane.color_pipeline && plane.color_pipeline->len == 1);
+	assert(drm_color_pipeline_add(&state, NULL, &plane, buffer));
+	assert(written[plane.id][1] == 20);
+	// The pre-CTM multiplier absorbs the compensation: 6 / 3 = 2.0 (S31.32).
+	assert(written[21][7] == UINT64_C(0x200000000));
+	assert(written[21][8] == 0); // multiplier in use, not bypassed
+	// The CTM carries the scaled 3x3 block diag(3, 0.5, 0.5); offsets stay 0.
+	assert(last_matrix.matrix[0] == UINT64_C(0x300000000));
+	assert(last_matrix.matrix[5] == UINT64_C(0x80000000));
+	assert(last_matrix.matrix[10] == UINT64_C(0x80000000));
+	assert(last_matrix.matrix[3] == 0 && last_matrix.matrix[7] == 0 &&
+		last_matrix.matrix[11] == 0);
+	// Curves still decode/encode; the product restores diag(6, 1, 1).
+	assert(written[20][5] == 70 && written[23][5] == 71);
+	drm_color_pipeline_state_finish(&state, true);
+	assert(live_blobs == 1);
+
+	// An in-range matrix programs the CTM directly and bypasses the multiplier.
+	struct color_pipeline_recipe plain = {0};
+	assert(color_pipeline_add_decode(&plain, WLR_COLOR_TRANSFER_FUNCTION_SRGB));
+	const float identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+	assert(color_pipeline_add_matrix(&plain, identity));
+	struct wlr_color_transform *plain_encode =
+		wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_GAMMA22);
+	assert(plain_encode && color_pipeline_add_transform(&plain, plain_encode));
+	wlr_color_transform_unref(plain_encode);
+	struct wlr_buffer plain_source;
+	wlr_buffer_init(&plain_source, &source_impl, 64, 64);
+	struct wlr_buffer *plain_buffer = color_pipeline_wrap(&plain_source, &plain);
+	assert(plain_buffer);
+	wlr_buffer_drop(&plain_source);
+	assert(drm_color_pipeline_add(&state, NULL, &plane, plain_buffer));
+	assert(written[21][8] == 1); // bypassed
+	assert(last_matrix.matrix[0] == UINT64_C(0x100000000));
+	drm_color_pipeline_state_finish(&state, false);
+	wlr_buffer_drop(plain_buffer);
+
+	// An over-range offset column cannot be compensated before the matrix.
+	struct color_pipeline_recipe offset = {0};
+	assert(color_pipeline_add_matrix(&offset, identity));
+	offset.ops[0].matrix[3] = 4.0;
+	struct wlr_buffer offset_source;
+	wlr_buffer_init(&offset_source, &source_impl, 64, 64);
+	struct wlr_buffer *offset_buffer = color_pipeline_wrap(&offset_source, &offset);
+	assert(offset_buffer);
+	wlr_buffer_drop(&offset_source);
+	assert(!drm_color_pipeline_add(&state, NULL, &plane, offset_buffer));
+	drm_color_pipeline_state_finish(&state, false);
+	wlr_buffer_drop(offset_buffer);
+
+	drm_color_pipeline_finish(&plane);
+	assert(!live_blobs);
+
+	// NVIDIA programs the same over-range matrix unchanged (no vendor clamp).
+	mock_topology = 0;
+	drm.fd = 100;
+	drm_color_pipeline_init(&drm);
+	assert(drm.color_pipeline_enabled);
+	drm_color_pipeline_discover(&drm, &plane);
+	assert(plane.color_pipeline && !plane.color_pipeline->amd_matrix_clamp);
+	assert(drm_color_pipeline_add(&state, NULL, &plane, buffer));
+	assert(last_matrix.matrix[0] == UINT64_C(0x600000000));
+	drm_color_pipeline_state_finish(&state, false);
+	drm_color_pipeline_finish(&plane);
+	assert(!live_blobs);
+	wlr_buffer_drop(buffer);
+	puts("PASS: amdgpu matrix clamp compensates via the pre-CTM multiplier; missing multiplier and over-range offsets compose; other vendors unchanged");
+}
+
 int main(void) {
 	numeric();
-	// NVIDIA must never negotiate the capability, including an explicit auto.
-	const char *modes[] = {NULL, "auto", "off"};
+	// Only an explicit opt-in negotiates the capability, on every vendor.
+	const char *modes[] = {NULL, "auto", "off", "on", "invalid"};
 	for (size_t mode = 0; mode < sizeof(modes) / sizeof(modes[0]); mode++) {
 		if (modes[mode]) setenv("AQUEOUS_DRM_COLOR_PIPELINE", modes[mode], 1);
 		else unsetenv("AQUEOUS_DRM_COLOR_PIPELINE");
@@ -225,19 +367,19 @@ int main(void) {
 			struct wlr_drm_backend backend = { .fd = fd, .iface = &atomic_iface };
 			cap_calls = 0;
 			drm_color_pipeline_init(&backend);
-			bool enabled = mode != 2 && (fd == 99 || fd == 102 || fd == 103);
+			bool enabled = mode == 3;
 			assert(backend.color_pipeline_enabled == enabled);
 			assert(cap_calls == (enabled ? 1u : 0u));
 		}
 	}
 	cap_calls = 0;
-	puts("PASS: NVIDIA/nouveau skip capability negotiation; AMD/Intel remain eligible; unknown driver stays disabled");
+	puts("PASS: color pipelines are opt-in; on enables AMD, NVIDIA/nouveau and Intel; auto/off stay disabled");
 	struct wlr_drm_plane plane = { .id = 2 };
 	struct wlr_drm_crtc crtc = { .id = 3 };
 	struct wlr_drm_backend drm = { .fd = -1, .planes = &plane, .num_planes = 1 };
 	struct wlr_drm_connector conn = { .backend = &drm, .crtc = &crtc };
 	struct wlr_drm_connector_state state = { .connector = &conn };
-	unsetenv("AQUEOUS_DRM_COLOR_PIPELINE");
+	setenv("AQUEOUS_DRM_COLOR_PIPELINE", "on", 1);
 	cap_failure = true;
 	drm_color_pipeline_init(&drm);
 	assert(cap_calls == 1 && !drm.color_pipeline_enabled);
@@ -251,12 +393,11 @@ int main(void) {
 	drm_color_pipeline_init(&drm);
 	assert(!cap_calls && !drm.color_pipeline_enabled);
 	setenv("AQUEOUS_DRM_COLOR_PIPELINE", "auto", 1);
-	cap_failure = true;
 	drm_color_pipeline_init(&drm);
-	assert(!drm.color_pipeline_enabled);
-	cap_failure = false;
+	assert(!cap_calls && !drm.color_pipeline_enabled);
+	setenv("AQUEOUS_DRM_COLOR_PIPELINE", "on", 1);
 	drm_color_pipeline_init(&drm);
-	assert(drm.color_pipeline_enabled);
+	assert(cap_calls == 1 && drm.color_pipeline_enabled);
 	drm_color_pipeline_discover(&drm, &plane);
 	assert(plane.color_pipeline && plane.color_pipeline->len == 1);
 	drm_color_pipeline_finish(&plane);
@@ -411,6 +552,7 @@ int main(void) {
 	drm_color_pipeline_finish(&plane);
 	wlr_buffer_drop(buffer);
 	assert(destroyed_sources == 2);
+	amd_clamp();
 	scene_resources();
 	puts("PASS: 512 speculative commits, failure cleanup, plane assignment, retained overlays, bypass, LUT resampling, PQ normalization");
 }

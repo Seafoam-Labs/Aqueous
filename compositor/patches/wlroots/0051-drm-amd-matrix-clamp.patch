@@ -1,0 +1,113 @@
+drm: clamp amdgpu plane matrices with a compensating multiplier
+
+amdgpu's display core clamps 3x4 matrix colorop coefficients to ±3.0 (the
+bound Jay's metal_cm plane matcher encodes as MAX = 3.0). The Aqueous recipe
+folds the PQ-125 normalization and the SDR-white/gamut gain into a single
+matrix, so an SDR-to-HDR scanout or overlay matrix routinely exceeds that
+bound and amdgpu silently clamps it, shifting colors. The previous
+range check only validated the S31.32 encoding, not the vendor bound.
+
+When the backend's driver is amdgpu, scale the matrix's 3x3 block into
+range and emit a compensating multiplier before it, matching the multiplier
+colorop amdgpu places between the degamma curve and the CTM (degam curve ->
+multiplier -> 3x4 matrix -> shaper curve -> ...). The offset column is left
+untouched because a pre-matrix multiplier cannot compensate it; an
+over-range offset rejects the recipe instead. The base recipe always has a
+zero offset column. If the plane exposes no usable multiplier, matching
+fails and the frame falls back to renderer composition, never to a clamped
+matrix. Other vendors program the matrix unchanged.
+
+See docs/color-pipeline-base-plan.md section 2.2.
+
+--- a/backend/drm/color_pipeline.c
++++ b/backend/drm/color_pipeline.c
+@@ -41,6 +41,7 @@
+ 	struct color_pipeline *pipelines;
+ 	uint32_t committed_crtc, committed_root, logged_root;
+ 	bool rejection_logged;
++	bool amd_matrix_clamp;
+ };
+ struct color_state {
+ 	struct color_plane *plane;
+@@ -176,6 +177,10 @@
+ 	cp->fd = drm->fd;
+ 	cp->id = plane->id;
+ 	cp->property = roots->prop_id;
++	drmVersion *version = drmGetVersion(drm->fd);
++	cp->amd_matrix_clamp = version && version->name &&
++		strcmp(version->name, "amdgpu") == 0;
++	drmFreeVersion(version);
+ 	if (roots->count_enums <= 0 || roots->count_enums > MAX_PIPELINES) {
+ 		goto out;
+ 	}
+@@ -414,6 +419,52 @@
+ 	return add(req, node->id, node->data, blob);
+ }
+ 
++/* amdgpu's display core clamps 3x4 matrix coefficients to ±3.0 (the bound
++ * Jay's metal_cm plane matcher encodes as MAX = 3.0). A larger gamut or
++ * luminance gain — e.g. the PQ-125 normalization folded into the matrix —
++ * would be silently clamped and shift colors. Scale the 3x3 block into range
++ * and compensate with the multiplier colorop amdgpu places between the
++ * degamma curve and the CTM. A pre-matrix multiplier cannot compensate the
++ * offset column, so an over-range offset must fall back to composition. */
++#define AMD_MATRIX_MAX 3.0
++static bool amd_clamp_recipe(const struct color_pipeline_recipe *src,
++	struct color_pipeline_recipe *dst) {
++	*dst = (struct color_pipeline_recipe){0};
++	for (size_t i = 0; i < src->len; i++) {
++		const struct color_pipeline_op *op = &src->ops[i];
++		double max = 0, offset = 0;
++		if (op->type == CP_MATRIX) {
++			for (size_t row = 0; row < 3; row++) {
++				for (size_t col = 0; col < 3; col++) {
++					max = fmax(max, fabs(op->matrix[row * 4 + col]));
++				}
++				offset = fmax(offset, fabs(op->matrix[row * 4 + 3]));
++			}
++		}
++		if (max <= AMD_MATRIX_MAX && offset <= AMD_MATRIX_MAX) {
++			if (dst->len == COLOR_PIPELINE_MAX_OPS) {
++				return false;
++			}
++			dst->ops[dst->len++] = *op;
++			continue;
++		}
++		if (offset > AMD_MATRIX_MAX || dst->len + 2 > COLOR_PIPELINE_MAX_OPS) {
++			return false;
++		}
++		double scale = AMD_MATRIX_MAX / max;
++		struct color_pipeline_op *mul = &dst->ops[dst->len++];
++		*mul = (struct color_pipeline_op){.type = CP_MULTIPLIER, .multiplier = 1.0 / scale};
++		struct color_pipeline_op *mat = &dst->ops[dst->len++];
++		*mat = *op;
++		for (size_t row = 0; row < 3; row++) {
++			for (size_t col = 0; col < 3; col++) {
++				mat->matrix[row * 4 + col] *= scale;
++			}
++		}
++	}
++	return true;
++}
++
+ bool drm_color_pipeline_reset(struct wlr_drm_connector_state *s, drmModeAtomicReq *req) {
+ 	struct wlr_drm_backend *drm = s->connector->backend;
+ 	for (size_t i = 0; i < drm->num_planes; i++) {
+@@ -439,6 +490,17 @@
+ 	if (!drm->color_pipeline_enabled || !cp || drm_connector_is_cursor_visible(s->connector)) {
+ 		return false;
+ 	}
++	struct color_pipeline_recipe clamped;
++	if (cp->amd_matrix_clamp) {
++		if (!amd_clamp_recipe(recipe, &clamped)) {
++			if (!cp->rejection_logged) {
++				wlr_log(WLR_DEBUG, "DRM plane %u: matrix exceeds amdgpu coefficient range; composing", plane->id);
++				cp->rejection_logged = true;
++			}
++			return false;
++		}
++		recipe = &clamped;
++	}
+ 	for (size_t i = 0; i < cp->len; i++) {
+ 		struct color_pipeline *p = &cp->pipelines[i];
+ 		int assignment[MAX_NODES];

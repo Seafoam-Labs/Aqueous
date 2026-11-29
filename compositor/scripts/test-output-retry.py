@@ -252,7 +252,11 @@ focus_follows_mouse = false
         wait(lambda: any(v['event'] == 'presented' and v['frame'] == frame for v in events('target')),
              'color fallback did not present')
         s = status()
-        assert s['retry']['total_failures'] == before and s['render_locks'] == int(s['presentation_path'].startswith('cpu-copy')), s
+        # A color-pipeline rejection must be absorbed by the immediate renderer
+        # fallback: no delayed failure accounting and no progress toward the
+        # CPU-copy (SDR) threshold.
+        assert s['retry']['total_failures'] == before and s['retry']['copy_failures'] == 0 \
+            and s['render_locks'] == int(s['presentation_path'].startswith('cpu-copy')), s
         snapshot('color-pipeline-fallback')
         verify_pixels(frame, 'color-pipeline-fallback')
         for stage in ('fallback_build', 'fallback_commit'):
