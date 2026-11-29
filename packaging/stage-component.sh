@@ -74,7 +74,7 @@ EOF
         }
         /^\[/ { actions=0 }
         actions && /^(toggle_start_menu|screenshot|lock_screen)[[:space:]]*=/ { next }
-        { gsub(/spawn:dms screenshot region|spawn:noctalia msg screenshot-region/, "spawn:aqueous-shell-action screenshot"); print }
+        { gsub(/spawn:dms screenshot region|spawn:noctalia msg screenshot-region/, "spawn:aqueous-shell-action screenshot-region"); print }
     ' "$root/wm.toml" | write "$prefix/share/aqueous/wm.toml"
     copy "$destination$prefix/share/aqueous/wm.toml" "$sysconfdir/xdg/aqueous/wm.toml"
     printf '[screencast]\nchooser_type=dmenu\nchooser_cmd=%s/bin/aqueous-shell-action chooser\n' "$prefix" | write "$sysconfdir/xdg/xdg-desktop-portal-aqueous/config"

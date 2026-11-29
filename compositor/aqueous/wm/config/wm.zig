@@ -160,6 +160,7 @@ pub const Snapshot = struct {
     blur_brightness: f64 = 1,
     blur_vibrancy: f64 = 0,
     blur_vibrancy_darkness: f64 = 0,
+    blur_max_luminance: f64 = 0,
     opacity_enabled: bool = false,
     opacity: f64 = 0.9,
     opacity_focus_sensitive: bool = false,
@@ -272,6 +273,7 @@ pub fn apply(snapshot: *Snapshot, layout_snapshot: *layout.Snapshot, source: []c
                 if (std.mem.eql(u8, key, "brightness")) snapshot.blur_brightness = parseRange(value, 0, 2) orelse snapshot.blur_brightness;
                 if (std.mem.eql(u8, key, "vibrancy")) snapshot.blur_vibrancy = parseUnit(value) orelse snapshot.blur_vibrancy;
                 if (std.mem.eql(u8, key, "vibrancy_darkness")) snapshot.blur_vibrancy_darkness = parseUnit(value) orelse snapshot.blur_vibrancy_darkness;
+                if (std.mem.eql(u8, key, "max_luminance")) snapshot.blur_max_luminance = parseRange(value, 0, 10000) orelse snapshot.blur_max_luminance;
             },
             .opacity => applyOpacity(snapshot, key, value),
             .scaling => {
@@ -683,6 +685,7 @@ test "blur appearance validates ranges and preserves neutral defaults" {
     try std.testing.expectEqual(@as(f64, 1), wm_snapshot.blur_brightness);
     try std.testing.expectEqual(@as(f64, 0), wm_snapshot.blur_vibrancy);
     try std.testing.expectEqual(@as(f64, 0), wm_snapshot.blur_vibrancy_darkness);
+    try std.testing.expectEqual(@as(f64, 0), wm_snapshot.blur_max_luminance);
 
     apply(&wm_snapshot, &layout_snapshot,
         \\[blur]
@@ -691,12 +694,14 @@ test "blur appearance validates ranges and preserves neutral defaults" {
         \\brightness = 0.75
         \\vibrancy = 0.4
         \\vibrancy_darkness = 0.6
+        \\max_luminance = 40
     );
     try std.testing.expectEqual(@as(f64, 0.125), wm_snapshot.blur_noise);
     try std.testing.expectEqual(@as(f64, 1.5), wm_snapshot.blur_contrast);
     try std.testing.expectEqual(@as(f64, 0.75), wm_snapshot.blur_brightness);
     try std.testing.expectEqual(@as(f64, 0.4), wm_snapshot.blur_vibrancy);
     try std.testing.expectEqual(@as(f64, 0.6), wm_snapshot.blur_vibrancy_darkness);
+    try std.testing.expectEqual(@as(f64, 40), wm_snapshot.blur_max_luminance);
 
     apply(&wm_snapshot, &layout_snapshot,
         \\[blur]
@@ -705,12 +710,14 @@ test "blur appearance validates ranges and preserves neutral defaults" {
         \\brightness = nan
         \\vibrancy = 1.1
         \\vibrancy_darkness = -1
+        \\max_luminance = -5
     );
     try std.testing.expectEqual(@as(f64, 0.125), wm_snapshot.blur_noise);
     try std.testing.expectEqual(@as(f64, 1.5), wm_snapshot.blur_contrast);
     try std.testing.expectEqual(@as(f64, 0.75), wm_snapshot.blur_brightness);
     try std.testing.expectEqual(@as(f64, 0.4), wm_snapshot.blur_vibrancy);
     try std.testing.expectEqual(@as(f64, 0.6), wm_snapshot.blur_vibrancy_darkness);
+    try std.testing.expectEqual(@as(f64, 40), wm_snapshot.blur_max_luminance);
 }
 
 test "window corner radius defaults, bounds and replacement snapshots" {

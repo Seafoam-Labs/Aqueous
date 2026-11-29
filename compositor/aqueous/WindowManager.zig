@@ -253,6 +253,9 @@ fn handleRequest(
                 .brightness = clampAppearance(args.brightness.toDouble(), 0, 2),
                 .vibrancy = clampAppearance(args.vibrancy.toDouble(), 0, 1),
                 .vibrancy_darkness = clampAppearance(args.vibrancy_darkness.toDouble(), 0, 1),
+                // The wm protocol does not carry the luminance ceiling yet;
+                // keep the configured value instead of resetting it.
+                .max_luminance = wm.blur.appearance.max_luminance,
             };
             wm.applyBlur();
         },

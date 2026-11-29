@@ -99,9 +99,10 @@ action() {
     shell=$(active_selection)
     case $1 in
         screenshot)
-            geometry=$(timeout 30 slurp) || return
-            [[ -n $geometry ]] || return 0
-            grim -g "$geometry" - | wl-copy --type image/png
+            grabit --fullscreen --copy
+            return;;
+        screenshot-region)
+            grabit --copy
             return;;
         chooser)
             case $shell in

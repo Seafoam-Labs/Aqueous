@@ -834,7 +834,8 @@ fn composite(
             @floatFromInt(attributes.extent.width),
             @floatFromInt(attributes.extent.height),
             appearance.noise,
-            0,
+            // Working units: 1.0 = 203 cd/m² (PQ reference white).
+            appearance.max_luminance / 203.0,
         },
         .appearance_data = .{
             appearance.contrast,

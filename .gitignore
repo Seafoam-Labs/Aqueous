@@ -36,3 +36,4 @@ settingsApplication/**/__pycache__/
 __pycache__/
 opencode.json
 .pi/
+.run/

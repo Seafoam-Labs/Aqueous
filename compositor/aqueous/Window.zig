@@ -334,6 +334,12 @@ decoration_override: ?@import("wm/rules/engine.zig").DecorationOverride = null,
 /// never composited or exposed to capture, mirrors or overlay planes.
 keep_render: bool = false,
 
+/// Monotonic ms when the pacing watchdog first observed a frame callback still
+/// pending on this visible window; null when nothing is pending. Lets the
+/// watchdog deliver callbacks the scene drops during direct scanout without
+/// disturbing healthy scene-paced clients (see healStuckFrameCallback).
+frame_callback_pending_since: ?u32 = null,
+
 /// Opaque black rectangle used as the background while this window is rendered fullscreen.
 /// TODO consider using one of these per output rather than one per window to save memory
 /// if the complexity tradeoff is worth it.
@@ -2740,6 +2746,51 @@ pub fn keepRenderNeedsFrameDone(window: Window) bool {
     if (!wlr_output.enabled or output.current.state != .enabled) return true;
     // Visible on a live output: the scene already paces it.
     return false;
+}
+
+/// Milliseconds a visible window's frame callback may stay pending before the
+/// pacing watchdog delivers it directly. Chosen above the slowest normal client
+/// frame interval (e.g. 30 Hz ~= 33 ms) so healthy scene-paced clients are never
+/// driven by the watchdog.
+const frame_callback_stuck_ms: u32 = 50;
+
+/// True when this window is presented on a live, unlocked output and is therefore
+/// expected to be paced by the scene. Mirrors the visible path of
+/// keepRenderNeedsFrameDone; hidden windows are paced by keep_render instead.
+fn visibleOnLiveOutput(window: Window) bool {
+    if (!window.tree.node.enabled) return false;
+    if (server.lock_manager.state != .unlocked) return false;
+    if (server.session) |session| if (!session.active) return false;
+    const workspace = window.workspace orelse return false;
+    const output = workspace.output;
+    const wlr_output = output.wlr_output orelse return false;
+    if (!wlr_output.enabled or output.current.state != .enabled) return false;
+    return true;
+}
+
+/// Deliver a frame callback the scene has failed to pace. Under direct scanout a
+/// surface occluded by its own swapchain subsurface can read as suspended, so the
+/// scene drops its frame callbacks and stops scheduling frames; the client's
+/// Present() then starves until an unrelated commit forces a frame. This watchdog
+/// bounds that stall to ~frame_callback_stuck_ms by sending the callback directly
+/// (bypassing the scene gates). It only fires for a visible window whose callback
+/// has stayed pending past the threshold, so normal scene pacing is untouched.
+pub fn healStuckFrameCallback(window: *Window, now_ms: u32) void {
+    const surface = window.rootSurface() orelse {
+        window.frame_callback_pending_since = null;
+        return;
+    };
+    if (surface.current.frame_callback_list.empty() or !window.visibleOnLiveOutput()) {
+        window.frame_callback_pending_since = null;
+        return;
+    }
+    const since = window.frame_callback_pending_since orelse {
+        window.frame_callback_pending_since = now_ms;
+        return;
+    };
+    if (now_ms -% since < frame_callback_stuck_ms) return;
+    window.frame_callback_pending_since = null;
+    window.sendFrameDone();
 }
 
 pub fn close(window: Window) void {

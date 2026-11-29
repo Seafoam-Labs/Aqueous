@@ -58,6 +58,7 @@ patch_files=(
     "$here/patches/wlroots/0049-cursor-linear-gpu-copy.patch"
     "$here/patches/wlroots/0050-drm-color-pipeline-opt-in.patch"
     "$here/patches/wlroots/0051-drm-amd-matrix-clamp.patch"
+    "$here/patches/wlroots/0052-scene-frame-pacing-fallback.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}

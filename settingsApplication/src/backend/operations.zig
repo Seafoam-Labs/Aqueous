@@ -2387,7 +2387,7 @@ test "basic TOML validation respects quoted comments and equals" {
     try validateBasicToml(
         \\# keep
         \\[actions]
-        \\screenshot = "grim -g \"$(slurp)\" - | wl-copy" # comment
+        \\screenshot = "grabit --filename \"shot\" --copy" # comment
         \\[[window]]
         \\title = "Dialog #1 = ready"
     );

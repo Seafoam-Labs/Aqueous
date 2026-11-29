@@ -1,7 +1,7 @@
 const std = @import("std");
 
 pub const protocol_version: u32 = 1;
-pub const helper_version = "1.3.0";
+pub const helper_version = "1.3.1";
 pub const capabilities: []const []const u8 = &.{
     "schema_fields",                     "validate",                      "generation_check",            "stdin_requests",
     "atomic_file_replace",               "monitor_modes",                 "monitor_mirroring",           "live_outputs",
@@ -341,7 +341,7 @@ pub const fields = [_]Field{
 
     t("actions.toggle_start_menu", .keybinds, "Launcher command", "Command run by the start-menu action.", .wm, "actions", "toggle_start_menu", "noctalia msg panel-toggle launcher"),
     t("actions.spawn_terminal", .keybinds, "Terminal command", "Command run by the terminal action.", .wm, "actions", "spawn_terminal", "ghostty"),
-    t("actions.screenshot", .keybinds, "Screenshot command", "Command run by the screenshot action.", .wm, "actions", "screenshot", "grim -g \"$(slurp)\" - | wl-copy"),
+    t("actions.screenshot", .keybinds, "Screenshot command", "Command run by the screenshot action.", .wm, "actions", "screenshot", "aqueous-shell-action screenshot"),
     t("actions.lock_screen", .keybinds, "Lock command", "Command run by the lock-screen action.", .wm, "actions", "lock_screen", "noctalia msg lock"),
 };
 

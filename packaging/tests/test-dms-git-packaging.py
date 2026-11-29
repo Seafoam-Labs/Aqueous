@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix="aqueous-git-packaging-") as temporary:
         config = tomllib.loads(defaults.read_text())
         assert config["actions"]["toggle_start_menu"] == "aqueous-shell-action launcher"
         assert config["actions"]["screenshot"] == "aqueous-shell-action screenshot"
-        assert config["keybinds"]["custom"]["Super+Shift+S"] == "spawn:aqueous-shell-action screenshot"
+        assert config["keybinds"]["custom"]["Super+Shift+S"] == "spawn:aqueous-shell-action screenshot-region"
         print(f"{variant}: shell-neutral dependencies, standalone GTK picker, conditional sessions, portal and bindings passed")
 
     relocated = work / "relocated"

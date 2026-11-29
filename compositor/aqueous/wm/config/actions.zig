@@ -11,7 +11,7 @@ pub const max_applications = 16;
 pub const max_application_args = 16;
 pub const max_application_env = 16;
 pub const max_gestures = 16;
-pub const default_screenshot_command = "grim -g \"$(slurp)\" - | wl-copy";
+pub const default_screenshot_command = "aqueous-shell-action screenshot";
 
 pub const GestureKind = enum { swipe, pinch };
 

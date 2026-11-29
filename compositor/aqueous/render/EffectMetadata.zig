@@ -95,6 +95,9 @@ pub const BlurAppearance = struct {
     brightness: f32 = 1,
     vibrancy: f32 = 0,
     vibrancy_darkness: f32 = 0,
+    /// Backdrop luminance ceiling in cd/m² (0 disables). Bounds the light
+    /// the opacity mix leaks into window content on HDR outputs.
+    max_luminance: f32 = 0,
 };
 
 pub const BlurUpdate = struct {

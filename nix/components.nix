@@ -1,5 +1,5 @@
 { lib, callPackage, stdenv, runCommand, symlinkJoin, python3, makeWrapper,
-  coreutils, bash, jq, gawk, gnused, gnugrep, findutils, dbus, systemd, uwsm, grim, slurp, wl-clipboard, gtk4, zig_0_17,
+  coreutils, bash, jq, gawk, gnused, gnugrep, findutils, dbus, systemd, uwsm, grabit, wl-clipboard, gtk4, zig_0_17,
   fetchurl, gnutar, meson, ninja, pkg-config, wayland, wayland-protocols,
   wayland-scanner, pipewire, inih, scdoc, linkFarm, libdrm, mesa }:
 let
@@ -60,7 +60,7 @@ let
       --replace-fail 'TryExec=uwsm' 'TryExec=${uwsm}/bin/uwsm'
     for command in aqueous-wm aqueous-init aqueous-shell-action; do
       wrapProgram "$out/bin/$command" --prefix PATH : \
-        '${lib.makeBinPath [ core bash jq coreutils gawk gnused gnugrep findutils dbus systemd uwsm grim slurp wl-clipboard ]}'
+        '${lib.makeBinPath [ core bash jq coreutils gawk gnused gnugrep findutils dbus systemd uwsm grabit wl-clipboard ]}'
     done
     # The compositor child must enter the wrapped initializer.
     substituteInPlace "$out/bin/.aqueous-wm-wrapped" \

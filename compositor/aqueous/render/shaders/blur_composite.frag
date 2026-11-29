@@ -96,5 +96,20 @@ void main() {
     if (brightness != 1.0) {
         color.rgb *= brightness;
     }
+    // Luminance ceiling: bound the light the backdrop can leak through
+    // translucent window content. A soft knee at half the ceiling keeps
+    // dark backdrops identity and compresses highlights toward the cap;
+    // uniform scaling preserves chroma. 0 disables.
+    float ceiling = push_data.output_data.w;
+    if (ceiling > 0.0) {
+        float luma = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
+        float knee = 0.5 * ceiling;
+        if (luma > knee) {
+            float over = luma - knee;
+            float headroom = ceiling - knee;
+            float capped = knee + over / (1.0 + over / headroom);
+            color.rgb *= capped / luma;
+        }
+    }
     output_color = color * coverage;
 }

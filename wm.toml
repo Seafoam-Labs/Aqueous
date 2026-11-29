@@ -241,6 +241,7 @@ contrast           = 1.0   # backdrop contrast, 0.0–2.0; 1.0 is neutral
 brightness         = 1.0   # backdrop brightness, 0.0–2.0; 1.0 is neutral
 vibrancy           = 0.0   # saturation boost, 0.0–1.0
 vibrancy_darkness  = 0.0   # vibrancy applied to dark colors, 0.0–1.0
+max_luminance      = 0.0   # backdrop luminance ceiling in cd/m²; 0.0 disables
 
 # Default window-content opacity (requires Aqueous with opacity support).
 # Per-window overrides live in rules.toml as `opacity = 0.85`.
@@ -308,7 +309,7 @@ spawn_terminal = "ghostty"
 # --- Window / session ---
 toggle_start_menu     = "Super+Space"      # default
 spawn_terminal        = "Super+Return"     # default
-screenshot            = "Print"            # default; select a region and copy it
+screenshot            = "Print"            # default; capture the whole display and copy it
 close_focused         = "Super+Q"          # default
 toggle_overview       = "Super+W"          # default; active-workspace window overview
 cycle_focus           = []                 # workspace cycling unbound; global switcher below
@@ -495,7 +496,7 @@ untrap_pointer        = "Super+grave"          # default; reserved for pointer u
 # -----------------------------------------------------------------------------
 [keybinds.custom]
 "Super+E"            = "spawn:nemo"
-"Super+Shift+S"      = "spawn:aqueous-shell-action screenshot"
+"Super+Shift+S"      = "spawn:aqueous-shell-action screenshot-region"
 "Super+B"            = "spawn:zen-browser"
 "XF86AudioRaiseVolume"  = "spawn:wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"
 "XF86AudioLowerVolume"  = "spawn:wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"

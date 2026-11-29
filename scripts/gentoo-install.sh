@@ -65,8 +65,7 @@ emerge_atoms=(
     x11-misc/xwayland
     x11-misc/wl-clipboard
     gui-libs/libdecor
-    gui-apps/grim
-    gui-apps/slurp
+    gui-apps/grabit
     dev-libs/glib
     dev-util/uwsm
     media-libs/mesa
@@ -104,7 +103,7 @@ if [[ $component == core ]]; then
     core_atoms=()
     for atom in "${emerge_atoms[@]}"; do
         case $atom in
-            x11-libs/libnotify|x11-misc/wl-clipboard|gui-apps/grim|gui-apps/slurp|dev-util/uwsm|sys-apps/xdg-desktop-portal|gui-libs/xdg-desktop-portal-gtk|media-video/wireplumber) ;;
+            x11-libs/libnotify|x11-misc/wl-clipboard|gui-apps/grabit|dev-util/uwsm|sys-apps/xdg-desktop-portal|gui-libs/xdg-desktop-portal-gtk|media-video/wireplumber) ;;
             *) core_atoms+=("$atom") ;;
         esac
     done

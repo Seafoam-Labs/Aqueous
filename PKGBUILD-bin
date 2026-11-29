@@ -1,9 +1,9 @@
 # Maintainer: Zoey Bauer <zoey.erin.bauer@gmail.com>
-# Release template: publish v1.3.0 component archives before using this recipe.
+# Release template: publish v1.3.1 component archives before using this recipe.
 # packaging/release-components.sh supplies the archive and release recipe.
 pkgbase=aqueous-bin
 pkgname=(aqueous-core-bin aqueous-session-bin xdg-desktop-portal-aqueous-bin aqueous-integration-dms-bin aqueous-integration-noctalia-bin aqueous-integration-pearl-bin aqueous-shell-dms-bin aqueous-shell-noctalia-bin aqueous-shell-pearl-bin aqueous-bin)
-pkgver=1.3.0
+pkgver=1.3.1
 pkgrel=1
 # Keep tested binary/library bytes and component manifests stable.
 options=('!strip' '!debug' '!zipman')
@@ -38,7 +38,7 @@ package_aqueous-core-bin() {
 
 package_aqueous-session-bin() {
     pkgdesc="Aqueous session (prebuilt)"
-    depends=("aqueous-core-bin=$pkgver-$pkgrel" "bash" "jq" "coreutils" "uwsm" "dbus" "systemd" "ghostty" "grim" "slurp" "wl-clipboard" "libnotify" "xdg-desktop-portal" "xdg-desktop-portal-gtk")
+    depends=("aqueous-core-bin=$pkgver-$pkgrel" "bash" "jq" "coreutils" "uwsm" "dbus" "systemd" "ghostty" "grabit" "wl-clipboard" "libnotify" "xdg-desktop-portal" "xdg-desktop-portal-gtk")
     conflicts=('aqueous-welcome' 'aqueous-welcome-bin' 'aqueous-git<1.0.2.r6' 'aqueous-git-intel' 'aqueous-git-dms' 'aqueous-session' 'aqueous<0.7.0-2' 'aqueous-bin<0.7.0-2')
     provides=("aqueous-session=$pkgver-$pkgrel")
     backup=('etc/xdg/aqueous/wm.toml' 'etc/xdg/aqueous/outputs.toml' 'etc/xdg/uwsm/env-aqueous' 'etc/xdg/menus/aqueous-applications.menu' 'etc/xdg/xdg-desktop-portal-aqueous/config')

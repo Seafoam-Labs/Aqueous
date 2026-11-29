@@ -71,6 +71,10 @@ reload_timer: ?*wl.EventSource = null,
 /// window exists; independent of output state so hidden clients keep rendering
 /// with every output idle, powered off or locked.
 keep_render_timer: ?*wl.EventSource = null,
+/// Watchdog that delivers frame callbacks the scene drops for visible windows
+/// during direct scanout. Armed while any mapped window exists; independent of
+/// keep_render so every visible client is protected from pacing starvation.
+frame_pacing_timer: ?*wl.EventSource = null,
 hover_focus_timer: ?*wl.EventSource = null,
 raise_focus_timer: ?*wl.EventSource = null,
 peek_timer: ?*wl.EventSource = null,
@@ -199,6 +203,10 @@ pub fn init(aqueous: *Aqueous, mode: Mode, startup_config: config_loader.Snapsho
         log.warn("unable to start keep-render timer: {}", .{err});
         break :blk null;
     };
+    aqueous.frame_pacing_timer = event_loop.addTimer(*Aqueous, handleFramePacingTimer, aqueous) catch |err| blk: {
+        log.warn("unable to start frame-pacing watchdog: {}", .{err});
+        break :blk null;
+    };
     log.info("policy mode={s} layout={s}", .{ @tagName(mode), @tagName(aqueous.config.layout.default) });
 }
 
@@ -213,6 +221,7 @@ pub fn deinit(aqueous: *Aqueous) void {
     if (aqueous.peek_timer) |timer| timer.remove();
     if (aqueous.rule_startup_timer) |timer| timer.remove();
     if (aqueous.keep_render_timer) |timer| timer.remove();
+    if (aqueous.frame_pacing_timer) |timer| timer.remove();
     var states = aqueous.layout_states.valueIterator();
     while (states.next()) |state| state.deinit(util.gpa);
     aqueous.layout_states.deinit(util.gpa);
@@ -843,6 +852,7 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
     }
 
     aqueous.syncKeepRenderTimer();
+    aqueous.syncFramePacingTimer();
 }
 
 /// Apply client-originated fullscreen transitions before layout reconciliation
@@ -4085,6 +4095,44 @@ fn handleKeepRenderTimer(aqueous: *Aqueous) c_int {
     return 0;
 }
 
+/// Watchdog tick interval. Short enough that a dropped frame callback is healed
+/// within a few frames, long enough to stay cheap relative to output refresh.
+const frame_pacing_interval_ms: i32 = 16;
+
+/// Arm the frame-pacing watchdog while any mapped window exists. Re-evaluated
+/// every manage cycle (alongside syncKeepRenderTimer) so it disarms once the last
+/// window unmaps and the compositor can idle again.
+fn syncFramePacingTimer(aqueous: *Aqueous) void {
+    const timer = aqueous.frame_pacing_timer orelse return;
+    var windows = server.wm.windows.iterator();
+    while (windows.next()) |window| {
+        if (window.state != .mapped or window.impl == .destroying) continue;
+        timer.timerUpdate(frame_pacing_interval_ms) catch log.warn("unable to arm frame-pacing watchdog", .{});
+        return;
+    }
+    timer.timerUpdate(0) catch log.warn("unable to disarm frame-pacing watchdog", .{});
+}
+
+fn handleFramePacingTimer(aqueous: *Aqueous) c_int {
+    const now_ms = util.msecTimestamp();
+    var mapped: usize = 0;
+    var windows = server.wm.windows.iterator();
+    while (windows.next()) |window| {
+        if (window.state != .mapped or window.impl == .destroying) continue;
+        mapped += 1;
+        window.healStuckFrameCallback(now_ms);
+    }
+    const timer = aqueous.frame_pacing_timer orelse return 0;
+    // Self-heal if the last mapped window went away without a manage cycle.
+    if (mapped == 0) {
+        timer.timerUpdate(0) catch log.warn("unable to disarm frame-pacing watchdog", .{});
+        return 0;
+    }
+    // Wayland timers are one-shot.
+    timer.timerUpdate(frame_pacing_interval_ms) catch log.warn("unable to re-arm frame-pacing watchdog", .{});
+    return 0;
+}
+
 fn handleReloadTimer(aqueous: *Aqueous) c_int {
     defer if (aqueous.reload_timer) |timer| timer.timerUpdate(1000) catch log.warn("unable to re-arm configuration monitor", .{});
     if (@import("../DisplayPreview.zig").active()) return 0;
@@ -4199,6 +4247,7 @@ fn applyGlobalConfig(aqueous: *Aqueous) void {
             .brightness = @floatCast(config.blur_brightness),
             .vibrancy = @floatCast(config.blur_vibrancy),
             .vibrancy_darkness = @floatCast(config.blur_vibrancy_darkness),
+            .max_luminance = @floatCast(config.blur_max_luminance),
         },
         opacity,
         config.workspace_transition_enabled,

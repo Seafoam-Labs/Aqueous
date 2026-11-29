@@ -82,7 +82,7 @@ fedora_dependencies() {
     # Resolve session dependencies before spending time compiling. DMS can
     # come from enabled repositories or the explicitly selected upstream COPR.
     sudo dnf "${fedora_yes[@]}" install \
-        'dms >= 1.6.1' uwsm foot nemo grim slurp wl-clipboard libnotify \
+        'dms >= 1.6.1' uwsm foot nemo grabit wl-clipboard libnotify \
         glib2 fontconfig freetype libdecor libXcursor vulkan-loader \
         mesa-vulkan-drivers pipewire wireplumber xdg-desktop-portal \
         xdg-desktop-portal-gtk
@@ -222,7 +222,7 @@ Source1: files.list
 Provides: aqueous = %{version}-%{release}
 Conflicts: aqueous aqueous-bin aqueous-git-intel aqueous-git-dms
 Requires: dms >= 1.6.1
-Requires: uwsm foot nemo grim slurp wl-clipboard libnotify glib2
+Requires: uwsm foot nemo grabit wl-clipboard libnotify glib2
 Requires: fontconfig freetype libdecor libXcursor vulkan-loader mesa-vulkan-drivers
 Requires: pipewire wireplumber xdg-desktop-portal xdg-desktop-portal-gtk
 Requires: xorg-x11-server-Xwayland systemd gsettings-desktop-schemas
