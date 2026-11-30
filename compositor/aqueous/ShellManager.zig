@@ -56,7 +56,7 @@ pub fn init(manager: *ShellManager) !void {
     const hex = std.fmt.bytesToHex(random, .lower);
     @memcpy(manager.session[0..32], &hex);
     manager.session[32] = 0;
-    manager.global = try wl.Global.create(server.wl_server, protocol, 5, *ShellManager, manager, bind);
+    manager.global = try wl.Global.create(server.wl_server, protocol, 6, *ShellManager, manager, bind);
     manager.initialized = true;
     server.wl_server.addDestroyListener(&manager.server_destroy);
 }
@@ -528,6 +528,10 @@ fn request(resource: *protocol, req: protocol.Request, client: *Client) void {
                 return;
             }
             if (@backingInt(action) >= @backingInt(Types.Action.pinboard_show) and resource.getVersion() < 5) {
+                result(client, args.request_id, .unsupported);
+                return;
+            }
+            if (@backingInt(action) >= @backingInt(Types.Action.debug_tint) and resource.getVersion() < 6) {
                 result(client, args.request_id, .unsupported);
                 return;
             }
