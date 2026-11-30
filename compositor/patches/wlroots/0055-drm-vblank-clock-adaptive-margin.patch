@@ -1,8 +1,8 @@
 diff --git a/backend/drm/drm.c b/backend/drm/drm.c
-index 3b932e21..fd77373d 100644
+index 3b932e21..d0817a20 100644
 --- a/backend/drm/drm.c
 +++ b/backend/drm/drm.c
-@@ -29,6 +29,270 @@
+@@ -29,6 +29,285 @@
  #include <wlr/util/transform.h>
  #include <xf86drm.h>
  #include <xf86drmMode.h>
@@ -16,6 +16,12 @@ index 3b932e21..fd77373d 100644
 +// grows when flips miss their target vblank and decays when they land cleanly.
 +#define DRM_DEFAULT_POST_COMMIT_MARGIN_NS 1500000ULL
 +#define DRM_POST_COMMIT_MARGIN_DELTA_NS 500000ULL
++// Minimum window before a pending flip is treated as lost. A legitimate flip can
++// take far longer than a couple of refresh periods when an explicit-sync GPU
++// in-fence delays completion; recovering on a short timer would release a buffer
++// the kernel is still scanning out (GPU fault) and reject the next commit with
++// EBUSY. Only a genuinely dropped event should outlast this window.
++#define DRM_FLIP_RECOVERY_TIMEOUT_NS 250000000ULL
 +
 +static struct wlr_drm_backend *seq_event_backend;
 +
@@ -26,6 +32,14 @@ index 3b932e21..fd77373d 100644
 +	struct timespec ts;
 +	clock_gettime(CLOCK_MONOTONIC, &ts);
 +	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
++}
++
++static uint64_t drm_connector_flip_recovery_deadline(struct wlr_drm_connector *conn) {
++	uint64_t window = 2 * mhz_to_nsec(conn->refresh);
++	if (window < DRM_FLIP_RECOVERY_TIMEOUT_NS) {
++		window = DRM_FLIP_RECOVERY_TIMEOUT_NS;
++	}
++	return conn->flip_commit_ns + window;
 +}
 +
 +static void drm_crtc_queue_sequence(struct wlr_drm_crtc *crtc, int fd) {
@@ -151,7 +165,7 @@ index 3b932e21..fd77373d 100644
 +	if (conn->pending_page_flip != NULL) {
 +		// Watchdog: recover a committed flip whose kernel event never arrived.
 +		if (conn->flip_commit_ns != 0 && conn->refresh > 0) {
-+			uint64_t deadline = conn->flip_commit_ns + 2 * mhz_to_nsec(conn->refresh);
++			uint64_t deadline = drm_connector_flip_recovery_deadline(conn);
 +			uint64_t now = drm_now_ns();
 +			if (now >= deadline) {
 +				drm_connector_recover_flip(conn);
@@ -186,8 +200,9 @@ index 3b932e21..fd77373d 100644
 +	uint64_t target = 0;
 +	if (conn->pending_page_flip != NULL && conn->flip_commit_ns != 0) {
 +		// Presentation watchdog deadline, measured from the commit so it still
-+		// fires if the vblank sequence clock stops.
-+		target = conn->flip_commit_ns + 2 * mhz_to_nsec(conn->refresh);
++		// fires if the vblank sequence clock stops. The window is generous so a
++		// slow explicit-sync flip is never mistaken for a lost event.
++		target = drm_connector_flip_recovery_deadline(conn);
 +	} else if (conn->output.needs_frame && !conn->output.frame_pending &&
 +			conn->next_vblank_nsec != 0) {
 +		// Damage-driven pacing: wake shortly before the next vblank so the
@@ -273,7 +288,7 @@ index 3b932e21..fd77373d 100644
  
  #if HAVE_LIBLIFTOFF
  #include <libliftoff.h>
-@@ -605,6 +869,7 @@ static void drm_connector_set_pending_page_flip(struct wlr_drm_connector *conn,
+@@ -605,6 +884,7 @@ static void drm_connector_set_pending_page_flip(struct wlr_drm_connector *conn,
  		}
  	}
  	conn->pending_page_flip = page_flip;
@@ -281,7 +296,7 @@ index 3b932e21..fd77373d 100644
  }
  
  static void drm_connector_apply_commit(const struct wlr_drm_connector_state *state,
-@@ -661,10 +926,21 @@ static void drm_connector_apply_commit(const struct wlr_drm_connector_state *sta
+@@ -661,10 +941,21 @@ static void drm_connector_apply_commit(const struct wlr_drm_connector_state *sta
  
  	drm_connector_set_pending_page_flip(conn, page_flip);
  
@@ -303,7 +318,7 @@ index 3b932e21..fd77373d 100644
  	if (!state->active) {
  		drm_plane_finish_surface(crtc->primary);
  		drm_plane_finish_surface(crtc->cursor);
-@@ -2189,6 +2465,15 @@ static void handle_page_flip(int fd, unsigned seq,
+@@ -2189,6 +2480,15 @@ static void handle_page_flip(int fd, unsigned seq,
  	struct wlr_drm_connector *conn = drm_page_flip_pop(page_flip, crtc_id);
  	if (conn != NULL) {
  		conn->pending_page_flip = NULL;
@@ -319,7 +334,7 @@ index 3b932e21..fd77373d 100644
  	}
  
  	uint32_t present_flags = WLR_OUTPUT_PRESENT_HW_CLOCK | WLR_OUTPUT_PRESENT_HW_COMPLETION;
-@@ -2196,7 +2481,12 @@ static void handle_page_flip(int fd, unsigned seq,
+@@ -2196,7 +2496,12 @@ static void handle_page_flip(int fd, unsigned seq,
  		present_flags |= WLR_OUTPUT_PRESENT_VSYNC;
  	}
  
@@ -333,7 +348,7 @@ index 3b932e21..fd77373d 100644
  		drm_page_flip_destroy(page_flip);
  	}
  
-@@ -2204,79 +2494,24 @@ static void handle_page_flip(int fd, unsigned seq,
+@@ -2204,79 +2509,24 @@ static void handle_page_flip(int fd, unsigned seq,
  		return;
  	}
  
@@ -418,7 +433,7 @@ index 3b932e21..fd77373d 100644
  	};
  
  	if (drmHandleEvent(fd, &event) != 0) {
-@@ -2304,6 +2539,11 @@ void destroy_drm_connector(struct wlr_drm_connector *conn) {
+@@ -2304,6 +2554,11 @@ void destroy_drm_connector(struct wlr_drm_connector *conn) {
  	}
  	disconnect_drm_connector(conn);
  
