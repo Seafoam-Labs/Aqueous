@@ -2,7 +2,7 @@
 # Minimal stable compositor for consumers such as pearl-greeter.
 pkgname=aqueous
 pkgver=1.3.3
-pkgrel=1
+pkgrel=2
 pkgdesc='Aqueous Wayland compositor (stable, compositor only)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Seafoam-Labs/Aqueous'

@@ -4,7 +4,7 @@
 pkgbase=aqueous-bin
 pkgname=(aqueous-core-bin aqueous-session-bin xdg-desktop-portal-aqueous-bin aqueous-integration-dms-bin aqueous-integration-noctalia-bin aqueous-integration-pearl-bin aqueous-shell-dms-bin aqueous-shell-noctalia-bin aqueous-shell-pearl-bin aqueous-bin)
 pkgver=1.3.3
-pkgrel=1
+pkgrel=2
 # Keep tested binary/library bytes and component manifests stable.
 options=('!strip' '!debug' '!zipman')
 pkgdesc="Aqueous component packages (prebuilt release)"

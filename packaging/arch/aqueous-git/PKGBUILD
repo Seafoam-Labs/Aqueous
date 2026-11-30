@@ -5,7 +5,7 @@ pkgname=(aqueous-core-git aqueous-shell-none-git aqueous-session-git xdg-desktop
          aqueous-shell-dms-git aqueous-shell-noctalia-git aqueous-shell-pearl-git aqueous-git)
 _channel=git
 pkgver=1.3.3
-pkgrel=1
+pkgrel=2
 pkgdesc='Aqueous Git compositor, desktop components and optional shell presets (co-installable with stable)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Seafoam-Labs/Aqueous'
