@@ -4,8 +4,8 @@ pkgname=(aqueous-core aqueous-session xdg-desktop-portal-aqueous
          aqueous-integration-dms aqueous-integration-noctalia aqueous-integration-pearl
          aqueous-shell-dms aqueous-shell-noctalia aqueous-shell-pearl aqueous)
 pkgbase=aqueous
-pkgver=1.3.3
-pkgrel=2
+pkgver=1.3.4
+pkgrel=1
 # Keep tested binary/library bytes and component manifests stable.
 options=('!strip' '!debug' '!zipman')
 pkgdesc="Aqueous single-process Wayland compositor"
