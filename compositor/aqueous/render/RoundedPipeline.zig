@@ -154,6 +154,7 @@ pub fn drawTexture(
     swapchain_path: bool,
     itm: ?auto_hdr.ItmParams,
     area_filter: bool,
+    debug_tint: bool,
 ) !bool {
     if (!validPass(&attributes.render_pass) or
         attributes.pipeline_layout == null or
@@ -165,7 +166,7 @@ pub fn drawTexture(
 
     const box = options.dst_box;
     if (box.width <= 0 or box.height <= 0) return false;
-    if (clip == null and itm == null and !area_filter) return false;
+    if (clip == null and itm == null and !area_filter and !debug_tint) return false;
 
     const texture_pipeline = try pipeline.texturePipelineFor(attributes);
     var vertex_push: TextureVertexPush = .{
@@ -189,9 +190,11 @@ pub fn drawTexture(
         .{ @floatCast(mask.x), @floatCast(mask.y), 0, 0 }
     else
         .{ 0, 0, 0, 0 };
-    // Spare slot: the area-downscale flag consumed by rounded_texture.frag.
-    // It shares color_rows[3] with the mask origin (xy) without conflict.
+    // Spare slots: the area-downscale and debug-tint flags consumed by
+    // rounded_texture.frag. They share color_rows[3] with the mask origin
+    // (xy) without conflict.
     fragment_push.color_matrix[3][2] = if (area_filter) 1.0 else 0.0;
+    fragment_push.color_matrix[3][3] = if (debug_tint) 1.0 else 0.0;
 
     const command_buffer = attributes.render_pass.command_buffer;
     c.vkCmdBindPipeline(
@@ -242,6 +245,7 @@ pub fn drawRect(
     options: *const c.struct_wlr_render_rect_options,
     effect: EffectMetadata.RectRenderData,
     swapchain_path: bool,
+    debug_tint: bool,
 ) !bool {
     var attributes = std.mem.zeroes(c.struct_wlr_vk_render_pass_attribs);
     if (!c.wlr_vk_render_pass_get_attribs(render_pass, &attributes)) {
@@ -275,7 +279,7 @@ pub fn drawRect(
             @floatFromInt(attributes.extent.width),
             @floatFromInt(attributes.extent.height),
             if (effect.has_inner) 1 else 0,
-            0,
+            if (debug_tint) 1 else 0,
         },
     };
     c.vkCmdBindPipeline(

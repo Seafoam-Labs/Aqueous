@@ -142,6 +142,7 @@ const defaults = [_]struct { []const u8, []const u8 }{
     .{ "toggle_scrolling_full_width", "Super+Shift+Z" },       .{ "toggle_floating", "Super+Shift+Space" },
     .{ "toggle_minimize", "Super+N" },                         .{ "unminimize_last", "Super+Shift+N" },
     .{ "lock_screen", "Super+Ctrl+L" },                        .{ "untrap_pointer", "Super+grave" },
+    .{ "toggle_debug_tint", "" },
 };
 
 pub fn initDefaults(snapshot: *Snapshot) void {

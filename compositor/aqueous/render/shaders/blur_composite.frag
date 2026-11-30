@@ -9,6 +9,7 @@ layout(push_constant) uniform PushConstants {
     vec4 appearance_data;
     vec4 sample_bounds;
     vec4 texture_region;
+    float debug_tint;
 } push_data;
 
 layout(location = 0) in vec2 uv;
@@ -112,4 +113,10 @@ void main() {
         }
     }
     output_color = color * coverage;
+
+    // Debug tint: blend in translucent green so overlapping composites
+    // accumulate darker green (same formula as niri's DEBUG_FLAGS tint).
+    if (push_data.debug_tint > 0.5) {
+        output_color = vec4(0.0, 0.2, 0.0, 0.2) + output_color * 0.8;
+    }
 }

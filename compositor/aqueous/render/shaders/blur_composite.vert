@@ -7,6 +7,7 @@ layout(push_constant) uniform PushConstants {
     vec4 appearance_data;
     vec4 sample_bounds;
     vec4 texture_region;
+    float debug_tint;
 } push_data;
 
 layout(location = 0) out vec2 uv;

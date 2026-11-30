@@ -50,11 +50,14 @@ aqueousctl overview toggle --output OUTPUT --json
 
 aqueousctl session reload --json
 aqueousctl session exit --json
+
+aqueousctl debug tint --json
+aqueousctl debug tint --state on|off --json
 ```
 
 `true|false` means choose exactly one value. Keep the displayed argument order
 for `layout` and `cursor`; their parsers require it. Shell command families
-(`shell`, `window`, `workspace`, `keyboard`, `overview`, `session`) require
+(`shell`, `window`, `workspace`, `keyboard`, `overview`, `session`, `debug`) require
 `--json`. `scene` supports `--dot`, not `--json`.
 
 ## Inspect windows and generate rules
@@ -293,6 +296,20 @@ aqueousctl session exit --json
 
 Ends the Aqueous session through orderly compositor termination after an
 accepted acknowledgement.
+
+## Toggle the render debug tint
+
+```sh
+aqueousctl debug tint --json
+aqueousctl debug tint --state on --json
+aqueousctl debug tint --state off --json
+```
+
+With the tint on, every draw composited through the Vulkan effect pipelines
+blends in translucent green, so overlapping composites accumulate darker green
+and scan-out regions stay clear. Direct scanout, promoted overlay planes, and
+hardware cursors are intentionally untinted. Omitting `--state` toggles. This
+command requires shell manager version 5.
 
 ## Results and scripting rules
 

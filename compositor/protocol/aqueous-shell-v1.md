@@ -182,6 +182,7 @@ aqueousctl overview hide --json
 aqueousctl overview toggle --output CONNECTOR --json
 aqueousctl session exit --json
 aqueousctl session reload --json
+aqueousctl debug tint [--state on|off] --json
 ```
 
 `session reload` requires manager version 2 and runs the normal configuration
@@ -190,6 +191,12 @@ reload path, including rules, input, output policy, and reload commands.
 `session.reload` with empty fields. As with other mutations, it is unavailable
 while locked or under external/comparison policy. An `applied` result follows
 policy settlement; startup-only options still require a compositor restart.
+
+`debug tint` requires manager version 5 and toggles the render debug tint:
+composited draws blend in translucent green so overlapping composites
+accumulate, while direct scanout and hardware-cursor paths stay untinted.
+`--state on|off` sets the flag; omitting it toggles. The JSON socket equivalent
+is `debug.tint` with an optional `value` ("on"/"off", empty toggles).
 
 Omit `--seat` only when exactly one seat exists; omit `--group` to target that
 seat's active keyboard group. Keyboard query returns the complete atomic shell

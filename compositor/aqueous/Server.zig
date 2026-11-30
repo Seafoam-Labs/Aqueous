@@ -84,6 +84,9 @@ renderer: *wlr.Renderer,
 allocator: *wlr.Allocator,
 vulkan_context: if (build_options.vulkan_effects) VulkanContext else void,
 effect_metadata: if (build_options.vulkan_effects) EffectMetadata else void,
+/// Debug tint: composited draws blend in translucent green (overlapping
+/// composites accumulate). Scanout and hardware-cursor paths stay untinted.
+debug_tint: bool = false,
 gpu_reset_recover: ?*wl.EventSource = null,
 fatal_error: ?anyerror = null,
 selection_attempt: usize,

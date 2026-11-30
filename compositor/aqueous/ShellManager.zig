@@ -56,7 +56,7 @@ pub fn init(manager: *ShellManager) !void {
     const hex = std.fmt.bytesToHex(random, .lower);
     @memcpy(manager.session[0..32], &hex);
     manager.session[32] = 0;
-    manager.global = try wl.Global.create(server.wl_server, protocol, 4, *ShellManager, manager, bind);
+    manager.global = try wl.Global.create(server.wl_server, protocol, 5, *ShellManager, manager, bind);
     manager.initialized = true;
     server.wl_server.addDestroyListener(&manager.server_destroy);
 }
@@ -523,6 +523,10 @@ fn request(resource: *protocol, req: protocol.Request, client: *Client) void {
             }
             const action: Types.Action = @fromBackingInt(@intCast(@backingInt(args.action)));
             if (action == .session_reload and resource.getVersion() < 2) {
+                result(client, args.request_id, .unsupported);
+                return;
+            }
+            if (action == .debug_tint and resource.getVersion() < 5) {
                 result(client, args.request_id, .unsupported);
                 return;
             }
