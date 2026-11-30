@@ -1,23 +1,24 @@
 diff --git a/types/scene/surface.c b/types/scene/surface.c
-index 62154889..6432706c 100644
+index 62154889..cd860640 100644
 --- a/types/scene/surface.c
 +++ b/types/scene/surface.c
-@@ -601,7 +601,17 @@ static void handle_scene_surface_surface_commit(
+@@ -601,8 +601,17 @@ static void handle_scene_surface_surface_commit(
  	int lx, ly;
  	bool enabled = wlr_scene_node_coords(&scene_buffer->node, &lx, &ly);
  	struct wlr_output *output = get_surface_frame_pacing_output(surface->surface);
 -	if (!wl_list_empty(&surface->surface->current.frame_callback_list) && output && enabled) {
-+	if (output == NULL && scene_buffer->primary_output != NULL) {
-+		output = scene_buffer->primary_output->output;
-+	}
-+	// Schedule a frame for any enabled surface presenting a buffer, not just
-+	// ones with a pending wl_surface.frame callback. Explicit-sync clients may
-+	// not request frame callbacks, and their commit damage can be culled to
-+	// empty when the buffer node is transiently occluded (e.g. by its own
-+	// swapchain subsurface). Relying on the callback list or damage alone then
-+	// stops scheduling frames: the scanout flip stalls, buffer releases stop,
-+	// and the client deadlocks waiting for a free swapchain image.
-+	if (enabled && output != NULL && surface->surface->current.buffer != NULL) {
- 		wlr_output_schedule_frame(output);
+-		wlr_output_schedule_frame(output);
++	if (!wl_list_empty(&surface->surface->current.frame_callback_list) && enabled) {
++		// A visible surface can transiently read as suspended (pacing output
++		// NULL) when it is occluded by its own swapchain subsurface. Fall back
++		// to the buffer's primary output so a waiting client still gets frames
++		// scheduled instead of starving until an unrelated commit forces one.
++		if (output == NULL && scene_buffer->primary_output != NULL) {
++			output = scene_buffer->primary_output->output;
++		}
++		if (output != NULL) {
++			wlr_output_schedule_frame(output);
++		}
  	}
  }
+ 

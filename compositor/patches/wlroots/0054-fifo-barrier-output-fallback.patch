@@ -1,0 +1,24 @@
+--- a/types/wlr_fifo_v1.c
++++ b/types/wlr_fifo_v1.c
+@@ -132,6 +132,21 @@
+ }
+ static void update_output(struct fifo_surface *fifo) {
+     struct wlr_output *output = pacing_output(fifo->synced.surface);
++    if (output == NULL) {
++        /* A surface occluded by its own swapchain subsurface reads as suspended
++         * (pacing_output NULL) yet is still entered on its output. Fall back to an
++         * enabled entered output so its barrier still clears on a successful commit
++         * (presentation-driven, like other compositors' vblank clear) instead of
++         * stranding every wait_barrier commit. Truly hidden surfaces have no
++         * enabled entered output and keep NULL, preserving hidden pacing. */
++        struct wlr_surface_output *entered;
++        wl_list_for_each(entered, &fifo->synced.surface->current_outputs, link) {
++            if (entered->output->enabled) {
++                output = entered->output;
++                break;
++            }
++        }
++    }
+     if (output) remove_hidden(fifo);
+     if (output == fifo->output) return;
+     disconnect_output(fifo);
