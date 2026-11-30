@@ -177,6 +177,9 @@ pub const Snapshot = struct {
     /// opt-in rollout `auto` keeps the hardware pipeline disabled; see
     /// DrmColorPipeline.
     color_pipeline: DrmColorPipeline = .auto,
+    /// Startup-only diagnostic flip/fence trace (wlroots AQUEOUS_TRACE_FLIP).
+    /// Logs slow page-flips plus color-pipeline and image-description changes.
+    trace_flip: bool = false,
 
     pub fn resolveOutput(snapshot: *const Snapshot, identity: OutputIdentity) ?layout.LayoutId {
         // Name matches have precedence even if a metadata selector appeared first.
@@ -250,6 +253,8 @@ pub fn apply(snapshot: *Snapshot, layout_snapshot: *layout.Snapshot, source: []c
                 snapshot.overlay_planes = parseBool(value) orelse snapshot.overlay_planes;
             } else if (std.mem.eql(u8, key, "color_pipeline")) {
                 snapshot.color_pipeline = std.meta.stringToEnum(DrmColorPipeline, value) orelse snapshot.color_pipeline;
+            } else if (std.mem.eql(u8, key, "trace_flip")) {
+                snapshot.trace_flip = parseBool(value) orelse snapshot.trace_flip;
             },
             .struts => applyStrut(&snapshot.struts, key, value),
             .state => {
@@ -556,6 +561,18 @@ test "render color pipeline defaults auto and ignores invalid overrides" {
     try std.testing.expectEqual(DrmColorPipeline.on, snapshot.color_pipeline);
     apply(&snapshot, &layout_snapshot, "[render]\ncolor_pipeline = \"ON\"");
     try std.testing.expectEqual(DrmColorPipeline.on, snapshot.color_pipeline);
+}
+
+test "render trace_flip defaults off and parses bool overrides" {
+    var snapshot: Snapshot = .{};
+    var layout_snapshot: layout.Snapshot = .{};
+    try std.testing.expectEqual(false, snapshot.trace_flip);
+    apply(&snapshot, &layout_snapshot, "[render]\ntrace_flip = true");
+    try std.testing.expectEqual(true, snapshot.trace_flip);
+    apply(&snapshot, &layout_snapshot, "[render]\ntrace_flip = false");
+    try std.testing.expectEqual(false, snapshot.trace_flip);
+    apply(&snapshot, &layout_snapshot, "[render]\ntrace_flip = \"invalid\"");
+    try std.testing.expectEqual(false, snapshot.trace_flip);
 }
 
 test "Num Lock parsing records only valid explicit values" {

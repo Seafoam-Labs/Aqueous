@@ -277,6 +277,10 @@ pub fn reloadConfig(aqueous: *Aqueous) !void {
         log.warn("render.color_pipeline is startup-only; restart Aqueous to apply the change", .{});
         replacement.wm.color_pipeline = aqueous.config.wm.color_pipeline;
     }
+    if (replacement.wm.trace_flip != aqueous.config.wm.trace_flip) {
+        log.warn("render.trace_flip is startup-only; restart Aqueous to apply the change", .{});
+        replacement.wm.trace_flip = aqueous.config.wm.trace_flip;
+    }
     preserveTabletPolicy(aqueous, &replacement);
     aqueous.config = replacement;
     if (aqueous.pending_tiled_transfer) |*pending| pending.target = null;
@@ -4163,6 +4167,10 @@ fn handleReloadTimer(aqueous: *Aqueous) c_int {
         if (replacement.wm.color_pipeline != aqueous.config.wm.color_pipeline) {
             log.warn("render.color_pipeline is startup-only; restart Aqueous to apply the change", .{});
             replacement.wm.color_pipeline = aqueous.config.wm.color_pipeline;
+        }
+        if (replacement.wm.trace_flip != aqueous.config.wm.trace_flip) {
+            log.warn("render.trace_flip is startup-only; restart Aqueous to apply the change", .{});
+            replacement.wm.trace_flip = aqueous.config.wm.trace_flip;
         }
         preserveTabletPolicy(aqueous, &replacement);
         aqueous.config = replacement;

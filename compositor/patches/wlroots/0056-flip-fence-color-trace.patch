@@ -1,0 +1,160 @@
+diff --git a/backend/drm/atomic.c b/backend/drm/atomic.c
+index 605e11e8..d12c68a0 100644
+--- a/backend/drm/atomic.c
++++ b/backend/drm/atomic.c
+@@ -7,6 +7,7 @@
+ #include <drm_fourcc.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <unistd.h>
+ #include <wlr/render/drm_syncobj.h>
+ #include <wlr/util/box.h>
+@@ -391,9 +392,17 @@ bool drm_atomic_connector_prepare(struct wlr_drm_connector_state *state, bool mo
+ 			state->base->image_description ? state->base->image_description->primaries : 0);
+ 	}
+ 
+-	if ((state->base->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION) &&
+-			!create_hdr_output_metadata_blob(drm, state->base->image_description, &state->hdr_output_metadata)) {
+-		return false;
++	if (state->base->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION) {
++		const char *trace = getenv("AQUEOUS_TRACE_FLIP");
++		if (trace != NULL && strcmp(trace, "1") == 0) {
++			const struct wlr_output_image_description *d = state->base->image_description;
++			wlr_log(WLR_INFO, "TRACE image description committed: tf=%d primaries=%d",
++				d != NULL ? (int)d->transfer_function : -1,
++				d != NULL ? (int)d->primaries : -1);
++		}
++		if (!create_hdr_output_metadata_blob(drm, state->base->image_description, &state->hdr_output_metadata)) {
++			return false;
++		}
+ 	}
+ 
+ 	state->vrr_enabled = vrr_enabled;
+diff --git a/backend/drm/color_pipeline.c b/backend/drm/color_pipeline.c
+index 6aee5b6a..40ce951c 100644
+--- a/backend/drm/color_pipeline.c
++++ b/backend/drm/color_pipeline.c
+@@ -453,8 +453,10 @@ void drm_color_pipeline_state_finish(struct wlr_drm_connector_state *s, bool com
+ 	wl_array_for_each(p, &s->color_pipeline_state) {
+ 		if (committed) {
+ 			if (p->plane->logged_root != p->root) {
+-				wlr_log(WLR_DEBUG, "DRM fd %d CRTC %u plane %u: color pipeline %u active", drm->fd,
+-					crtc, p->plane->id, p->root);
++				const char *trace = getenv("AQUEOUS_TRACE_FLIP");
++				wlr_log(trace != NULL && strcmp(trace, "1") == 0 ? WLR_INFO : WLR_DEBUG,
++					"TRACE color pipeline change: DRM fd %d CRTC %u plane %u: root %u -> %u",
++					drm->fd, crtc, p->plane->id, p->plane->logged_root, p->root);
+ 			}
+ 			p->plane->logged_root = p->root;
+ 			p->plane->committed_crtc = crtc;
+diff --git a/backend/drm/drm.c b/backend/drm/drm.c
+index 3b932e21..911d77c8 100644
+--- a/backend/drm/drm.c
++++ b/backend/drm/drm.c
+@@ -34,6 +34,25 @@
+ #include <libliftoff.h>
+ #endif
+ 
++// Diagnostic flip/fence trace, enabled with AQUEOUS_TRACE_FLIP=1. Logs slow
++// page-flips with their commit->completion latency and whether the client's
++// explicit-sync in-fence was already signaled at commit. No behavioral effect;
++// remove after diagnosis.
++static bool trace_flip_enabled(void) {
++	static int enabled = -1;
++	if (enabled < 0) {
++		const char *e = getenv("AQUEOUS_TRACE_FLIP");
++		enabled = (e != NULL && strcmp(e, "1") == 0) ? 1 : 0;
++	}
++	return enabled == 1;
++}
++
++static uint64_t trace_now_ns(void) {
++	struct timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
++}
++
+ // Output state which needs a KMS commit to be applied
+ static const uint32_t COMMIT_OUTPUT_STATE =
+ 	WLR_OUTPUT_STATE_BUFFER |
+@@ -661,6 +680,28 @@ static void drm_connector_apply_commit(const struct wlr_drm_connector_state *sta
+ 
+ 	drm_connector_set_pending_page_flip(conn, page_flip);
+ 
++	if (trace_flip_enabled() && page_flip != NULL) {
++		conn->trace_commit_ns = trace_now_ns();
++		conn->trace_commit_seq = conn->output.commit_seq;
++		conn->trace_has_wait = state->wait_timeline != NULL;
++		conn->trace_wait_point = state->wait_point;
++		conn->trace_release_point = state->base->signal_point;
++		conn->trace_in_fence_signaled = false;
++		if (state->wait_timeline != NULL) {
++			bool signaled = false;
++			if (wlr_drm_syncobj_timeline_check(state->wait_timeline,
++					state->wait_point, 0, &signaled)) {
++				conn->trace_in_fence_signaled = signaled;
++			}
++		}
++		wlr_drm_conn_log(conn, WLR_INFO,
++			"TRACE commit seq=%u wait=%llu release=%llu fence=%s",
++			conn->trace_commit_seq, (unsigned long long)conn->trace_wait_point,
++			(unsigned long long)conn->trace_release_point,
++			conn->trace_has_wait ?
++				(conn->trace_in_fence_signaled ? "signaled" : "NOT-signaled") : "none");
++	}
++
+ 	if (state->base->committed & WLR_OUTPUT_STATE_MODE) {
+ 		conn->refresh = calculate_refresh_rate(&state->mode);
+ 	}
+@@ -2189,6 +2230,19 @@ static void handle_page_flip(int fd, unsigned seq,
+ 	struct wlr_drm_connector *conn = drm_page_flip_pop(page_flip, crtc_id);
+ 	if (conn != NULL) {
+ 		conn->pending_page_flip = NULL;
++		if (trace_flip_enabled() && conn->trace_commit_ns != 0) {
++			uint64_t latency_us = (trace_now_ns() - conn->trace_commit_ns) / 1000;
++			if (latency_us > 20000) {
++				wlr_drm_conn_log(conn, WLR_INFO,
++					"TRACE slow flip: commit_seq=%u seq=%u latency=%llu us wait=%llu release=%llu in_fence_at_commit=%s",
++					conn->trace_commit_seq, seq, (unsigned long long)latency_us,
++					(unsigned long long)conn->trace_wait_point,
++					(unsigned long long)conn->trace_release_point,
++					conn->trace_has_wait ?
++						(conn->trace_in_fence_signaled ? "signaled" : "NOT-signaled") : "none");
++			}
++			conn->trace_commit_ns = 0;
++		}
+ 	}
+ 
+ 	uint32_t present_flags = WLR_OUTPUT_PRESENT_HW_CLOCK | WLR_OUTPUT_PRESENT_HW_COMPLETION;
+@@ -2216,6 +2270,11 @@ static void handle_page_flip(int fd, unsigned seq,
+ 	if (plane->queued_fb) {
+ 		drm_fb_move(&plane->current_fb, &plane->queued_fb);
+ 		if (plane->current_release_timeline != NULL) {
++			if (trace_flip_enabled()) {
++				wlr_drm_conn_log(conn, WLR_INFO,
++					"TRACE release point=%llu flip_seq=%u",
++					(unsigned long long)plane->current_release_point, seq);
++			}
+ 			wlr_drm_syncobj_timeline_signal(plane->current_release_timeline, plane->current_release_point);
+ 			wlr_drm_syncobj_timeline_unref(plane->current_release_timeline);
+ 		}
+diff --git a/include/backend/drm/drm.h b/include/backend/drm/drm.h
+index b9d37bfa..da14059b 100644
+--- a/include/backend/drm/drm.h
++++ b/include/backend/drm/drm.h
+@@ -233,6 +233,14 @@ struct wlr_drm_connector {
+ 	// Last committed page-flip
+ 	struct wlr_drm_page_flip *pending_page_flip;
+ 
++	// Diagnostic flip/fence trace (AQUEOUS_TRACE_FLIP=1); no behavioral effect.
++	uint64_t trace_commit_ns;
++	uint32_t trace_commit_seq;
++	uint64_t trace_wait_point;
++	uint64_t trace_release_point;
++	bool trace_in_fence_signaled;
++	bool trace_has_wait;
++
+ 	// Atomic modesetting only
+ 	uint32_t colorspace;
+ 	uint32_t hdr_output_metadata;

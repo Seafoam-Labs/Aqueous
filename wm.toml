@@ -186,6 +186,14 @@ overlay_planes = false
 # transform. Startup-only: restart Aqueous after changing this. An explicit
 # AQUEOUS_DRM_COLOR_PIPELINE environment variable overrides this setting.
 color_pipeline = "auto"
+# Diagnostic flip/fence trace (default off). When true, wlroots logs slow
+# page-flips (commit->completion latency and whether the client's explicit-sync
+# in-fence was already signaled at commit), per-commit wait/release fence points,
+# buffer-release signals, color-pipeline root changes, and HDR image-description
+# commits. Useful for diagnosing presentation stalls; verbose (roughly a line per
+# frame). Startup-only: restart Aqueous after changing this. An explicit
+# AQUEOUS_TRACE_FLIP environment variable overrides this setting.
+trace_flip = false
 
 # -----------------------------------------------------------------------------
 # Per-workspace layout overrides. Each [[workspace]] block forces one workspace

@@ -177,6 +177,13 @@ pub fn main(init: std.process.Init.Minimal) anyerror!void {
     }
     if (setenv("AQUEOUS_DRM_COLOR_PIPELINE", @tagName(startup_config.wm.color_pipeline), 1) != 0)
         return error.SetEnvironmentFailed;
+    // Diagnostic flip/fence trace; wlroots reads AQUEOUS_TRACE_FLIP at the first
+    // page-flip. Keep the environment switch as an explicit troubleshooting override.
+    if (init.environ.getPosix("AQUEOUS_TRACE_FLIP")) |value| {
+        startup_config.wm.trace_flip = std.mem.eql(u8, value, "1") or std.mem.eql(u8, value, "true");
+    }
+    if (setenv("AQUEOUS_TRACE_FLIP", if (startup_config.wm.trace_flip) "1" else "0", 1) != 0)
+        return error.SetEnvironmentFailed;
     const overlay_planes_enabled = if (result.flags.@"drm-overlay-planes")
         true
     else if (result.flags.@"no-drm-overlay-planes")
