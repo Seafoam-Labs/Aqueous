@@ -61,6 +61,9 @@ patch_files=(
     "$here/patches/wlroots/0052-scene-frame-pacing-fallback.patch"
     "$here/patches/wlroots/0054-fifo-barrier-output-fallback.patch"
     "$here/patches/wlroots/0056-flip-fence-color-trace.patch"
+    "$here/patches/wlroots/0057-drm-color-pipeline-nvidia-planner.patch"
+    "$here/patches/wlroots/0058-color-pipeline-post-blend-encode.patch"
+    "$here/patches/wlroots/0059-scene-post-blend-cursor.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}

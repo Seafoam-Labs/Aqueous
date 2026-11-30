@@ -161,6 +161,9 @@ let
       "${src}/compositor/patches/wlroots/0049-cursor-linear-gpu-copy.patch"
       "${src}/compositor/patches/wlroots/0050-drm-color-pipeline-opt-in.patch"
       "${src}/compositor/patches/wlroots/0051-drm-amd-matrix-clamp.patch"
+      "${src}/compositor/patches/wlroots/0057-drm-color-pipeline-nvidia-planner.patch"
+      "${src}/compositor/patches/wlroots/0058-color-pipeline-post-blend-encode.patch"
+      "${src}/compositor/patches/wlroots/0059-scene-post-blend-cursor.patch"
     ];
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending
