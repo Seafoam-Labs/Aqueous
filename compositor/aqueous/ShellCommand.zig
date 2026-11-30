@@ -22,6 +22,7 @@ pub const Action = enum(u32) {
     switcher_next,
     switcher_previous,
     switcher_dismiss,
+    debug_tint,
 };
 
 pub const Status = enum(u32) {

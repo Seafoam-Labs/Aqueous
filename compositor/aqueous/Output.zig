@@ -417,6 +417,15 @@ pub fn damageBlurAppearance(output: *Output) void {
     scene_output.damage_ring.addWhole();
 }
 
+/// Repaint after the debug-tint flag flips. Only already-composited draws
+/// carry the tint, so direct-scanout outputs re-commit without GPU work.
+pub fn tintChanged(output: *Output) void {
+    if (comptime !build_options.vulkan_effects) return;
+    const scene_output = output.scene_output orelse return;
+    scene_output.damage_ring.addWhole();
+    if (output.wlr_output) |wlr_output| wlr_output.scheduleFrame();
+}
+
 fn destroyBlur(output: *Output) void {
     if (comptime build_options.vulkan_effects) {
         output.blur_cache.deinit(&server.vulkan_context.blur_pipeline);
@@ -705,7 +714,8 @@ fn roundedBufferHook(
     const attrs = attributes orelse return false;
     const policy = if (effect) |entry| entry.scale_filter else .auto;
     const area = bufferDrawNeedsArea(policy, opts);
-    if (effect == null and itm == null and !area) return false;
+    const tint = server.debug_tint;
+    if (effect == null and itm == null and !area and !tint) return false;
     const clip = if (effect) |entry| entry.clip else null;
     const physical_clip = if (clip) |mask|
         output.bufferEffectClip(scene_buffer, mask)
@@ -718,6 +728,7 @@ fn roundedBufferHook(
         output.effects_swapchain_path,
         itm,
         area,
+        tint,
     ) catch |err| {
         log.err("Vulkan rounded texture draw failed: {s}", .{@errorName(err)});
         return false;
@@ -819,16 +830,24 @@ fn roundedRectHook(
     const scene_rect: *wlr.SceneRect =
         @ptrCast(@alignCast(c_scene_rect orelse return false));
     if (isBlurMarker(scene_rect)) return true;
-    const effect = server.effect_metadata.rectData(scene_rect) orelse
-        return false;
     const rect_options = options orelse return false;
-    const geometry = output.rectEffect(scene_rect, rect_options, effect) orelse
-        return false;
+    const tint = server.debug_tint;
+    const geometry: EffectMetadata.RectRenderData =
+        if (server.effect_metadata.rectData(scene_rect)) |entry|
+            output.rectEffect(scene_rect, rect_options, entry) orelse
+                // Radius-less rects report null; synthesize plain geometry
+                // when tinting so they still get intercepted and tinted.
+                if (tint) .{ .outer_radii = .{ 0, 0, 0, 0 } } else return false
+        else if (tint)
+            .{ .outer_radii = .{ 0, 0, 0, 0 } }
+        else
+            return false;
     return server.vulkan_context.rounded_pipeline.drawRect(
         render_pass orelse return false,
         rect_options,
         geometry,
         output.effects_swapchain_path,
+        tint,
     ) catch |err| {
         log.err("Vulkan rounded rect draw failed: {s}", .{@errorName(err)});
         return false;
@@ -1144,6 +1163,7 @@ fn effectsNodeRender(
             config.passes,
             state.scale,
             config.appearance,
+            server.debug_tint,
         )
     else blk: {
         const output_cache = if (output.blur_node) |cache_node|
@@ -1163,6 +1183,7 @@ fn effectsNodeRender(
             config.passes,
             state.scale,
             config.appearance,
+            server.debug_tint,
         );
     };
     _ = rendered catch |err| {

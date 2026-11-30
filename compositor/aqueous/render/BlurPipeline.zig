@@ -34,11 +34,12 @@ const CompositePush = extern struct {
     appearance_data: [4]f32,
     sample_bounds: [4]f32,
     texture_region: [4]f32,
+    debug_tint: f32,
 };
 
 comptime {
     std.debug.assert(@sizeOf(OffscreenPush) == 48);
-    std.debug.assert(@sizeOf(CompositePush) == 96);
+    std.debug.assert(@sizeOf(CompositePush) == 100);
 }
 
 pub const Kernel = EffectMetadata.BlurKernel;
@@ -594,6 +595,7 @@ pub fn render(
     passes: c_int,
     scale: f32,
     appearance: Appearance,
+    debug_tint: bool,
 ) !bool {
     const kernel = resolveKernel(radius, passes, scale) orelse return false;
     if (effect.box.width <= 0 or effect.box.height <= 0) return false;
@@ -622,6 +624,7 @@ pub fn render(
         call.domain_half,
         resources.half_extent,
         appearance,
+        debug_tint,
     )) return false;
     pipeline.checkpoint_count += 1;
     return true;
@@ -641,6 +644,7 @@ pub fn renderCached(
     passes: c_int,
     scale: f32,
     appearance: Appearance,
+    debug_tint: bool,
 ) !bool {
     const kernel = resolveKernel(radius, passes, scale) orelse return false;
     if (effect.box.width <= 0 or effect.box.height <= 0) return false;
@@ -746,6 +750,7 @@ pub fn renderCached(
             domain_half,
             resource.extent,
             appearance,
+            debug_tint,
         )) return false;
         pipeline.checkpoint_count += 1;
         return true;
@@ -802,6 +807,7 @@ pub fn renderCached(
         domain_half,
         resource.extent,
         appearance,
+        debug_tint,
     )) return false;
     pipeline.checkpoint_count += 1;
     return true;
@@ -816,6 +822,7 @@ fn composite(
     domain_half: c.struct_wlr_box,
     texture_extent: c.VkExtent2D,
     appearance: Appearance,
+    debug_tint: bool,
 ) !bool {
     var attributes = std.mem.zeroes(c.struct_wlr_vk_render_pass_attribs);
     if (!c.wlr_vk_render_pass_get_attribs(render_pass, &attributes)) {
@@ -851,6 +858,7 @@ fn composite(
             @floatFromInt(domain_half.x),        @floatFromInt(domain_half.y),
             @floatFromInt(texture_extent.width), @floatFromInt(texture_extent.height),
         },
+        .debug_tint = if (debug_tint) 1 else 0,
     };
 
     c.vkCmdBindPipeline(

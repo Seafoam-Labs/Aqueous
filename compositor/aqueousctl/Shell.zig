@@ -15,7 +15,7 @@ const Options = struct {
 
 pub fn handles(args: []const [:0]const u8) bool {
     if (args.len < 2) return false;
-    for ([_][]const u8{ "shell", "window", "workspace", "session", "keyboard", "overview" }) |name|
+    for ([_][]const u8{ "shell", "window", "workspace", "session", "keyboard", "overview", "debug" }) |name|
         if (std.mem.eql(u8, args[1], name)) return true;
     return false;
 }
@@ -100,6 +100,13 @@ fn parse(args: []const [:0]const u8) !Options {
             opts.value = take(&flags, "--output") orelse return error.InvalidArguments;
             if (std.mem.eql(u8, verb, "show")) opts.action = .overview_show else if (std.mem.eql(u8, verb, "toggle")) opts.action = .overview_toggle else return error.InvalidArguments;
         }
+    } else if (std.mem.eql(u8, family, "debug")) {
+        if (!std.mem.eql(u8, verb, "tint")) return error.InvalidArguments;
+        opts.action = .debug_tint;
+        if (take(&flags, "--state")) |v| {
+            if (!std.mem.eql(u8, v, "on") and !std.mem.eql(u8, v, "off")) return error.InvalidArguments;
+            opts.value = v;
+        }
     } else return error.InvalidArguments;
     if (flags.count() != 0) return error.InvalidArguments;
     return opts;
@@ -152,6 +159,7 @@ pub fn run(args: []const [:0]const u8, output: *std.Io.Writer) !void {
     if (!state.ready) return error.MissingCapabilities;
     if (options.mode == .capabilities) return;
     if (options.mode == .command and options.action == .session_reload and manager.getVersion() < 2) return error.UnsupportedCompositor;
+    if (options.mode == .command and options.action == .debug_tint and manager.getVersion() < 5) return error.UnsupportedCompositor;
     if (options.mode == .command) manager.command(1, options.action, options.target, options.seat, options.value) else if (manager.getVersion() >= 3) manager.subscribeUnmanaged() else manager.subscribe();
     while (!state.done and state.failure == null) {
         try pump(display, if (options.mode == .watch and state.sequence != null) null else deadline);
@@ -192,7 +200,7 @@ fn onRegistry(registry: *wl.Registry, event: wl.Registry.Event, state: *State) v
     switch (event) {
         .global => |g| {
             if (!std.mem.eql(u8, std.mem.span(g.interface), std.mem.span(Protocol.interface.name))) return;
-            state.manager = registry.bind(g.name, Protocol, @min(g.version, 3)) catch {
+            state.manager = registry.bind(g.name, Protocol, @min(g.version, 5)) catch {
                 state.failure = error.OutOfMemory;
                 return;
             };
@@ -341,6 +349,12 @@ test "shell CLI rejects ambiguous or unknown mutation arguments" {
     const opts = try parse(&.{ "aqueousctl", "workspace", "rename", "--id", "7", "--name", "quoted \"name\"", "--json" });
     try t.expectEqual(Protocol.Action.workspace_rename, opts.action);
     try t.expectEqualStrings("quoted \"name\"", opts.value);
+    const tint = try parse(&.{ "aqueousctl", "debug", "tint", "--state", "on", "--json" });
+    try t.expectEqual(Protocol.Action.debug_tint, tint.action);
+    try t.expectEqualStrings("on", tint.value);
+    try t.expectEqualStrings("", (try parse(&.{ "aqueousctl", "debug", "tint", "--json" })).value);
+    try t.expectError(error.InvalidArguments, parse(&.{ "aqueousctl", "debug", "tint", "--state", "maybe", "--json" }));
+    try t.expectError(error.InvalidArguments, parse(&.{ "aqueousctl", "debug", "shader", "--json" }));
 }
 
 test "batch continuity requires exact base and session" {

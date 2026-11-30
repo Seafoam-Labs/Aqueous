@@ -176,6 +176,21 @@ pub fn execute(cmd: Types.Command) Types.Status {
                 if (server.aqueous.overview == null) return .unavailable;
             }
         },
+        .debug_tint => {
+            if (target.len != 0 or seat_name.len != 0) return .invalid;
+            const enabled = if (value.len == 0)
+                !server.debug_tint
+            else if (std.mem.eql(u8, value, "on"))
+                true
+            else if (std.mem.eql(u8, value, "off"))
+                false
+            else
+                return .invalid;
+            if (enabled == server.debug_tint) return .applied;
+            server.debug_tint = enabled;
+            var outputs = server.om.outputs.iterator(.forward);
+            while (outputs.next()) |output| output.tintChanged();
+        },
     }
     return .applied;
 }

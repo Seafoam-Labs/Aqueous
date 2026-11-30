@@ -375,6 +375,7 @@ expel_window_from_column    = "Super+Ctrl+K"   # move the focused stacked window
 # --- Opt-in actions (no default chord) ---
 reload_config         = "Super+R"          # immediately reload all TOML snapshots
 # reload_rules        = "Super+Shift+R"    # reload only rules.toml
+# toggle_debug_tint   = "Super+Shift+D"    # blend green into composited draws; scanout and hardware cursors stay untinted
 
 
 # Per-engine semantics:

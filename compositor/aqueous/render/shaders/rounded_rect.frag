@@ -50,4 +50,10 @@ void main() {
         ));
     }
     output_color = push_data.color * (outer * (1.0 - inner));
+
+    // Debug tint: blend in translucent green so overlapping composites
+    // accumulate darker green (same formula as niri's DEBUG_FLAGS tint).
+    if (push_data.output_data.w > 0.5) {
+        output_color = vec4(0.0, 0.2, 0.0, 0.2) + output_color * 0.8;
+    }
 }

@@ -2153,6 +2153,7 @@ fn runBuiltin(aqueous: *Aqueous, value: []const u8) void {
         return;
     }
     if (std.mem.eql(u8, action, "reload_config")) return aqueous.reloadConfig() catch |err| log.warn("configuration reload rejected: {}", .{err});
+    if (std.mem.eql(u8, action, "toggle_debug_tint")) return aqueous.toggleDebugTint();
     if (std.mem.eql(u8, action, "reload_rules")) {
         const tx = @import("../ConfigTransaction.zig");
         const io = std.Io.Threaded.global_single_threaded.io();
@@ -3327,6 +3328,18 @@ pub const ActiveWorkspaceLayout = struct {
     workspace: u32,
     layout: layout_config.LayoutId,
 };
+
+fn toggleDebugTint(aqueous: *Aqueous) void {
+    server.debug_tint = !server.debug_tint;
+    log.info("debug tint {}", .{server.debug_tint});
+    aqueous.notify(
+        if (server.debug_tint) "Debug tint on" else "Debug tint off",
+        null,
+        false,
+    );
+    var outputs = server.om.outputs.iterator(.forward);
+    while (outputs.next()) |output| output.tintChanged();
+}
 
 fn outputByName(name: []const u8) ?*@import("../Output.zig") {
     var outputs = server.om.outputs.iterator(.forward);

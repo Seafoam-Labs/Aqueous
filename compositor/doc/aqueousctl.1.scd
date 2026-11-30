@@ -185,6 +185,12 @@ aqueous_shell_manager_v1 protocol for live state and typed policy actions.
 *session exit --json*
 	Request orderly compositor termination after an accepted acknowledgement.
 
+*debug tint [--state on|off] --json*
+	Toggle the render debug tint. Composited draws blend in translucent
+	green so overlapping composites accumulate, while direct scanout,
+	promoted overlay planes and hardware cursors stay untinted. Omitting
+	*--state* toggles. Requires shell manager version 5.
+
 Shell commands requiring a seat may omit it only when exactly one seat exists.
 Mutations fail while locked or under external/comparison policy. JSON results
 include ok, status and sequence. Initial state and commands have a five-second

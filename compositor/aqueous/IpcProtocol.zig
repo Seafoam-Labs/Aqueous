@@ -92,6 +92,7 @@ pub fn command(a: std.mem.Allocator, params: std.json.ObjectMap) !Types.Command 
         .{ "overview.toggle", Types.Action.overview_toggle },       .{ "session.exit", Types.Action.session_exit },
         .{ "session.reload", Types.Action.session_reload },         .{ "switcher.next", Types.Action.switcher_next },
         .{ "switcher.previous", Types.Action.switcher_previous },   .{ "switcher.dismiss", Types.Action.switcher_dismiss },
+        .{ "debug.tint", Types.Action.debug_tint },
     };
     const selected: Types.Action = blk: {
         inline for (mappings) |mapping| if (std.mem.eql(u8, action, mapping[0])) break :blk mapping[1];
@@ -158,6 +159,10 @@ pub fn command(a: std.mem.Allocator, params: std.json.ObjectMap) !Types.Command 
             try only(fields, &.{"output"});
             cmd.value = try string(fields, "output");
         },
+        .debug_tint => {
+            try only(fields, &.{"value"});
+            cmd.value = try optionalString(fields, "value");
+        },
         .overview_hide, .session_exit, .session_reload => try only(fields, &.{}),
         .window_move_output => unreachable,
     }
@@ -192,11 +197,18 @@ test "typed command conversion rejects ambiguous moves and nonboolean state" {
     try std.testing.expect(cmd.output_by_id);
     const reload = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"action\":\"session.reload\",\"fields\":{}}", .{});
     try std.testing.expectEqual(Types.Action.session_reload, (try command(a, reload.object)).action);
+    const tint = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"action\":\"debug.tint\",\"fields\":{\"value\":\"on\"}}", .{});
+    const tint_cmd = try command(a, tint.object);
+    try std.testing.expectEqual(Types.Action.debug_tint, tint_cmd.action);
+    try std.testing.expectEqualStrings("on", tint_cmd.value);
+    const tint_bare = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"action\":\"debug.tint\",\"fields\":{}}", .{});
+    try std.testing.expectEqualStrings("", (try command(a, tint_bare.object)).value);
     for ([_][]const u8{
         "{\"action\":\"window.move\",\"fields\":{\"id\":\"w\",\"output\":\"2\",\"workspace\":\"3\"}}",
         "{\"action\":\"window.fullscreen\",\"fields\":{\"id\":\"w\",\"value\":\"true\"}}",
         "{\"action\":\"session.exit\",\"fields\":{\"extra\":true}}",
         "{\"action\":\"session.reload\",\"fields\":{\"extra\":true}}",
+        "{\"action\":\"debug.tint\",\"fields\":{\"extra\":true}}",
     }) |bytes| {
         const bad = try std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{});
         try std.testing.expectError(error.Invalid, command(a, bad.object));
