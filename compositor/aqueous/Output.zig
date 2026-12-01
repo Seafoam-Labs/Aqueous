@@ -2347,6 +2347,8 @@ fn handleFrame(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) voi
 
     const animation_changed_scene = if (output.current.mirror_of.empty()) output.stepAnimations() else false;
 
+    if (output.current.mirror_of.empty()) output.stepCursorShake();
+
     // Commit the end of a workspace-swap slide once all windows have settled.
     output.finalizeTransition();
 
@@ -2412,7 +2414,7 @@ fn handleFrame(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) voi
     // renderAndCommit early-returns when the scene reports no pending changes, so
     // re-arm the frame loop ourselves while any window on this output is still
     // moving; otherwise the animation would stall after the first eased frame.
-    if (outcome != .failed and output.hasActiveAnimations()) {
+    if (outcome != .failed and (output.hasActiveAnimations() or output.hasActiveCursorShake())) {
         wlr_output.scheduleFrame();
     } else {
         // The animation loop is going idle. Clear the delta accumulator so the
@@ -2466,6 +2468,34 @@ fn hasActiveAnimations(output: *Output) bool {
         if (window.anim_active) return true;
     }
     return server.overview.animatingOn(output.policyId());
+}
+
+/// Advance shake-to-grow cursor animation for seats whose cursor is on this
+/// output. Independent of -Danimations: the effect is input-driven and keeps
+/// working when window position animations are compiled out. Sprite updates
+/// are not scene changes, so this never contributes to scene damage; it only
+/// keeps the frame loop armed while growth or decay is in flight.
+fn stepCursorShake(output: *Output) void {
+    const wlr_output = output.wlr_output orelse return;
+    var it = server.input_manager.seats.iterator(.forward);
+    while (it.next()) |seat| {
+        const cursor = &seat.cursor;
+        const at = server.om.output_layout.outputAt(cursor.wlr_cursor.x, cursor.wlr_cursor.y) orelse continue;
+        if (at != wlr_output) continue;
+        cursor.stepShake();
+    }
+}
+
+fn hasActiveCursorShake(output: *Output) bool {
+    const wlr_output = output.wlr_output orelse return false;
+    var it = server.input_manager.seats.iterator(.forward);
+    while (it.next()) |seat| {
+        const cursor = &seat.cursor;
+        const at = server.om.output_layout.outputAt(cursor.wlr_cursor.x, cursor.wlr_cursor.y) orelse continue;
+        if (at != wlr_output) continue;
+        if (cursor.shakeActive()) return true;
+    }
+    return false;
 }
 
 fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.Outcome {

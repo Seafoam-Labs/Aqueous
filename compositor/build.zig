@@ -657,6 +657,17 @@ pub fn build(b: *Build) !void {
         });
         const run_cursor_config_test = b.addRunArtifact(cursor_config_test);
 
+        const cursor_shake_test = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("aqueous/cursor_shake.zig"),
+                .target = target,
+                .optimize = optimize,
+            }),
+            .use_llvm = use_llvm,
+            .use_lld = use_llvm,
+        });
+        const run_cursor_shake_test = b.addRunArtifact(cursor_shake_test);
+
         const child_processes_test = b.addTest(.{
             .root_module = b.createModule(.{
                 .root_source_file = b.path("aqueous/ChildProcesses.zig"),
@@ -1086,6 +1097,7 @@ pub fn build(b: *Build) !void {
         test_step.dependOn(&run_scene_opacity_test.step);
         test_step.dependOn(&run_cursor_lock_restore_test.step);
         test_step.dependOn(&run_cursor_config_test.step);
+        test_step.dependOn(&run_cursor_shake_test.step);
         test_step.dependOn(&run_child_processes_test.step);
         test_step.dependOn(&run_overlay_planes_test.step);
         test_step.dependOn(&run_output_retry_test.step);

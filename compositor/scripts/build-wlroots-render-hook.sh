@@ -61,6 +61,7 @@ patch_files=(
     "$here/patches/wlroots/0052-scene-frame-pacing-fallback.patch"
     "$here/patches/wlroots/0054-fifo-barrier-output-fallback.patch"
     "$here/patches/wlroots/0056-flip-fence-color-trace.patch"
+    "$here/patches/wlroots/0057-cursor-sprite-scale.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
@@ -109,6 +110,9 @@ grep -Fq '#define WLR_AQUEOUS_FIFO_VERSION 1' \
 grep -Fq '#define WLR_AQUEOUS_COMMIT_TIMING_VERSION 1' \
     "$source_dir/include/wlr/types/wlr_commit_timing_v1.h" ||
     die "patched wlroots does not expose the required commit timing API"
+grep -Fq '#define WLR_AQUEOUS_CURSOR_SCALE_VERSION 1' \
+    "$source_dir/include/wlr/types/wlr_cursor.h" ||
+    die "patched wlroots does not expose the cursor sprite scale API"
 scene_source="$source_dir/types/scene/wlr_scene.c"
 grep -Fq 'scene_output_damage_internal(scene_output, &damage, false, NULL);' \
     "$scene_source" ||

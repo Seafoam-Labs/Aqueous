@@ -1,0 +1,273 @@
+cursor: sprite scale API with hardware plane cap
+
+Aqueous shake-to-grow needs to scale the cursor sprite (image and hotspot)
+smoothly on every output without clipping it inside the hardware cursor
+plane buffer or forcing a size-induced software cursor fallback.
+
+wlr_cursor_set_sprite_scale stores a multiplicative scale in the cursor
+state and re-applies the current image on all outputs. The scale survives
+image, theme, scale and hotplug changes because every re-apply path reads
+it: the buffer and surface paths scale destination size and hotspot
+directly, and the XCursor path (including the animated-xcursor timer)
+uses the new internal output_cursor_set_buffer_scaled helper.
+
+Stock render_cursor_buffer checks plane sizes against the source texture
+only, then draws at the full destination size: a scaled destination larger
+than the selected plane would be clipped, not fallen back. To prevent that,
+output_cursor_set_texture caps the physical destination (and hotspot, so
+the pointer tip stays aligned) to the largest plane size that fits the
+source texture, and render_cursor_buffer selects a plane fitting both the
+texture and the capped destination. Growth therefore stops smoothly at the
+per-output hardware ceiling; outputs without a plane size list (nested,
+headless) are uncapped. The cap also applies while an unrelated
+software_cursor_locks holder forces software rendering, so the sprite size
+does not jump across that transition. At scale 1 the plane selection and
+all sizes are unchanged.
+--- a/include/wlr/types/wlr_cursor.h
++++ b/include/wlr/types/wlr_cursor.h
+@@ -166,6 +166,19 @@
+ void wlr_cursor_set_surface(struct wlr_cursor *cur, struct wlr_surface *surface,
+ 	int32_t hotspot_x, int32_t hotspot_y);
+ 
++#define WLR_AQUEOUS_CURSOR_SCALE_VERSION 1
++
++/**
++ * Set a multiplicative scale applied to the cursor sprite on every output.
++ * Both the image size and the hotspot are scaled so the pointer tip stays
++ * aligned. The default is 1; non-positive or non-finite values reset to 1.
++ *
++ * The scale persists across image, theme and output changes. Each output
++ * clamps the effective scale to its hardware cursor plane limits, so the
++ * sprite is never clipped and never forced into a software cursor by size.
++ */
++void wlr_cursor_set_sprite_scale(struct wlr_cursor *cur, float scale);
++
+ /**
+  * Attaches this input device to this cursor. The input device must be one of:
+  *
+--- a/include/types/wlr_output.h
++++ b/include/types/wlr_output.h
+@@ -22,6 +22,9 @@
+ 	int dst_width, int dst_height, enum wl_output_transform transform,
+ 	int32_t hotspot_x, int32_t hotspot_y, struct wlr_drm_syncobj_timeline *wait_timeline,
+ 	uint64_t wait_point);
++bool output_cursor_set_buffer_scaled(struct wlr_output_cursor *cursor,
++	struct wlr_buffer *buffer, int32_t hotspot_x, int32_t hotspot_y,
++	float sprite_scale);
+ bool output_cursor_refresh_color_transform(struct wlr_output_cursor *cursor,
+ 	const struct wlr_output_image_description *img_desc);
+ 
+--- a/types/wlr_cursor.c
++++ b/types/wlr_cursor.c
+@@ -83,6 +83,10 @@
+ 	struct wl_listener layout_change;
+ 	struct wl_listener layout_destroy;
+ 
++	// Multiplicative sprite scale applied to every cursor image (Aqueous
++	// shake-to-grow). 1.0 renders the image at its natural size.
++	float sprite_scale;
++
+ 	// only when using a buffer as the cursor image
+ 	struct wlr_buffer *buffer;
+ 	struct {
+@@ -112,6 +116,7 @@
+ 	struct wlr_cursor *cur = &state->cursor;
+ 
+ 	cur->state = state;
++	state->sprite_scale = 1.0f;
+ 
+ 	wl_list_init(&cur->state->devices);
+ 	wl_list_init(&cur->state->output_cursors);
+@@ -499,7 +504,8 @@
+ 	struct wlr_xcursor_image *image = output_cursor->xcursor->images[i];
+ 
+ 	struct wlr_buffer *buffer = wlr_xcursor_image_get_buffer(image);
+-	wlr_output_cursor_set_buffer(output_cursor->output_cursor, buffer, image->hotspot_x, image->hotspot_y);
++	output_cursor_set_buffer_scaled(output_cursor->output_cursor, buffer,
++		image->hotspot_x, image->hotspot_y, output_cursor->cursor->state->sprite_scale);
+ 
+ 	output_cursor->xcursor_index = i;
+ 
+@@ -531,8 +537,9 @@
+ 		assert(renderer != NULL);
+ 
+ 		struct wlr_buffer *buffer = cur->state->buffer;
+-		int32_t hotspot_x = cur->state->buffer_hotspot.x;
+-		int32_t hotspot_y = cur->state->buffer_hotspot.y;
++		float sprite_scale = cur->state->sprite_scale;
++		int32_t hotspot_x = (int32_t)roundf(cur->state->buffer_hotspot.x * sprite_scale);
++		int32_t hotspot_y = (int32_t)roundf(cur->state->buffer_hotspot.y * sprite_scale);
+ 		float scale = cur->state->buffer_scale;
+ 
+ 		struct wlr_texture *texture = NULL;
+@@ -546,8 +553,8 @@
+ 					.height = texture->height,
+ 				};
+ 
+-				dst_width = texture->width / scale;
+-				dst_height = texture->height / scale;
++				dst_width = texture->width / scale * sprite_scale;
++				dst_height = texture->height / scale * sprite_scale;
+ 			}
+ 		}
+ 
+@@ -558,13 +565,14 @@
+ 		struct wlr_surface *surface = cur->state->surface;
+ 
+ 		struct wlr_texture *texture = wlr_surface_get_texture(surface);
+-		int32_t hotspot_x = cur->state->surface_hotspot.x;
+-		int32_t hotspot_y = cur->state->surface_hotspot.y;
++		float sprite_scale = cur->state->sprite_scale;
++		int32_t hotspot_x = (int32_t)roundf(cur->state->surface_hotspot.x * sprite_scale);
++		int32_t hotspot_y = (int32_t)roundf(cur->state->surface_hotspot.y * sprite_scale);
+ 
+ 		struct wlr_fbox src_box;
+ 		wlr_surface_get_buffer_source_box(surface, &src_box);
+-		int dst_width = surface->current.width;
+-		int dst_height = surface->current.height;
++		int dst_width = (int)roundf(surface->current.width * sprite_scale);
++		int dst_height = (int)roundf(surface->current.height * sprite_scale);
+ 
+ 		struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
+ 			wlr_linux_drm_syncobj_v1_get_surface_state(surface);
+@@ -652,6 +660,17 @@
+ 	}
+ }
+ 
++void wlr_cursor_set_sprite_scale(struct wlr_cursor *cur, float scale) {
++	if (!isfinite(scale) || scale <= 0.0f) {
++		scale = 1.0f;
++	}
++	if (cur->state->sprite_scale == scale) {
++		return;
++	}
++	cur->state->sprite_scale = scale;
++	cursor_update_outputs(cur);
++}
++
+ void wlr_cursor_set_xcursor(struct wlr_cursor *cur,
+ 		struct wlr_xcursor_manager *manager, const char *name) {
+ 	if (manager == cur->state->xcursor_manager &&
+--- a/types/output/cursor.c
++++ b/types/output/cursor.c
+@@ -1,5 +1,6 @@
+ #include <assert.h>
+ #include <drm_fourcc.h>
++#include <math.h>
+ #include <stdlib.h>
+ #include <wlr/config.h>
+ #include <wlr/interfaces/wlr_output.h>
+@@ -235,7 +236,12 @@
+ 		bool found = false;
+ 		for (size_t i = 0; i < sizes_len; i++) {
+ 			struct wlr_output_cursor_size size = sizes[i];
+-			if ((int)texture->width <= size.width && (int)texture->height <= size.height) {
++			// The plane must fit both the source texture and the (possibly
++			// sprite-scaled) destination. output_cursor_set_texture already
++			// capped the destination to the largest plane fitting the texture,
++			// so a fitting plane exists whenever the texture fits one at all.
++			if ((int)texture->width <= size.width && (int)texture->height <= size.height &&
++					(int)cursor->width <= size.width && (int)cursor->height <= size.height) {
+ 				width = size.width;
+ 				height = size.height;
+ 				found = true;
+@@ -355,6 +361,12 @@
+ 
+ bool wlr_output_cursor_set_buffer(struct wlr_output_cursor *cursor,
+ 		struct wlr_buffer *buffer, int32_t hotspot_x, int32_t hotspot_y) {
++	return output_cursor_set_buffer_scaled(cursor, buffer, hotspot_x, hotspot_y, 1.0f);
++}
++
++bool output_cursor_set_buffer_scaled(struct wlr_output_cursor *cursor,
++		struct wlr_buffer *buffer, int32_t hotspot_x, int32_t hotspot_y,
++		float sprite_scale) {
+ 	struct wlr_renderer *renderer = cursor->output->renderer;
+ 	assert(renderer != NULL);
+ 
+@@ -372,10 +384,12 @@
+ 			.height = texture->height,
+ 		};
+ 
+-		dst_width = texture->width / cursor->output->scale;
+-		dst_height = texture->height / cursor->output->scale;
++		dst_width = texture->width / cursor->output->scale * sprite_scale;
++		dst_height = texture->height / cursor->output->scale * sprite_scale;
+ 	}
+ 
++	hotspot_x = (int32_t)roundf(hotspot_x * sprite_scale);
++	hotspot_y = (int32_t)roundf(hotspot_y * sprite_scale);
+ 	hotspot_x /= cursor->output->scale;
+ 	hotspot_y /= cursor->output->scale;
+ 
+@@ -391,6 +405,44 @@
+ 		WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, NULL, 0);
+ }
+ 
++/**
++ * Factor (in (0, 1]) capping a scaled cursor sprite to the largest hardware
++ * cursor plane that fits the source texture, so the destination is never
++ * clipped inside the plane buffer and growth never forces a size-induced
++ * software fallback. The same factor applies to the hotspot to keep the
++ * pointer tip aligned. Outputs without a plane size list are uncapped.
++ */
++static float output_cursor_plane_scale_factor(struct wlr_output *output,
++		struct wlr_texture *texture, int dst_width, int dst_height) {
++	if (!output->impl->get_cursor_sizes) {
++		return 1.0f;
++	}
++	size_t sizes_len = 0;
++	const struct wlr_output_cursor_size *sizes =
++		output->impl->get_cursor_sizes(output, &sizes_len);
++	int limit_w = 0, limit_h = 0;
++	for (size_t i = 0; i < sizes_len; i++) {
++		if ((int)texture->width <= sizes[i].width &&
++				(int)texture->height <= sizes[i].height &&
++				(int64_t)sizes[i].width * sizes[i].height > (int64_t)limit_w * limit_h) {
++			limit_w = sizes[i].width;
++			limit_h = sizes[i].height;
++		}
++	}
++	if (limit_w == 0 || limit_h == 0) {
++		// The texture fits no plane: the stock software fallback applies.
++		return 1.0f;
++	}
++	float factor = 1.0f;
++	if (dst_width > limit_w) {
++		factor = fminf(factor, (float)limit_w / dst_width);
++	}
++	if (dst_height > limit_h) {
++		factor = fminf(factor, (float)limit_h / dst_height);
++	}
++	return factor;
++}
++
+ bool output_cursor_set_texture(struct wlr_output_cursor *cursor,
+ 		struct wlr_texture *texture, bool own_texture, const struct wlr_fbox *src_box,
+ 		int dst_width, int dst_height, enum wl_output_transform transform,
+@@ -408,9 +460,13 @@
+ 	}
+ 
+ 	cursor->enabled = texture != NULL;
++	float plane_factor = 1.0f;
+ 	if (texture != NULL) {
+-		cursor->width = (int)roundf(dst_width * output->scale);
+-		cursor->height = (int)roundf(dst_height * output->scale);
++		int dst_w = (int)roundf(dst_width * output->scale);
++		int dst_h = (int)roundf(dst_height * output->scale);
++		plane_factor = output_cursor_plane_scale_factor(output, texture, dst_w, dst_h);
++		cursor->width = (int)roundf(dst_w * plane_factor);
++		cursor->height = (int)roundf(dst_h * plane_factor);
+ 		cursor->src_box = *src_box;
+ 		cursor->transform = transform;
+ 	} else {
+@@ -418,8 +474,8 @@
+ 		cursor->height = 0;
+ 	}
+ 
+-	cursor->hotspot_x = (int)roundf(hotspot_x * output->scale);
+-	cursor->hotspot_y = (int)roundf(hotspot_y * output->scale);
++	cursor->hotspot_x = (int)roundf(hotspot_x * output->scale * plane_factor);
++	cursor->hotspot_y = (int)roundf(hotspot_y * output->scale * plane_factor);
+ 
+ 	output_cursor_update_visible(cursor);
+ 

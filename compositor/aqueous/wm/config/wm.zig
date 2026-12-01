@@ -99,6 +99,14 @@ pub const Input = struct {
     xkb_options: Text = .{},
     num_lock_state: bool = true,
     num_lock_state_set: bool = false,
+    /// Shake-to-grow cursor (KDE-style "shake to find"). Growth is additionally
+    /// capped per output by hardware cursor plane limits in the cursor renderer.
+    cursor_shake_grow: bool = true,
+    cursor_shake_grow_set: bool = false,
+    cursor_shake_max_scale: f64 = 2.5,
+    cursor_shake_max_scale_set: bool = false,
+    cursor_shake_sensitivity: f64 = 1.0,
+    cursor_shake_sensitivity_set: bool = false,
 };
 
 pub const OutputLayout = struct {
@@ -381,6 +389,18 @@ fn applyInput(input: *Input, key: []const u8, value: []const u8) void {
     if (std.mem.eql(u8, key, "num_lock_state")) if (parseBool(value)) |parsed| {
         input.num_lock_state = parsed;
         input.num_lock_state_set = true;
+    };
+    if (std.mem.eql(u8, key, "cursor_shake_grow")) if (parseBool(value)) |parsed| {
+        input.cursor_shake_grow = parsed;
+        input.cursor_shake_grow_set = true;
+    };
+    if (std.mem.eql(u8, key, "cursor_shake_max_scale")) if (parseRange(value, 1, 5)) |parsed| {
+        input.cursor_shake_max_scale = parsed;
+        input.cursor_shake_max_scale_set = true;
+    };
+    if (std.mem.eql(u8, key, "cursor_shake_sensitivity")) if (parseRange(value, 0.25, 4)) |parsed| {
+        input.cursor_shake_sensitivity = parsed;
+        input.cursor_shake_sensitivity_set = true;
     };
     if (std.mem.eql(u8, key, "xkb_layout")) _ = input.xkb_layout.set(value);
     if (std.mem.eql(u8, key, "xkb_variant")) _ = input.xkb_variant.set(value);

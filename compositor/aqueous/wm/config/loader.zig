@@ -642,6 +642,18 @@ fn mergeInput(base: *wm.Input, overlay: wm.Input) void {
         base.num_lock_state = overlay.num_lock_state;
         base.num_lock_state_set = true;
     }
+    if (overlay.cursor_shake_grow_set) {
+        base.cursor_shake_grow = overlay.cursor_shake_grow;
+        base.cursor_shake_grow_set = true;
+    }
+    if (overlay.cursor_shake_max_scale_set) {
+        base.cursor_shake_max_scale = overlay.cursor_shake_max_scale;
+        base.cursor_shake_max_scale_set = true;
+    }
+    if (overlay.cursor_shake_sensitivity_set) {
+        base.cursor_shake_sensitivity = overlay.cursor_shake_sensitivity;
+        base.cursor_shake_sensitivity_set = true;
+    }
     mergeDevice(&base.mouse, overlay.mouse);
     mergeDevice(&base.touchpad, overlay.touchpad);
     mergeDevice(&base.trackpoint, overlay.trackpoint);
@@ -660,6 +672,31 @@ fn mergeDevice(base: *wm.Device, overlay: wm.Device) void {
     if (overlay.click_method != .unset) base.click_method = overlay.click_method;
     if (overlay.scroll_method != .unset) base.scroll_method = overlay.scroll_method;
     if (overlay.middle_emulation != null) base.middle_emulation = overlay.middle_emulation;
+}
+
+test "cursor shake config defaults, ranges and sidecar presence" {
+    var snapshot: Snapshot = .{};
+    try std.testing.expect(snapshot.wm.input.cursor_shake_grow);
+    try std.testing.expectEqual(@as(f64, 2.5), snapshot.wm.input.cursor_shake_max_scale);
+    try std.testing.expectEqual(@as(f64, 1.0), snapshot.wm.input.cursor_shake_sensitivity);
+    try std.testing.expect(!snapshot.wm.input.cursor_shake_grow_set);
+
+    wm.apply(&snapshot.wm, &snapshot.layout, "[input]\ncursor_shake_grow = false\ncursor_shake_max_scale = 3.5\ncursor_shake_sensitivity = 2\n");
+    try std.testing.expect(!snapshot.wm.input.cursor_shake_grow);
+    try std.testing.expectEqual(@as(f64, 3.5), snapshot.wm.input.cursor_shake_max_scale);
+    try std.testing.expectEqual(@as(f64, 2), snapshot.wm.input.cursor_shake_sensitivity);
+
+    // Malformed and out-of-range values retain the previous configuration.
+    applyInputSource(&snapshot, "[input]\ncursor_shake_grow = maybe\ncursor_shake_max_scale = 9\ncursor_shake_sensitivity = 0\n");
+    try std.testing.expect(!snapshot.wm.input.cursor_shake_grow);
+    try std.testing.expectEqual(@as(f64, 3.5), snapshot.wm.input.cursor_shake_max_scale);
+    try std.testing.expectEqual(@as(f64, 2), snapshot.wm.input.cursor_shake_sensitivity);
+
+    // The sidecar overrides inherited values in both directions.
+    applyInputSource(&snapshot, "[input]\ncursor_shake_grow = true\ncursor_shake_max_scale = 1.5\n");
+    try std.testing.expect(snapshot.wm.input.cursor_shake_grow);
+    try std.testing.expectEqual(@as(f64, 1.5), snapshot.wm.input.cursor_shake_max_scale);
+    try std.testing.expectEqual(@as(f64, 2), snapshot.wm.input.cursor_shake_sensitivity);
 }
 
 test "input sidecar Num Lock overrides inherited values in both directions" {
