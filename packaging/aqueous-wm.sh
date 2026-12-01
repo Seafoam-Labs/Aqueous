@@ -131,11 +131,12 @@ fi
 # exports the live session environment.
 # Run (not exec) so the wrapper can tear down the graphical session target
 # after the compositor exits. Use an absolute path because display-manager
-# session PATH values are often minimal.
+# session PATH values are often minimal. Caller arguments come last so an
+# explicit flag (including -c) overrides the packaged default (#209).
 # Stop a daemon left running across an upgrade from a pre-cutover package so it
 # cannot retain the output socket. Current packages do not ship or start it.
 systemctl --user stop aqueous-outputd.service 2>/dev/null || true
-/usr/bin/aqueous -c /usr/bin/aqueous-init
+/usr/bin/aqueous -c /usr/bin/aqueous-init "$@"
 status=$?
 echo "[aqueous-wm] $(date -Is) aqueous exited status=$status"
 
