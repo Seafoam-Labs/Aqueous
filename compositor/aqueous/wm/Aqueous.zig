@@ -552,14 +552,15 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
                 // Reserve shell-drawn titlebar extents so a maximized decorated
                 // window's titlebar stays inside the maximized area (and clear
                 // of the bar) rather than drawing above the content box.
-                const max_geometry = layout_types.insetRect(max_area, window.decoration);
+                const max_border = output_layout.layoutOptions(.floating).border;
+                const max_geometry = maximizedGeometry(max_area, window.decoration, max_border.width);
                 requested.appendAssumeCapacity(.{
                     .handle = window.handle,
                     .geometry = max_geometry,
                     .z_order = max_z,
                     .stack_order = 0,
                     .visible = true,
-                    .border = output_layout.layoutOptions(.floating).border,
+                    .border = max_border,
                     .tiling = .untiled,
                     .maximized = true,
                 });
@@ -4516,6 +4517,14 @@ fn gameConfigOptions(config: Rules.GameMode, layout_snapshot: *const layout_conf
     };
 }
 
+/// Borders render outside the content box, so reserve them to keep a maximized
+/// border on the output. Shell-decorated windows draw no compositor border.
+fn maximizedGeometry(area: layout_types.Rect, decoration: layout_types.Extents, border_width: i32) layout_types.Rect {
+    if (!decoration.isEmpty()) return layout_types.insetRect(area, decoration);
+    const edge = @max(0, border_width);
+    return layout_types.insetRect(area, .{ .top = edge, .left = edge, .right = edge, .bottom = edge });
+}
+
 fn ruleRemainder(id: Rules.Layout) game_mode.Remainder {
     return switch (id) {
         .tile => .tile,
@@ -4538,6 +4547,20 @@ test "usable area combines layer-shell zones and static struts without double co
     try std.testing.expectEqual(
         layout_types.Rect{ .x = 48, .y = 32, .width = 1872, .height = 1048 },
         intersectRects(dock, configured),
+    );
+}
+
+test "maximized geometry keeps the border on the output" {
+    const area: layout_types.Rect = .{ .x = 0, .y = 48, .width = 1920, .height = 1032 };
+    try std.testing.expectEqual(
+        layout_types.Rect{ .x = 2, .y = 50, .width = 1916, .height = 1028 },
+        maximizedGeometry(area, .{}, 2),
+    );
+    try std.testing.expectEqual(area, maximizedGeometry(area, .{}, 0));
+    try std.testing.expectEqual(area, maximizedGeometry(area, .{}, -1));
+    try std.testing.expectEqual(
+        layout_types.Rect{ .x = 0, .y = 80, .width = 1920, .height = 1000 },
+        maximizedGeometry(area, .{ .top = 32 }, 2),
     );
 }
 
