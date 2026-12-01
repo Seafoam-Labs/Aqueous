@@ -92,6 +92,14 @@ aqueousctl scene --dot
 state, position, scale, transform, and adaptive sync. It is an inspection
 command; it has no output-configuration options.
 
+When the Aqueous output service is available, `outputs --json` also forwards
+`hdr`, `hdr_capable`, `hdr_active`, `render_format`, and `modeset_error`.
+`modeset_error` names the phase of the last output transaction the backend
+rejected for that connector (`prepare`, `commit`, ...); it is `null` after a
+successful commit. Because reload responses report staged changes while the
+backend commit happens afterwards, a rejected mode/HDR combination is visible
+here and in the compositor log even though the reload itself reported success.
+
 `overlay-planes` reports DRM overlay promotion capability, phase, rejection
 reason, candidate details, retry backoff, and promotion/fallback counters.
 

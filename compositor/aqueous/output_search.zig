@@ -9,8 +9,9 @@
 //!
 //!   * depth-first across outputs, validating the *whole* set with the
 //!     swapchain manager's TEST_ONLY commit (`wlr_backend_test`),
-//!   * per output, try the preferred mode first, then every other advertised
-//!     mode best-first, degrading HDR and adaptive-sync within a mode,
+//!   * per output, try the requested mode first, then the preferred mode and
+//!     every other advertised mode best-first, degrading HDR and adaptive-sync
+//!     within a mode,
 //!   * as a last resort disable an output so the remaining ones can come up.
 //!
 //! The search only runs while `OutputManager.first_modeset` is true, so it never
@@ -42,8 +43,10 @@ fn desc(m: *wlr.Output.Mode) policy.ModeDesc {
     return .{ .width = m.width, .height = m.height, .refresh = m.refresh, .preferred = m.preferred };
 }
 
-/// Collect advertised modes best-first (preferred, then area, then refresh).
-fn collectModes(w: *wlr.Output, buf: []*wlr.Output.Mode) usize {
+/// Collect advertised modes best-first (preferred, then area, then refresh),
+/// then move the requested mode to the front so the search degrades HDR/VRR on
+/// the configured mode before trading it for the EDID preferred one.
+fn collectModes(w: *wlr.Output, buf: []*wlr.Output.Mode, requested: ?policy.ModeDesc) usize {
     var n: usize = 0;
     var it = w.modes.iterator(.forward);
     while (it.next()) |m| {
@@ -61,6 +64,11 @@ fn collectModes(w: *wlr.Output, buf: []*wlr.Output.Mode) usize {
             j -= 1;
         }
         buf[j] = key;
+    }
+    var descs: [max_modes]policy.ModeDesc = undefined;
+    for (buf[0..n], 0..) |m, k| descs[k] = desc(m);
+    if (policy.requestedIndex(descs[0..n], requested)) |k| {
+        if (k > 0) std.mem.rotate(*wlr.Output.Mode, buf[0..n], k);
     }
     return n;
 }
@@ -119,7 +127,12 @@ fn searchOutput(ctx: *Ctx, idx: usize) bool {
     // independently. At startup no mirrors are configured, so this is a guard.
     if (orig.mirror_of.empty()) {
         var mode_buf: [max_modes]*wlr.Output.Mode = undefined;
-        const n = collectModes(w, &mode_buf);
+        const requested: ?policy.ModeDesc = switch (orig.mode) {
+            .standard => |m| desc(m),
+            .custom => |m| .{ .width = m.width, .height = m.height, .refresh = m.refresh, .preferred = false },
+            .none => null,
+        };
+        const n = collectModes(w, &mode_buf, requested);
         const f = policy.features(orig.hdr_enabled, orig.adaptive_sync);
         const count = policy.candidateCount(n, f);
         var linear: usize = 0;

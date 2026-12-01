@@ -975,6 +975,7 @@ fn writeOutputs(_: *Service, json: *std.json.Stringify) !void {
         try field(json, "effective_adaptive_sync", output.adaptiveSyncTarget(state));
         try field(json, "actual_vrr", output.actualAdaptiveSync());
         try field(json, "adaptive_sync_error", output.adaptiveSyncError());
+        try field(json, "modeset_error", output.modeset_failure);
         try field(json, "hdr", state.hdr_enabled);
         try field(json, "hdr_level", @as(u16, @backingInt(state.hdr_level)));
         try field(json, "sdr_white_level", state.sdr_white_level);

@@ -79,6 +79,7 @@ pub fn write(json: *std.json.Stringify) !void {
         try field(json, "actual_vrr", o.actualAdaptiveSync());
         try field(json, "effective_adaptive_sync", o.adaptiveSyncTarget(o.current));
         try field(json, "adaptive_sync_error", o.adaptiveSyncError());
+        try field(json, "modeset_error", o.modeset_failure);
         try field(json, "primary", server.aqueous.output_service.primaryOutput() == o);
         try json.objectField("configured");
         try writeEffective(json, o);
