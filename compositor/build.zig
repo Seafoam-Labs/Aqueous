@@ -701,6 +701,14 @@ pub fn build(b: *Build) !void {
         const run_preview_policy_test = b.addRunArtifact(preview_policy_test);
         b.step("test-output-retry", "Test output recovery policy").dependOn(&run_output_retry_test.step);
 
+        const output_search_policy_test = b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path("aqueous/output_search_policy.zig"),
+            .target = target,
+            .optimize = optimize,
+        }) });
+        const run_output_search_policy_test = b.addRunArtifact(output_search_policy_test);
+        b.step("test-output-search", "Test startup output fallback ordering policy").dependOn(&run_output_search_policy_test.step);
+
         const aqueous_test = b.addTest(.{
             .root_module = b.createModule(.{
                 .root_source_file = b.path("aqueous/wm/Mode.zig"),
@@ -990,6 +998,7 @@ pub fn build(b: *Build) !void {
         const activity_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/input_activity.zig"), .target = target, .optimize = optimize }) });
         test_step.dependOn(&b.addRunArtifact(activity_test).step);
         test_step.dependOn(&run_preview_policy_test.step);
+        test_step.dependOn(&run_output_search_policy_test.step);
         const panel_orientation_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/panel_orientation.zig"), .target = target, .optimize = optimize }) });
         panel_orientation_test.root_module.addImport("wayland", wayland);
         const run_panel_orientation_test = b.addRunArtifact(panel_orientation_test);

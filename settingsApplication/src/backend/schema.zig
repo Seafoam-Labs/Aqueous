@@ -103,7 +103,7 @@ pub const fields = [_]Field{
     s("desktop.font.slant", .appearance, "Desktop font slant", "Portable slant selected with the installed face.", .appearance, "desktop.font", "slant", "normal", &.{ "normal", "italic", "oblique" }),
     s("desktop.font.width", .appearance, "Desktop font width", "Portable width selected with the installed face.", .appearance, "desktop.font", "width", "normal", &.{ "ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "normal", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded" }),
     f("desktop.font.size_pt", .appearance, "Desktop font size", "Point size for toolkit UI text. Noctalia maps 12 pt to its default text scale.", .appearance, "desktop.font", "size_pt", .integer, "12", 6, 30),
-    f("struts.top", .appearance, "Top reserved space", "Pixels reserved above windows.", .wm, "struts", "top", .integer, "32", 0, 4096),
+    f("struts.top", .appearance, "Top reserved space", "Pixels reserved above windows.", .wm, "struts", "top", .integer, "0", 0, 4096),
     f("struts.bottom", .appearance, "Bottom reserved space", "Pixels reserved below windows.", .wm, "struts", "bottom", .integer, "0", 0, 4096),
     f("struts.left", .appearance, "Left reserved space", "Pixels reserved left of windows.", .wm, "struts", "left", .integer, "0", 0, 4096),
     f("struts.right", .appearance, "Right reserved space", "Pixels reserved right of windows.", .wm, "struts", "right", .integer, "0", 0, 4096),

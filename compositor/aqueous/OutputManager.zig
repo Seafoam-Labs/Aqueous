@@ -27,6 +27,7 @@ const XwaylandOverrideRedirect = @import("XwaylandOverrideRedirect.zig");
 const OutputConfig = @import("wm/output/config.zig");
 const autolayout = @import("wm/output/autolayout.zig");
 const mode_match = @import("wm/output/mode_match.zig");
+const output_search = @import("output_search.zig");
 const xwayland_projection = @import("xwayland_projection.zig");
 
 const log = std.log.scoped(.output);
@@ -724,6 +725,15 @@ fn retryCopyColorState(states: []wlr.Backend.OutputState) bool {
     return changed;
 }
 
+/// After the startup fallback search disables an output, drop it from the layout
+/// that was built from the pre-search state. Removing a non-member is a no-op.
+fn syncStartupFallbackLayout(om: *OutputManager, states: []wlr.Backend.OutputState) void {
+    for (states) |s| {
+        const o: *Output = @ptrCast(@alignCast(s.output.data));
+        if (o.sent.state != .enabled) om.output_layout.remove(s.output);
+    }
+}
+
 pub fn commitOutputState(om: *OutputManager) void {
     // A suspended startup session cannot prove scanout. Keep the candidate and
     // let the session-active listener schedule this transaction on resume.
@@ -873,6 +883,9 @@ pub fn commitOutputState(om: *OutputManager) void {
 
         // Already copied outputs may each need their HDR state normalized once.
         var attempts: usize = 0;
+        // The startup fallback search runs at most once per transaction; if it
+        // cannot produce a committable configuration the modeset stays fatal.
+        var startup_searched = false;
         build_group: while (true) : (attempts += 1) {
             for (states.items) |state| {
                 const output: *Output = @ptrCast(@alignCast(state.output.data));
@@ -882,6 +895,13 @@ pub fn commitOutputState(om: *OutputManager) void {
                 !(retainAdaptiveSync(states.items) and swapchain_manager.prepare(states.items)))
             {
                 if (attempts <= states.items.len and retryCopyColorState(states.items)) continue;
+                if (om.first_modeset and !startup_searched) {
+                    startup_searched = true;
+                    if (output_search.searchStartup(states.items, &swapchain_manager)) {
+                        om.syncStartupFallbackLayout(states.items);
+                        continue :build_group;
+                    }
+                }
                 log.err("failed to prepare new output configuration", .{});
                 om.modesetFailed();
                 return;
@@ -923,6 +943,13 @@ pub fn commitOutputState(om: *OutputManager) void {
                 // renderer selection, and must retain its existing semantics.
                 if (!@import("DisplayPreview.zig").active() and attempts <= states.items.len and
                     retryCopyColorState(states.items)) continue;
+                if (om.first_modeset and !startup_searched and !injected_failure) {
+                    startup_searched = true;
+                    if (output_search.searchStartup(states.items, &swapchain_manager)) {
+                        om.syncStartupFallbackLayout(states.items);
+                        continue :build_group;
+                    }
+                }
                 log.err("failed to commit new output configuration", .{});
                 om.modesetFailed();
                 return;
