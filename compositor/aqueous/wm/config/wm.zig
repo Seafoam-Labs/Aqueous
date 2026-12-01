@@ -64,6 +64,35 @@ pub const Device = struct {
     click_method: enum { unset, clickfinger, button_areas } = .unset,
     scroll_method: enum { unset, two_finger, edge, no_scroll } = .unset,
     middle_emulation: ?bool = null,
+
+    /// Fill unset fields from `defaults`, keeping explicit user values. The
+    /// null/unset "omitted" representation is preserved so sidecar merging
+    /// still only overrides keys a file actually declares.
+    pub fn withDefaults(device: Device, defaults: Device) Device {
+        var result = device;
+        if (result.accel_profile == .unset) result.accel_profile = defaults.accel_profile;
+        if (result.accel_speed == null) result.accel_speed = defaults.accel_speed;
+        if (result.natural_scroll == null) result.natural_scroll = defaults.natural_scroll;
+        if (result.tap == null) result.tap = defaults.tap;
+        if (result.dwt == null) result.dwt = defaults.dwt;
+        if (result.left_handed == null) result.left_handed = defaults.left_handed;
+        if (result.click_method == .unset) result.click_method = defaults.click_method;
+        if (result.scroll_method == .unset) result.scroll_method = defaults.scroll_method;
+        if (result.middle_emulation == null) result.middle_emulation = defaults.middle_emulation;
+        return result;
+    }
+};
+
+/// Built-in touchpad policy for fields the user has not configured, so
+/// natural scrolling, tap-to-click and two-finger scrolling work out of the
+/// box. Kept separate from `Input.touchpad` (which stays all-unset) because
+/// the sidecar merge uses null/unset to mean "key absent from this file".
+pub const touchpad_defaults: Device = .{
+    .natural_scroll = true,
+    .tap = true,
+    .dwt = true,
+    .click_method = .clickfinger,
+    .scroll_method = .two_finger,
 };
 
 pub const Input = struct {
@@ -609,6 +638,31 @@ test "Num Lock parsing records only valid explicit values" {
     apply(&snapshot, &layout_snapshot, "[input]\nnum_lock_state = false");
     try std.testing.expect(!snapshot.input.num_lock_state);
     try std.testing.expect(snapshot.input.num_lock_state_set);
+}
+
+test "touchpad defaults fill unset policy without overriding explicit values" {
+    const effective = (Device{}).withDefaults(touchpad_defaults);
+    try std.testing.expectEqual(@as(?bool, true), effective.natural_scroll);
+    try std.testing.expectEqual(@as(?bool, true), effective.tap);
+    try std.testing.expectEqual(@as(?bool, true), effective.dwt);
+    try std.testing.expectEqual(@as(?bool, null), effective.left_handed);
+    try std.testing.expectEqual(@as(?f64, null), effective.accel_speed);
+    try std.testing.expect(effective.click_method == .clickfinger);
+    try std.testing.expect(effective.scroll_method == .two_finger);
+
+    const explicit: Device = .{
+        .natural_scroll = false,
+        .tap = false,
+        .dwt = false,
+        .click_method = .button_areas,
+        .scroll_method = .edge,
+    };
+    const kept = explicit.withDefaults(touchpad_defaults);
+    try std.testing.expectEqual(@as(?bool, false), kept.natural_scroll);
+    try std.testing.expectEqual(@as(?bool, false), kept.tap);
+    try std.testing.expectEqual(@as(?bool, false), kept.dwt);
+    try std.testing.expect(kept.click_method == .button_areas);
+    try std.testing.expect(kept.scroll_method == .edge);
 }
 
 test "wm and input config validates mappings, struts, and device settings" {

@@ -4,12 +4,15 @@
 # Override: $AQUEOUS_INPUT (`~/...` is expanded)
 #
 # This sidecar overlays matching [input] settings from wm.toml and is
-# hot-reloaded. Every key is optional: omitted keys retain the wm.toml value or
-# the libinput default, so this template is inert as shipped and copying or
-# seeding it never changes current behavior. Uncomment only what you want to
-# manage here. The session seeds this file once when missing so desktop
-# settings such as tap-to-click always persist to this user-owned copy instead
-# of the packaged default under the system configuration directory.
+# hot-reloaded. It is the default storage location for touchpad policy and
+# gesture bindings: the [input.touchpad] and [gestures] sections ship active
+# with the built-in defaults so natural scrolling, tap-to-click and the
+# workspace/menu gestures work out of the box. Every other key is optional and
+# omitted keys retain the wm.toml value or the built-in/libinput default.
+# Uncomment only what you want to manage here. The session seeds this file once
+# when missing so desktop settings such as tap-to-click always persist to this
+# user-owned copy instead of the packaged default under the system
+# configuration directory.
 # =============================================================================
 
 # [input]
@@ -35,18 +38,19 @@
 # middle_emulation = false
 # dwt = false                        # disable-while-typing, when supported
 
-# Touchpads. tap, click_method, and scroll_method are accepted in every device
-# section but are only applied to devices detected as touchpads.
-# [input.touchpad]
+# Touchpads. These keys ship active and match the built-in touchpad defaults.
+# tap, click_method, and scroll_method are accepted in every device section
+# but are only applied to devices detected as touchpads.
+[input.touchpad]
+natural_scroll = true
+tap = true
+dwt = true
+click_method = "clickfinger"       # clickfinger | button-areas
+scroll_method = "two-finger"       # two-finger | edge | no-scroll
 # accel_profile = "adaptive"         # flat | adaptive
 # accel_speed = 0.0                  # -1.0 through 1.0
-# natural_scroll = true
-# tap = true
-# dwt = true
 # left_handed = false
 # middle_emulation = false
-# click_method = "clickfinger"       # clickfinger | button-areas
-# scroll_method = "two-finger"       # two-finger | edge | no-scroll
 
 # Trackpoints are accepted and retained by the parser; [input.mouse] is
 # presently the effective policy for them.
@@ -54,6 +58,16 @@
 # accel_profile = "adaptive"
 # accel_speed = 0.0
 # natural_scroll = false
+
+# Gestures. These bindings ship active and match the built-in defaults:
+# three-finger horizontal swipes switch workspaces and a four-finger pinch-in
+# opens the start menu. Rebind to any action, or set an empty string (e.g.
+# swipe_3_left = "") to unbind and forward the gesture to clients. wm.toml
+# also accepts [gestures], but this file takes precedence.
+[gestures]
+swipe_3_left = "builtin:focus_workspace_down"
+swipe_3_right = "builtin:focus_workspace_up"
+pinch_4_in = "builtin:toggle_start_menu"
 
 # Tablets, gestures, and every other key in this file are documented in full
 # in the input.toml reference shipped with Aqueous and online at

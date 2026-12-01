@@ -80,12 +80,14 @@ if [ ! -f "$outputs_cfg" ] && [ -f /etc/xdg/aqueous/outputs.toml ]; then
     install -Dm644 /etc/xdg/aqueous/outputs.toml "$outputs_cfg" 2>/dev/null || true
 fi
 
-# Seed the inert input template too. Without a user-owned input.toml, input
+# Seed the input template too. Without a user-owned input.toml, input
 # settings (pointer acceleration, tap-to-click, natural scroll, and XKB
 # policy) resolve to the read-only packaged default under /etc/xdg, where the
-# configuration helper must refuse to write them. The seeded file is fully
-# commented, so behavior is unchanged until a key is uncommented or a desktop
-# settings tool writes it.
+# configuration helper must refuse to write them. The seeded file is the
+# default storage location for touchpad policy and gesture bindings: it
+# activates the built-in touchpad defaults (natural scrolling, tap-to-click)
+# and workspace/menu gestures, and leaves every other key commented until it
+# is uncommented or a desktop settings tool writes it.
 input_cfg="${XDG_CONFIG_HOME:-$HOME/.config}/aqueous/input.toml"
 if [ ! -f "$input_cfg" ] && [ -f /etc/xdg/aqueous/input.toml ]; then
     install -Dm644 /etc/xdg/aqueous/input.toml "$input_cfg" 2>/dev/null || true

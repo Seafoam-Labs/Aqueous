@@ -159,6 +159,12 @@ rollback_seconds = 0
 # xkb_layout = "us"
 # xkb_variant = ""
 # xkb_options = ""
+
+# Touchpad policy and gesture bindings are stored in input.toml by default,
+# which ships with the built-in touchpad defaults (natural scrolling,
+# tap-to-click, disable-while-typing, clickfinger clicks, two-finger scrolling)
+# and the default workspace/menu gestures. The sections below are accepted
+# here as overrides; input.toml takes precedence when both declare a key.
 #
 # [input.touchpad]
 # accel_profile = "adaptive"
@@ -173,7 +179,6 @@ rollback_seconds = 0
 # swipe_3_left = "builtin:focus_workspace_down"
 # swipe_3_right = "builtin:focus_workspace_up"
 # pinch_4_in = "builtin:toggle_start_menu"
-#
 
 # DRM overlay-plane promotion is opt-in and startup-only. It is backend-neutral
 # across AMD and NVIDIA KMS drivers; rules select individual windows below.
