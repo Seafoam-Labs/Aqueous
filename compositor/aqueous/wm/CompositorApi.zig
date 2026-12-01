@@ -760,6 +760,15 @@ pub fn applyInputConfig(_: CompositorApi, input: *const wm_config.Input) void {
         }
     }
 
+    var seats = server.input_manager.seats.iterator(.forward);
+    while (seats.next()) |seat| {
+        seat.cursor.setShakeConfig(.{
+            .enabled = input.cursor_shake_grow,
+            .max_scale = input.cursor_shake_max_scale,
+            .sensitivity = input.cursor_shake_sensitivity,
+        });
+    }
+
     if (input.xkb_layout.empty() and input.xkb_variant.empty() and input.xkb_options.empty()) return;
     var layout_buf: [257]u8 = undefined;
     var variant_buf: [257]u8 = undefined;

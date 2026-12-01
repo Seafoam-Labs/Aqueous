@@ -61,6 +61,16 @@ repeat_delay = 400
 # on reload; leaving the configured value unchanged preserves manual toggles.
 # num_lock_state = true
 
+# Shake-to-grow cursor (KDE-style "shake to find"): shaking the pointer back
+# and forth continuously for about 1.5 seconds temporarily enlarges the cursor
+# sprite; it shrinks back when motion settles. Growth is purely visual and
+# never affects pointer position, focus, or client-visible geometry. Each
+# output additionally caps growth at its hardware cursor plane limits, so the
+# sprite is never clipped.
+cursor_shake_grow = true
+cursor_shake_max_scale = 2.5   # 1.0 through 5.0
+cursor_shake_sensitivity = 1.0 # 0.25 through 4.0; higher grows sooner
+
 # Optional when selecting this sidecar from wm.toml:
 # path = "~/.config/aqueous/input.toml"
 

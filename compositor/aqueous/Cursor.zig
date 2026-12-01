@@ -14,10 +14,12 @@ const wl = wayland.server.wl;
 const zwlr = wayland.server.zwlr;
 
 const server = &@import("main.zig").server;
+const c = @import("c");
 const util = @import("util.zig");
 const scene_surface_projection = @import("scene_surface_projection.zig");
 const cursor_lock_restore = @import("cursor_lock_restore.zig");
 const cursor_config = @import("cursor_config.zig");
+const cursor_shake = @import("cursor_shake.zig");
 
 const SceneNodeData = @import("SceneNodeData.zig");
 const InputDevice = @import("InputDevice.zig");
@@ -124,6 +126,15 @@ constraints_suppressed: bool = false,
 pointer_lock_restore: ?PointerLockRestore = null,
 pointer_mode_generation: u64 = 0,
 stale_motion_suppression_until: u32 = 0,
+
+/// Shake-to-grow state. The detector observes physical motion; the eased
+/// scale is applied to the wlroots cursor sprite once per frame from the
+/// output containing the cursor. The hardware plane cap lives in wlroots.
+shake_config: cursor_shake.Config = .{},
+shake_detector: cursor_shake.Detector = .{},
+shake_scale: f64 = 1,
+shake_applied: f64 = 1,
+shake_last_ns: i64 = 0,
 
 /// Layout coordinates of the last pointer motion we actually forwarded to a
 /// client. Used to suppress spurious motion events that would otherwise be
@@ -315,11 +326,11 @@ pub fn setConstraintsSuppressed(cursor: *Cursor, value: bool) void {
     if (cursor.constraints_suppressed == value) return;
     cursor.constraints_suppressed = value;
     if (value) {
-        if (cursor.constraint) |c| {
-            if (c.state == .active) c.deactivate();
+        if (cursor.constraint) |constraint| {
+            if (constraint.state == .active) constraint.deactivate();
         }
     } else {
-        if (cursor.constraint) |c| c.maybeActivate();
+        if (cursor.constraint) |constraint| constraint.maybeActivate();
     }
 }
 
@@ -342,6 +353,93 @@ pub fn reloadScales(cursor: *Cursor) void {
         .xcursor => |name| cursor.wlr_cursor.setXcursor(cursor.xcursor_manager, name),
         .none, .client => {},
     }
+}
+
+/// Apply hot-reloaded shake-to-grow policy. Disabling snaps any in-flight
+/// growth back to the natural size.
+pub fn setShakeConfig(cursor: *Cursor, config: cursor_shake.Config) void {
+    cursor.shake_config = config;
+    if (!config.enabled) cursor.resetShake();
+}
+
+/// Shake growth is cosmetic and must never interfere with games, the lock
+/// screen or compositor overlays.
+fn shakeAllowed(cursor: *const Cursor) bool {
+    if (!cursor.shake_config.enabled) return false;
+    if (cursor.image == .none) return false;
+    if (server.lock_manager.state != .unlocked) return false;
+    if (server.session) |session| {
+        if (!session.active) return false;
+    }
+    if (server.aqueous.overview != null) return false;
+    if (server.window_switcher.output != null) return false;
+    if (cursor.constraint) |constraint| {
+        if (constraint.state == .active) return false;
+    }
+    return true;
+}
+
+/// Observe one physical motion event. Warps never reach this path because
+/// they do not produce motion events.
+fn feedShake(cursor: *Cursor, time_msec: u32, dx: f64, dy: f64) void {
+    if (!cursor.shakeAllowed()) return;
+    cursor.shake_detector.feed(time_msec, dx, dy);
+    if (cursor.shake_detector.active()) {
+        // Kick the frame loop on the output under the cursor so growth and
+        // decay advance even on an otherwise idle desktop. Hardware cursor
+        // motion alone does not schedule frames.
+        if (server.om.outputAt(cursor.wlr_cursor.x, cursor.wlr_cursor.y)) |wlr_output| {
+            if (wlr_output.enabled) wlr_output.scheduleFrame();
+        }
+    }
+}
+
+fn resetShake(cursor: *Cursor) void {
+    cursor.shake_detector.reset();
+    cursor.shake_scale = 1;
+    cursor.shake_last_ns = 0;
+    cursor.applyShakeScale();
+}
+
+fn applyShakeScale(cursor: *Cursor) void {
+    if (cursor.shake_applied == cursor.shake_scale) return;
+    cursor.shake_applied = cursor.shake_scale;
+    c.wlr_cursor_set_sprite_scale(@ptrCast(cursor.wlr_cursor), @floatCast(cursor.shake_scale));
+}
+
+/// True while the effect still needs frames (rendered scale away from 1 or
+/// the accumulator still live).
+pub fn shakeActive(cursor: *const Cursor) bool {
+    return cursor.shake_scale != 1 or cursor.shake_detector.active();
+}
+
+/// Advance the shake-to-grow animation. Called once per frame from the
+/// output currently containing the cursor, independent of -Danimations.
+pub fn stepShake(cursor: *Cursor) void {
+    const now = util.timestamp();
+    const now_ns: i64 = @as(i64, @intCast(now.sec)) * std.time.ns_per_s + @as(i64, @intCast(now.nsec));
+    var dt_s: f64 = 0;
+    if (cursor.shake_last_ns != 0) {
+        dt_s = @as(f64, @floatFromInt(now_ns - cursor.shake_last_ns)) / @as(f64, @floatFromInt(std.time.ns_per_s));
+        if (dt_s < 0) dt_s = 0;
+        if (dt_s > 0.1) dt_s = 0.1;
+    }
+    cursor.shake_last_ns = now_ns;
+
+    if (!cursor.shakeAllowed()) {
+        cursor.resetShake();
+        return;
+    }
+
+    cursor.shake_detector.step(dt_s);
+    const target = cursor.shake_detector.targetScale(cursor.shake_config.max_scale, cursor.shake_config.sensitivity);
+    const rate: f64 = if (target > cursor.shake_scale) cursor_shake.grow_rate else cursor_shake.shrink_rate;
+    const t = 1.0 - @exp(-rate * dt_s);
+    cursor.shake_scale += (target - cursor.shake_scale) * t;
+    if (@abs(target - cursor.shake_scale) < cursor_shake.scale_epsilon) cursor.shake_scale = target;
+    cursor.applyShakeScale();
+
+    if (!cursor.shakeActive()) cursor.shake_last_ns = 0;
 }
 
 pub fn setImage(cursor: *Cursor, image: Image) void {
@@ -686,6 +784,8 @@ fn processMotionRelativeInternal(
     send_relative_motion: bool,
 ) void {
     if (cursor.suppressTransitionMotion(event)) return;
+
+    cursor.feedShake(event.time_msec, event.delta_x, event.delta_y);
 
     if (send_relative_motion) {
         const scale = cursor.focusedSurfaceScale();
