@@ -1,7 +1,7 @@
 .{
     .name = .aqueous_portal_bridge,
     .fingerprint = 0x5c64584f854fa088,
-    .version = "1.3.4",
+    .version = "1.3.5",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .translate_c = .{
