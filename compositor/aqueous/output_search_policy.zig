@@ -25,6 +25,18 @@ pub fn modeLess(a: ModeDesc, b: ModeDesc) bool {
     return a.refresh > b.refresh;
 }
 
+/// Index of the advertised mode matching the requested configuration, if any.
+/// Moving it to the front of the best-first order makes the search honor the
+/// declared mode (degrading HDR/VRR within it) before falling back to the
+/// EDID preferred mode.
+pub fn requestedIndex(modes: []const ModeDesc, requested: ?ModeDesc) ?usize {
+    const req = requested orelse return null;
+    for (modes, 0..) |m, i| {
+        if (m.width == req.width and m.height == req.height and m.refresh == req.refresh) return i;
+    }
+    return null;
+}
+
 /// Per-output feature fallback options. The requested value is tried first and
 /// the degraded (false) value second; a request that is already false yields a
 /// single option so we do not test the same candidate twice.
@@ -77,6 +89,18 @@ test "modeLess prefers preferred, then area, then refresh" {
     const fast = ModeDesc{ .width = 3840, .height = 2160, .refresh = 120000, .preferred = false };
     const slow = ModeDesc{ .width = 3840, .height = 2160, .refresh = 60000, .preferred = false };
     try testing.expect(modeLess(fast, slow));
+}
+
+test "requestedIndex finds the configured mode regardless of preferred ordering" {
+    const modes = [_]ModeDesc{
+        .{ .width = 3440, .height = 1440, .refresh = 59973, .preferred = true },
+        .{ .width = 3440, .height = 1440, .refresh = 179989, .preferred = false },
+        .{ .width = 3440, .height = 1440, .refresh = 143975, .preferred = false },
+    };
+    try testing.expectEqual(@as(?usize, 1), requestedIndex(&modes, .{ .width = 3440, .height = 1440, .refresh = 179989, .preferred = false }));
+    try testing.expectEqual(@as(?usize, 0), requestedIndex(&modes, .{ .width = 3440, .height = 1440, .refresh = 59973, .preferred = true }));
+    try testing.expectEqual(@as(?usize, null), requestedIndex(&modes, .{ .width = 1920, .height = 1080, .refresh = 60000, .preferred = false }));
+    try testing.expectEqual(@as(?usize, null), requestedIndex(&modes, null));
 }
 
 test "features deduplicates already-false requests" {

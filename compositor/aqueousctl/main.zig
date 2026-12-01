@@ -1141,7 +1141,7 @@ fn writeOutputsJsonWithMetadata(writer: *Io.Writer, state: *const State, extra: 
             }
         }
         if (@import("OutputInfo.zig").find(extra, output.name)) |metadata| {
-            inline for (.{ "fullscreen_only_adaptive_sync", "effective_adaptive_sync", "actual_vrr", "adaptive_sync_error" }) |key| {
+            inline for (.{ "fullscreen_only_adaptive_sync", "effective_adaptive_sync", "actual_vrr", "adaptive_sync_error", "hdr", "hdr_capable", "hdr_active", "render_format" }) |key| {
                 if (metadata.get(key)) |value| {
                     try writer.writeByte(',');
                     try jsonString(writer, key);
@@ -1149,7 +1149,7 @@ fn writeOutputsJsonWithMetadata(writer: *Io.Writer, state: *const State, extra: 
                     try std.json.Stringify.value(value, .{}, writer);
                 }
             }
-            inline for (.{ "mirror_of", "mirror_status", "mirror_error" }) |key| {
+            inline for (.{ "mirror_of", "mirror_status", "mirror_error", "modeset_error" }) |key| {
                 const value = metadata.get(key);
                 try jsonField(writer, key, if (value != null and value.? == .string) value.?.string else null, false);
             }
@@ -1535,7 +1535,7 @@ test "outputs render advertised refresh rates and mode flags" {
 
     // Optional metadata comes from a fixed response, never the running desktop.
     const extra = try std.json.parseFromSlice(std.json.Value, std.testing.allocator,
-        \\{"xwayland_scaling":{"mode":"legacy","dpi_status":"unmanaged","target_dpi":null,"published_dpi":null,"source_output":null},"outputs":[{"name":"DP-1","actual_vrr":true}]}
+        \\{"xwayland_scaling":{"mode":"legacy","dpi_status":"unmanaged","target_dpi":null,"published_dpi":null,"source_output":null},"outputs":[{"name":"DP-1","actual_vrr":true,"hdr":true,"hdr_capable":true,"hdr_active":false,"render_format":"XR24","modeset_error":"prepare"}]}
     , .{});
     defer extra.deinit();
     json_writer = Io.Writer.fixed(&json_buffer);
@@ -1552,6 +1552,15 @@ test "outputs render advertised refresh rates and mode flags" {
     }
     try std.testing.expect(rendered_outputs[0].object.get("actual_vrr").?.bool);
     try std.testing.expect(rendered_outputs[1].object.get("actual_vrr") == null);
+    // HDR state and the last modeset rejection must survive the projection so
+    // a declared-but-unapplied configuration is queryable (issue #203).
+    try std.testing.expect(rendered_outputs[0].object.get("hdr").?.bool);
+    try std.testing.expect(rendered_outputs[0].object.get("hdr_capable").?.bool);
+    try std.testing.expect(!rendered_outputs[0].object.get("hdr_active").?.bool);
+    try std.testing.expectEqualStrings("XR24", rendered_outputs[0].object.get("render_format").?.string);
+    try std.testing.expectEqualStrings("prepare", rendered_outputs[0].object.get("modeset_error").?.string);
+    try std.testing.expect(rendered_outputs[1].object.get("hdr") == null);
+    try std.testing.expect(rendered_outputs[1].object.get("modeset_error") == null);
 }
 
 test "pending waits for the list and every live window snapshot" {

@@ -734,6 +734,32 @@ fn syncStartupFallbackLayout(om: *OutputManager, states: []wlr.Backend.OutputSta
     }
 }
 
+/// Human-readable summary of one output configuration for failure logs.
+fn describeState(state: Output.State, buf: *[96]u8) []const u8 {
+    const Dims = struct { w: i32, h: i32, r: i32 };
+    const dims: Dims = switch (state.mode) {
+        .standard => |m| .{ .w = m.width, .h = m.height, .r = m.refresh },
+        .custom => |m| .{ .w = m.width, .h = m.height, .r = m.refresh },
+        .none => .{ .w = 0, .h = 0, .r = 0 },
+    };
+    return std.fmt.bufPrint(buf, "{d}x{d}@{d} mHz, hdr={s}", .{
+        dims.w, dims.h, dims.r, if (state.hdr_enabled) "on" else "off",
+    }) catch "unrepresentable configuration";
+}
+
+/// A group prepare/commit failure cannot be attributed to one output by the
+/// backend; name every participant with its requested configuration so the
+/// rejection can be correlated with a connector and mode.
+fn logTransactionFailure(comptime phase: []const u8, states: []const wlr.Backend.OutputState) void {
+    for (states) |state| {
+        const output: *Output = @ptrCast(@alignCast(state.output.data));
+        var buf: [96]u8 = undefined;
+        log.err("failed to " ++ phase ++ " new output configuration: {s} requested {s}", .{
+            state.output.name, describeState(output.sent, &buf),
+        });
+    }
+}
+
 pub fn commitOutputState(om: *OutputManager) void {
     // A suspended startup session cannot prove scanout. Keep the candidate and
     // let the session-active listener schedule this transaction on resume.
@@ -774,7 +800,7 @@ pub fn commitOutputState(om: *OutputManager) void {
             // output is destroyed between manage start and render finish.
             const wlr_output = output.wlr_output orelse continue;
             if (!output.selectScene(!output.sent.mirror_of.empty())) {
-                om.modesetFailed();
+                om.modesetFailed("scene setup");
                 return;
             }
             switch (output.sent.state) {
@@ -842,7 +868,7 @@ pub fn commitOutputState(om: *OutputManager) void {
 
         if (comptime build_options.vulkan_effects) {
             _ = server.vulkan_context.invalidateBlurRenderTargets() catch {
-                om.modesetFailed();
+                om.modesetFailed("blur invalidation");
                 return;
             };
         }
@@ -871,7 +897,7 @@ pub fn commitOutputState(om: *OutputManager) void {
 
                 if (!output.sent.applyModeset(wlr_output, &state.base, if (build_options.output_retry_testing and output.adaptive_sync_test.enabled) false else output.adaptive_sync_commit_target)) {
                     log.err("failed to prepare HDR/color state for output {s}", .{wlr_output.name});
-                    om.modesetFailed();
+                    om.modesetFailed("HDR/color prepare");
                     return;
                 }
             }
@@ -902,8 +928,8 @@ pub fn commitOutputState(om: *OutputManager) void {
                         continue :build_group;
                     }
                 }
-                log.err("failed to prepare new output configuration", .{});
-                om.modesetFailed();
+                logTransactionFailure("prepare", states.items);
+                om.modesetFailed("prepare");
                 return;
             }
             for (states.items) |*state| {
@@ -912,7 +938,7 @@ pub fn commitOutputState(om: *OutputManager) void {
                     if (attempts <= states.items.len and retryCopyColorState(@as(*[1]wlr.Backend.OutputState, @ptrCast(state))))
                         continue :build_group;
                     log.err("failed to render scene for {s}", .{state.output.name});
-                    om.modesetFailed();
+                    om.modesetFailed("scene render");
                     return;
                 }
             }
@@ -950,8 +976,8 @@ pub fn commitOutputState(om: *OutputManager) void {
                         continue :build_group;
                     }
                 }
-                log.err("failed to commit new output configuration", .{});
-                om.modesetFailed();
+                logTransactionFailure("commit", states.items);
+                om.modesetFailed("commit");
                 return;
             }
             break;
@@ -971,7 +997,7 @@ pub fn commitOutputState(om: *OutputManager) void {
         while (it.next()) |output| {
             // This path also updates the virtual backend used by diagnostic tests.
             if (!output.commitAdaptiveSync() and @import("DisplayPreview.zig").active()) {
-                om.modesetFailed();
+                om.modesetFailed("adaptive sync");
                 return;
             }
         }
@@ -1007,6 +1033,7 @@ pub fn commitOutputState(om: *OutputManager) void {
             }
             if (!std.meta.eql(output.current, output.sent)) om.display_revision += 1;
             output.current = output.sent;
+            output.modeset_failure = null;
             // A successful modeset supersedes the old buffer-retry episode.
             // Ordinary window-management cycles must not reset its backoff.
             if (need_modeset) output.cancelRetry();
@@ -1166,7 +1193,7 @@ fn retainAdaptiveSync(states: []wlr.Backend.OutputState) bool {
     return changed;
 }
 
-fn modesetFailed(om: *OutputManager) void {
+fn modesetFailed(om: *OutputManager, phase: []const u8) void {
     const wm = &server.wm;
 
     // Initial failure rejects this startup candidate. main tears it down before
@@ -1185,9 +1212,22 @@ fn modesetFailed(om: *OutputManager) void {
     }
 
     {
-        // Revert to last working state on failure
+        // Revert to last working state on failure. Name every output whose
+        // requested configuration was rejected so a silent rollback to the
+        // previous mode is observable in the log and in the running state.
         var it = wm.sent.outputs.iterator(.forward);
         while (it.next()) |output| {
+            if (!std.meta.eql(output.sent, output.current)) {
+                output.modeset_failure = phase;
+                var requested_buf: [96]u8 = undefined;
+                var retained_buf: [96]u8 = undefined;
+                log.warn("output {s}: {s} rejected the requested configuration ({s}); retaining {s}", .{
+                    output.policyName(),
+                    phase,
+                    describeState(output.sent, &requested_buf),
+                    describeState(output.current, &retained_buf),
+                });
+            }
             output.mirror.reset();
             output.scheduled = output.current;
             output.sent = output.current;
