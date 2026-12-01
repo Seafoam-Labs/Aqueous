@@ -130,6 +130,9 @@ pub const Snapshot = struct {
     modifier: u64,
     backoff_remaining_ms: u32,
     counters: Counters,
+    /// Set by the owner from the scene output: full-output direct scanout
+    /// bypasses the layer candidate, so the policy module cannot observe it.
+    full_output_scanout: bool = false,
 };
 
 pub const State = struct {
@@ -270,6 +273,16 @@ pub const State = struct {
         state.setStatus(.backed_off, reason);
     }
 
+    /// Full-output direct scanout returns from the scene build before the
+    /// layer candidate is tested, so an untested candidate is a bypass, not a
+    /// rejection. Drop the pending assignment without fabricating a rejection
+    /// or escalating the retry backoff.
+    pub fn recordFullOutputScanout(state: *State) void {
+        state.pending_key = null;
+        state.clearBackoff();
+        state.setStatus(.idle, .none);
+    }
+
     pub fn recordCommitSuccess(state: *State, promoted: bool) void {
         state.pending_key = null;
         if (promoted != state.committed) {
@@ -401,6 +414,32 @@ test "backoff is exponential and capped" {
         previous = remaining;
     }
     try std.testing.expectEqual(maximum_backoff_ms, previous);
+}
+
+test "full-output scanout bypass clears backoff without counting a rejection" {
+    var state: State = .{};
+    state.configure(true, true);
+    const assignment = testKey(1);
+    try std.testing.expect(state.shouldAttempt(assignment, 0));
+    state.recordTestRejected(.backend_test_rejected, 0);
+    try std.testing.expectEqual(@as(u64, 1), state.counters.attempts);
+    try std.testing.expectEqual(initial_backoff_ms * 2, state.next_backoff_ms);
+
+    // Scanout frames must not escalate the cached rejection or count skips.
+    try std.testing.expect(state.shouldAttempt(assignment, 1_000));
+    state.recordFullOutputScanout();
+    try std.testing.expectEqual(Phase.idle, state.phase);
+    try std.testing.expectEqual(RejectionReason.none, state.reason);
+    try std.testing.expectEqual(assignment.candidate_id, state.candidate_id);
+    try std.testing.expect(state.rejected_key == null);
+    try std.testing.expectEqual(@as(u64, 1), state.counters.attempts);
+    try std.testing.expectEqual(@as(u64, 0), state.counters.backoff_skips);
+    try std.testing.expectEqual(initial_backoff_ms, state.next_backoff_ms);
+
+    // A later genuine rejection starts backoff from the initial delay again.
+    try std.testing.expect(state.shouldAttempt(assignment, 1_100));
+    state.recordTestRejected(.backend_test_rejected, 1_100);
+    try std.testing.expectEqual(@as(u64, 1_100 + initial_backoff_ms), state.backoff_until_ms);
 }
 
 test "promoted commit failure requests exactly one accounted fallback" {

@@ -2913,10 +2913,17 @@ fn overlayRejectionReason(reason: c_uint) overlay_planes.RejectionReason {
 fn finishOverlayBuild(output: *Output) void {
     if (output.overlay_candidate.buffer == null or output.overlay_state.pending_key == null) return;
     if (!output.overlay_candidate.tested) {
-        output.overlay_state.recordEligibilityRejected(
-            overlayRejectionReason(@intCast(output.overlay_candidate.rejection_reason)),
-            overlayNowMs(),
-        );
+        if (output.directScanoutActive()) {
+            // wlroots returns from the build before testing the layer when the
+            // whole output scans out directly; the untouched candidate is a
+            // bypass, not a destroyed buffer.
+            output.overlay_state.recordFullOutputScanout();
+        } else {
+            output.overlay_state.recordEligibilityRejected(
+                overlayRejectionReason(@intCast(output.overlay_candidate.rejection_reason)),
+                overlayNowMs(),
+            );
+        }
     } else if (output.overlay_candidate.promoted and output.overlay_candidate.state.accepted) {
         output.overlay_state.recordTestAccepted();
     } else {
@@ -2964,7 +2971,18 @@ pub fn commitOverlayState(output: *Output, commit_succeeded: bool) void {
 }
 
 pub fn overlaySnapshot(output: *const Output) overlay_planes.Snapshot {
-    return output.overlay_state.snapshot(overlayNowMs());
+    var snapshot = output.overlay_state.snapshot(overlayNowMs());
+    snapshot.full_output_scanout = output.directScanoutActive();
+    return snapshot;
+}
+
+/// Full-output direct scanout state of the last built frame. Read from the
+/// scene output's private block like the damage bookkeeping above; the pinned
+/// wlroots library exposes no public accessor.
+fn directScanoutActive(output: *const Output) bool {
+    const scene_output = output.scene_output orelse return false;
+    const c_output: *c.struct_wlr_scene_output = @ptrCast(scene_output);
+    return c_output.WLR_PRIVATE.prev_scanout;
 }
 
 pub fn invalidateOverlayCapabilities(output: *Output) void {

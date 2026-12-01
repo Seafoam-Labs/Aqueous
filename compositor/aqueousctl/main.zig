@@ -128,6 +128,8 @@ const OverlayPlane = struct {
     format: u32 = 0,
     modifier: u64 = 0,
     backoff_ms: u32 = 0,
+    /// Null when the compositor predates the scanout event (manager < 10).
+    full_output_scanout: ?bool = null,
     attempts: u64 = 0,
     accepted: u64 = 0,
     rejected: u64 = 0,
@@ -672,6 +674,10 @@ fn overlayPlaneListener(
             plane.promotions = joinU64(value.promotions_hi, value.promotions_lo);
             plane.demotions = joinU64(value.demotions_hi, value.demotions_lo);
         },
+        .output_scanout => |value| {
+            const plane = overlayPlaneByName(state, mem.span(value.output), false) orelse return;
+            plane.full_output_scanout = value.active != 0;
+        },
         .done => state.overlay_done = true,
     }
 }
@@ -687,6 +693,9 @@ fn writeOverlayPlanes(writer: *Io.Writer, state: *const State) !void {
         try writer.print("  Capability: {s}\n", .{@tagName(plane.capability)});
         try writer.print("  Phase: {s}\n", .{@tagName(plane.phase)});
         try writer.print("  Reason: {s}\n", .{@tagName(plane.rejection_reason)});
+        try writer.print("  Full-output scanout: {s}\n", .{
+            if (plane.full_output_scanout) |active| (if (active) "yes" else "no") else "unknown",
+        });
         if (plane.candidate_id == 0) {
             try writer.writeAll("  Candidate: none\n");
         } else {
@@ -719,7 +728,7 @@ fn writeOverlayPlanesJson(writer: *Io.Writer, state: *const State) !void {
         try writer.writeAll(",\"rejection_reason\":");
         try jsonString(writer, @tagName(plane.rejection_reason));
         try writer.print(
-            ",\"candidate_id\":{d},\"destination\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}}},\"format\":{d},\"modifier\":{d},\"backoff_ms\":{d},\"counters\":{{\"attempts\":{d},\"accepted\":{d},\"rejected\":{d},\"backoff_skips\":{d},\"fallback_retries\":{d},\"promotions\":{d},\"demotions\":{d}}}}}",
+            ",\"candidate_id\":{d},\"destination\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}}},\"format\":{d},\"modifier\":{d},\"backoff_ms\":{d},\"counters\":{{\"attempts\":{d},\"accepted\":{d},\"rejected\":{d},\"backoff_skips\":{d},\"fallback_retries\":{d},\"promotions\":{d},\"demotions\":{d}}}",
             .{
                 plane.candidate_id,
                 plane.geometry.x,
@@ -738,6 +747,10 @@ fn writeOverlayPlanesJson(writer: *Io.Writer, state: *const State) !void {
                 plane.demotions,
             },
         );
+        if (plane.full_output_scanout) |active| {
+            try writer.print(",\"full_output_scanout\":{s}", .{if (active) "true" else "false"});
+        }
+        try writer.writeByte('}');
     }
     try writer.writeAll("]\n");
 }
@@ -1149,7 +1162,7 @@ fn writeOutputsJsonWithMetadata(writer: *Io.Writer, state: *const State, extra: 
                     try std.json.Stringify.value(value, .{}, writer);
                 }
             }
-            inline for (.{ "mirror_of", "mirror_status", "mirror_error", "modeset_error" }) |key| {
+            inline for (.{ "mirror_of", "mirror_status", "mirror_error", "modeset_error", "presentation_path" }) |key| {
                 const value = metadata.get(key);
                 try jsonField(writer, key, if (value != null and value.? == .string) value.?.string else null, false);
             }
@@ -1535,7 +1548,7 @@ test "outputs render advertised refresh rates and mode flags" {
 
     // Optional metadata comes from a fixed response, never the running desktop.
     const extra = try std.json.parseFromSlice(std.json.Value, std.testing.allocator,
-        \\{"xwayland_scaling":{"mode":"legacy","dpi_status":"unmanaged","target_dpi":null,"published_dpi":null,"source_output":null},"outputs":[{"name":"DP-1","actual_vrr":true,"hdr":true,"hdr_capable":true,"hdr_active":false,"render_format":"XR24","modeset_error":"prepare"}]}
+        \\{"xwayland_scaling":{"mode":"legacy","dpi_status":"unmanaged","target_dpi":null,"published_dpi":null,"source_output":null},"outputs":[{"name":"DP-1","actual_vrr":true,"hdr":true,"hdr_capable":true,"hdr_active":false,"render_format":"XR24","modeset_error":"prepare","presentation_path":"direct"}]}
     , .{});
     defer extra.deinit();
     json_writer = Io.Writer.fixed(&json_buffer);
@@ -1559,8 +1572,42 @@ test "outputs render advertised refresh rates and mode flags" {
     try std.testing.expect(!rendered_outputs[0].object.get("hdr_active").?.bool);
     try std.testing.expectEqualStrings("XR24", rendered_outputs[0].object.get("render_format").?.string);
     try std.testing.expectEqualStrings("prepare", rendered_outputs[0].object.get("modeset_error").?.string);
+    // The presentation path must survive the projection so scanout versus
+    // CPU-copy presentation is queryable (issue #208).
+    try std.testing.expectEqualStrings("direct", rendered_outputs[0].object.get("presentation_path").?.string);
     try std.testing.expect(rendered_outputs[1].object.get("hdr") == null);
     try std.testing.expect(rendered_outputs[1].object.get("modeset_error") == null);
+    try std.testing.expect(rendered_outputs[1].object.get("presentation_path") == null);
+}
+
+test "overlay planes report full-output scanout only when known" {
+    var state: State = .{ .registry = undefined };
+    var planes = [_]OverlayPlane{
+        .{ .output = @constCast("DP-1"), .enabled = true, .full_output_scanout = true },
+        .{ .output = @constCast("HEADLESS-1"), .enabled = true, .full_output_scanout = false },
+        .{ .output = @constCast("WL-1"), .enabled = true },
+    };
+    state.overlay_planes = .{ .items = &planes, .capacity = planes.len, .pointer_stability = .{} };
+
+    var json_buffer: [4096]u8 = undefined;
+    var json_writer = Io.Writer.fixed(&json_buffer);
+    try writeOverlayPlanesJson(&json_writer, &state);
+    const rendered = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, json_writer.buffered(), .{});
+    defer rendered.deinit();
+    const items = rendered.value.array.items;
+    try std.testing.expectEqual(@as(usize, 3), items.len);
+    try std.testing.expect(items[0].object.get("full_output_scanout").?.bool);
+    try std.testing.expect(!items[1].object.get("full_output_scanout").?.bool);
+    // Compositors without the scanout event leave the state unknown rather
+    // than claiming scanout is inactive.
+    try std.testing.expect(items[2].object.get("full_output_scanout") == null);
+
+    var text_buffer: [2048]u8 = undefined;
+    var text_writer = Io.Writer.fixed(&text_buffer);
+    try writeOverlayPlanes(&text_writer, &state);
+    try std.testing.expect(std.mem.indexOf(u8, text_writer.buffered(), "Full-output scanout: yes") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text_writer.buffered(), "Full-output scanout: no") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text_writer.buffered(), "Full-output scanout: unknown") != null);
 }
 
 test "pending waits for the list and every live window snapshot" {
