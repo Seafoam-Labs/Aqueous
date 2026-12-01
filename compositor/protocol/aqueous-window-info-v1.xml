@@ -17,10 +17,11 @@
     xdg-decoration negotiation state to window snapshots. Version 7 adds
     query and live control of the compositor-owned cursor theme. Version 8 adds
     client-provided toplevel tags, descriptions, and tag rule matchers. Version 9
-    adds independent enumeration of unmanaged XWayland surfaces.
+    adds independent enumeration of unmanaged XWayland surfaces. Version 10 adds
+    full-output direct scanout state to overlay-plane snapshots.
   </description>
 
-  <interface name="aqueous_window_info_manager_v1" version="9">
+  <interface name="aqueous_window_info_manager_v1" version="10">
     <description summary="window information factory">
       Create a one-shot information snapshot for an Aqueous toplevel.
     </description>
@@ -305,10 +306,11 @@
     </request>
   </interface>
 
-  <interface name="aqueous_overlay_plane_snapshot_v1" version="1">
+  <interface name="aqueous_overlay_plane_snapshot_v1" version="2">
     <description summary="one-shot DRM overlay-plane diagnostic snapshot">
       One state and one counters event are emitted for each output, followed by
-      done. 64-bit values are carried as high and low 32-bit words.
+      done. Version 2 adds a scanout event reporting full-output direct scanout.
+      64-bit values are carried as high and low 32-bit words.
     </description>
 
     <enum name="capability">
@@ -384,6 +386,17 @@
       <arg name="promotions_lo" type="uint"/>
       <arg name="demotions_hi" type="uint"/>
       <arg name="demotions_lo" type="uint"/>
+    </event>
+
+    <event name="output_scanout" since="2">
+      <description summary="full-output direct scanout state for one output">
+        Active when the most recent frame bypassed the overlay-layer path
+        because the entire output scanned out directly. A successful bypass is
+        not a candidate rejection. Sent only to clients that bound the manager
+        at version 10 or newer.
+      </description>
+      <arg name="output" type="string"/>
+      <arg name="active" type="uint"/>
     </event>
 
     <event name="done"/>

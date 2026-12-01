@@ -47,7 +47,7 @@ pub fn init(manager: *WindowInfoManager) !void {
         .global = try wl.Global.create(
             server.wl_server,
             aqueous.WindowInfoManagerV1,
-            9,
+            10,
             *WindowInfoManager,
             manager,
             bind,
@@ -119,7 +119,10 @@ fn splitU64(value: u64) struct { u32, u32 } {
 }
 
 fn sendOverlayPlaneSnapshot(manager: *aqueous.WindowInfoManagerV1, id: u32) void {
-    const snapshot = aqueous.OverlayPlaneSnapshotV1.create(manager.getClient(), 1, id) catch {
+    // Manager version 10 is the first bind that knows snapshot version 2;
+    // older binds must keep receiving the version 1 event set.
+    const version: u32 = if (manager.getVersion() >= 10) 2 else 1;
+    const snapshot = aqueous.OverlayPlaneSnapshotV1.create(manager.getClient(), version, id) catch {
         manager.getClient().postNoMemory();
         return;
     };
@@ -172,6 +175,9 @@ fn sendOverlayPlaneSnapshot(manager: *aqueous.WindowInfoManagerV1, id: u32) void
             demotions_hi,
             demotions_lo,
         );
+        if (version >= 2) {
+            snapshot.sendOutputScanout(wlr_output.name, @intFromBool(state.full_output_scanout));
+        }
     }
     snapshot.sendDone();
 }

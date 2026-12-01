@@ -115,6 +115,12 @@ aqueous_shell_manager_v1 protocol for live state and typed policy actions.
 	nonzero fallback counter means a promoted final commit failed and Aqueous
 	retried that frame with full composition.
 
+	Full-output direct scanout bypasses the overlay-layer path entirely. The
+	*Full-output scanout* line (*full_output_scanout* in JSON) reports whether
+	the most recent frame scanned out the whole output directly; such a frame
+	is a successful bypass, not a candidate rejection. The field is omitted
+	when the compositor is too old to report it.
+
 	Set *AQUEOUS_OVERLAY_TRACE_BUDGET* before starting Aqueous to emit at most
 	that many detailed overlay test/backoff records. Values above 10000 are
 	clamped; the default is zero.

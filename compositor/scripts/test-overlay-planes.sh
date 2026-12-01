@@ -103,6 +103,7 @@ jq -e '
     .[0].rejection_reason == "backend_unavailable" and
     .[0].candidate_id == 0 and
     .[0].backoff_ms == 0 and
+    .[0].full_output_scanout == false and
     (.[] | .counters | keys | sort) ==
       (["accepted","attempts","backoff_skips","demotions","fallback_retries","promotions","rejected"] | sort)
 ' "$json" >/dev/null || {
@@ -110,7 +111,7 @@ jq -e '
     die "unexpected headless overlay-plane JSON"
 }
 
-for label in 'Enabled:' 'Capability:' 'Phase:' 'Reason:' 'Counters:'; do
+for label in 'Enabled:' 'Capability:' 'Phase:' 'Reason:' 'Full-output scanout:' 'Counters:'; do
     grep -Fq "$label" "$text" || die "plain diagnostics are missing $label"
 done
 

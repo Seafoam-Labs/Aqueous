@@ -93,7 +93,8 @@ state, position, scale, transform, and adaptive sync. It is an inspection
 command; it has no output-configuration options.
 
 When the Aqueous output service is available, `outputs --json` also forwards
-`hdr`, `hdr_capable`, `hdr_active`, `render_format`, and `modeset_error`.
+`hdr`, `hdr_capable`, `hdr_active`, `render_format`, `modeset_error`, and
+`presentation_path` (`direct`, `cpu-copy`, or `cpu-copy-pending`).
 `modeset_error` names the phase of the last output transaction the backend
 rejected for that connector (`prepare`, `commit`, ...); it is `null` after a
 successful commit. Because reload responses report staged changes while the
@@ -102,6 +103,10 @@ here and in the compositor log even though the reload itself reported success.
 
 `overlay-planes` reports DRM overlay promotion capability, phase, rejection
 reason, candidate details, retry backoff, and promotion/fallback counters.
+`full_output_scanout` reports whether the most recent frame bypassed the
+overlay-layer path because the whole output scanned out directly; a successful
+bypass is not a candidate rejection. The field is omitted when the compositor
+is too old to report it.
 
 `scene` prints the compositor scene tree. To render DOT output with Graphviz:
 
