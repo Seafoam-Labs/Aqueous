@@ -336,8 +336,8 @@ wait_marker "$PID_MINIMIZE" "$SYNC_MINIMIZE" minimize-done "$LOG_MINIMIZE"
 wait_minimized_state "$APP_MINIMIZE" true
 
 # A workspace-owned floating window retains tiled policy ownership, but its
-# titlebar maximize request must temporarily cover the usable output and then
-# restore the floating layout's exact remembered rectangle.
+# titlebar maximize request must temporarily cover the usable output, inset by
+# the 2px border, and then restore the floating layout's exact remembered rectangle.
 APP_MAXIMIZE=aqueous.layout-maximize
 MAXIMIZE_INDEX=${#CLIENT_PIDS[@]}
 start_fixture "$APP_MAXIMIZE" maximize
@@ -348,7 +348,7 @@ MAXIMIZE_FLOAT=$(geometry <<<"$(window_json "$APP_MAXIMIZE")")
 touch "$SYNC_MAXIMIZE/maximize"
 wait_marker "$PID_MAXIMIZE" "$SYNC_MAXIMIZE" maximize-done "$LOG_MAXIMIZE"
 wait_maximized_state "$APP_MAXIMIZE" true
-wait_geometry "$APP_MAXIMIZE" $'0\t0\t1280\t720'
+wait_geometry "$APP_MAXIMIZE" $'2\t2\t1276\t716'
 touch "$SYNC_MAXIMIZE/unmaximize"
 wait_marker "$PID_MAXIMIZE" "$SYNC_MAXIMIZE" unmaximize-done "$LOG_MAXIMIZE"
 wait_maximized_state "$APP_MAXIMIZE" false
@@ -370,7 +370,7 @@ read -r maximize_move_x maximize_move_y maximize_move_w maximize_move_h \
 touch "$SYNC_MAXIMIZE_MOVE/maximize"
 wait_marker "$PID_MAXIMIZE_MOVE" "$SYNC_MAXIMIZE_MOVE" maximize-done "$LOG_MAXIMIZE_MOVE"
 wait_maximized_state "$APP_MAXIMIZE_MOVE" true
-wait_geometry "$APP_MAXIMIZE_MOVE" $'0\t0\t1280\t720'
+wait_geometry "$APP_MAXIMIZE_MOVE" $'2\t2\t1276\t716'
 printf '%d %d %d %d\n' 640 20 700 120 >"$SYNC_MAXIMIZE_MOVE/move"
 wait_marker "$PID_MAXIMIZE_MOVE" "$SYNC_MAXIMIZE_MOVE" move-done "$LOG_MAXIMIZE_MOVE"
 wait_maximized_state "$APP_MAXIMIZE_MOVE" false
@@ -380,7 +380,7 @@ read -r restored_x restored_y restored_w restored_h \
     [ "$restored_h" -eq "$maximize_move_h" ] &&
     [ $((restored_x - (640 - maximize_move_w / 2 + 60))) -ge -12 ] &&
     [ $((restored_x - (640 - maximize_move_w / 2 + 60))) -le 12 ] &&
-    [ "$restored_y" -eq 100 ] ||
+    [ "$restored_y" -eq 102 ] ||
     die "maximized titlebar move did not restore and track floating geometry: original=${maximize_move_x},${maximize_move_y},${maximize_move_w},${maximize_move_h} restored=${restored_x},${restored_y},${restored_w},${restored_h}"
 jq -e '.layout == "tiled" and (.states | index("floating") == null)' \
     <<<"$(window_json "$APP_MAXIMIZE_MOVE")" >/dev/null ||
