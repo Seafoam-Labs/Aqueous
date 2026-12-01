@@ -754,6 +754,7 @@ pub fn build(b: *Build) !void {
         config_test.root_module.addImport("scaling", scaling);
         config_test.root_module.addImport("tablet", tablet);
         config_test.root_module.addImport("wayland", wayland);
+        config_test.root_module.addImport("xkbcommon", xkbcommon);
         const run_config_test = b.addRunArtifact(config_test);
 
         const keyboard_test = b.addTest(.{
@@ -903,6 +904,7 @@ pub fn build(b: *Build) !void {
         });
         input_drag_test.root_module.addImport("scaling", scaling);
         input_drag_test.root_module.addImport("tablet", tablet);
+        input_drag_test.root_module.addImport("xkbcommon", xkbcommon);
         const run_input_drag_test = b.addRunArtifact(input_drag_test);
 
         const workspaces_test = b.addTest(.{

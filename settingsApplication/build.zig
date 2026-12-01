@@ -7,7 +7,8 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(&b.addInstallFile(instance_metadata, "share/aqueous/build-instance.json").step);
     const scaling = b.createModule(.{ .root_source_file = b.path("../compositor/aqueous/scaling.zig"), .target = target, .optimize = optimize });
     const tablet = b.createModule(.{ .root_source_file = b.path("../compositor/common/tablet.zig"), .target = target, .optimize = optimize });
-    const display_config = b.createModule(.{ .root_source_file = b.path("../compositor/aqueous/DisplayConfig.zig"), .target = target, .optimize = optimize, .link_libc = true, .imports = &.{ .{ .name = "scaling", .module = scaling }, .{ .name = "tablet", .module = tablet } } });
+    const keysyms = b.createModule(.{ .root_source_file = b.dependency("xkbcommon", .{}).path("src/xkbcommon_keysyms.zig"), .target = target, .optimize = optimize });
+    const display_config = b.createModule(.{ .root_source_file = b.path("../compositor/aqueous/DisplayConfig.zig"), .target = target, .optimize = optimize, .link_libc = true, .imports = &.{ .{ .name = "scaling", .module = scaling }, .{ .name = "tablet", .module = tablet }, .{ .name = "xkbcommon", .module = keysyms } } });
     const process = b.createModule(.{ .root_source_file = b.path("src/services/process_client.zig"), .target = target, .optimize = optimize, .link_libc = true });
     process.addCSourceFile(.{ .file = b.path("src/services/process.c"), .flags = &.{"-std=c11"} });
     const backend = b.createModule(.{ .root_source_file = b.path("src/backend/root.zig"), .target = target, .optimize = optimize, .link_libc = true, .imports = &.{.{ .name = "process", .module = process }} });

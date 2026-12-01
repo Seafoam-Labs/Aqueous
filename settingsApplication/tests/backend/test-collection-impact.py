@@ -157,6 +157,10 @@ with tempfile.TemporaryDirectory(prefix='aqueous-collection-impact-') as scratch
     check(s, {'raw_files': {'wm': '[keybinds.custom]\n"Mod4+F12" = "spawn:two"\n"Super+F12" = "spawn:one"\n'}}, apply=True)
     s = seed(wm='[keybinds.custom]\n"NotAKey" = "spawn:one"\n')
     check(s, {'raw_files': {'wm': ''}}, complete=False)
+    # Canonical XKB keysym names beyond the historical alias table classify
+    # as proven semantics, matching the compositor parser.
+    s = seed()
+    check(s, {'custom_keybind_changes': [dict(op='add', chord='XF86SelectiveScreenshot', command='spawn:shot-region')]}, apply=True)
 
     s = seed()
     s = check(s, {'snap_layouts': LAYOUTS, 'default_snap_layout': 'work'}, apply=True)

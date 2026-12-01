@@ -110,6 +110,16 @@ cycle_focus = ["Super+Tab", "Alt+Tab"]
 cycle_focus_reverse = ["Super+Shift+Tab", "Alt+Shift+Tab"]
 ```
 
+Chord key names in `[keybinds]` and `[keybinds.custom]` accept any canonical
+XKB keysym name, including every `XF86…` media key (e.g.
+`XF86SelectiveScreenshot`). Matching is case-insensitive unless the lowercased
+name collides with another keysym (e.g. `Greek_alpha` vs `Greek_ALPHA`), which
+then requires exact case. Historical spellings keep working: `Esc`/`Escape`,
+`Enter`/`Return`, `Caps`/`CapsLock`, `Print`/`PrintScreen`, `PageUp`/`PageDown`;
+single characters are lowercased (`Super+Shift+H` binds `h` with Shift). A
+chord with an unrecognized key name is ignored with a warning in the
+compositor log.
+
 `window_switcher_next` and `window_switcher_previous` remain separate, unbound
 actions for animated cycling across all workspaces and outputs.
 

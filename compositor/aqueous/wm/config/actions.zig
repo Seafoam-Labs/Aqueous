@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const wm = @import("wm.zig");
+const Keysym = @import("xkbcommon").Keysym;
 pub const WheelDirection = @import("../input/wheel.zig").Direction;
 
 pub const max_bindings = 160;
@@ -199,7 +200,12 @@ fn addBuiltinNoRemove(snapshot: *Snapshot, action: []const u8, chord: []const u8
 
 pub fn addBinding(snapshot: *Snapshot, chord: []const u8, verb: []const u8) void {
     if (snapshot.binding_count == max_bindings) return;
-    const parsed = parseChord(chord) orelse return;
+    const parsed = parseChord(chord) orelse {
+        // Empty chords are the unbind/no-op sentinel (e.g. `action = []`),
+        // not an unrecognized key name; only warn on a non-empty chord.
+        if (chord.len != 0) std.log.scoped(.aqueous).warn("ignoring keybind \"{s}\": unrecognized key name", .{chord});
+        return;
+    };
     var binding: Binding = .{ .modifiers = parsed.modifiers, .keysym = parsed.keysym, .wheel = parsed.wheel };
     // Wheel events have no release with which to end this hold action.
     if (parsed.wheel != null and std.mem.eql(u8, verb, "builtin:untrap_pointer")) return;
@@ -271,8 +277,88 @@ fn primaryMask() u32 {
     return if (std.ascii.eqlIgnoreCase(std.mem.span(value), "alt")) 8 else 64;
 }
 
+/// Canonical XKB keysym names derived at comptime from zig-xkbcommon's
+/// generated table, so every keysym (including all XF86 keys) is bindable
+/// without a hand-maintained list. Pure data: no libxkbcommon calls, keeping
+/// this parser shareable with the settings helper.
+const canonical = struct {
+    const Entry = struct { name: []const u8, lower: []const u8, value: u32 };
+
+    // The keysym module also declares a small C-API helper surface. Touching
+    // those decls at comptime emits debug-info references that would force
+    // linking libxkbcommon, so skip them by name; every other decl is a keysym
+    // constant. This is the stable xkbcommon keysym API, not keysym data.
+    const api_helpers = .{ "Flags", "getName", "fromName", "toUTF8", "toUTF32", "fromUTF32", "toUpper", "toLower" };
+
+    fn isKeysymDecl(comptime name: []const u8) bool {
+        for (api_helpers) |helper| {
+            if (std.mem.eql(u8, name, helper)) return false;
+        }
+        return @TypeOf(@field(Keysym, name)) == Keysym;
+    }
+
+    fn lowerName(comptime name: []const u8) [name.len]u8 {
+        var buf: [name.len]u8 = undefined;
+        for (name, 0..) |c, i| buf[i] = std.ascii.toLower(c);
+        return buf;
+    }
+
+    const entries = blk: {
+        @setEvalBranchQuota(1_000_000);
+        const decls = std.meta.declarations(Keysym);
+        var count: usize = 0;
+        for (decls) |name| {
+            if (isKeysymDecl(name)) count += 1;
+        }
+        var result: [count]Entry = undefined;
+        var i: usize = 0;
+        for (decls) |name| {
+            if (!isKeysymDecl(name)) continue;
+            const lower = lowerName(name);
+            result[i] = .{ .name = name, .lower = &lower, .value = @backingInt(@field(Keysym, name)) };
+            i += 1;
+        }
+        break :blk result;
+    };
+
+    const sorted = blk: {
+        @setEvalBranchQuota(10_000_000);
+        var arr = entries;
+        std.mem.sort(Entry, &arr, {}, struct {
+            fn less(_: void, a: Entry, b: Entry) bool {
+                return std.mem.order(u8, a.lower, b.lower) == .lt;
+            }
+        }.less);
+        break :blk arr;
+    };
+
+    const exact = std.StaticStringMap(u32).initComptime(blk: {
+        @setEvalBranchQuota(100_000);
+        var kvs: [entries.len]struct { []const u8, u32 } = undefined;
+        for (entries, 0..) |e, i| kvs[i] = .{ e.name, e.value };
+        break :blk kvs;
+    });
+
+    // Case-insensitive lookup is only safe where the lowercased name is
+    // unique; colliding pairs (a/A, Greek_alpha/Greek_ALPHA, ...) require
+    // exact case instead of silently picking one.
+    const fuzzy = std.StaticStringMap(u32).initComptime(blk: {
+        @setEvalBranchQuota(100_000);
+        var kvs: [entries.len]struct { []const u8, u32 } = undefined;
+        var count: usize = 0;
+        for (sorted, 0..) |e, i| {
+            if (i > 0 and std.mem.eql(u8, sorted[i - 1].lower, e.lower)) continue;
+            if (i + 1 < sorted.len and std.mem.eql(u8, sorted[i + 1].lower, e.lower)) continue;
+            kvs[count] = .{ e.lower, e.value };
+            count += 1;
+        }
+        break :blk kvs[0..count].*;
+    });
+};
+
 fn resolveKeysym(token: []const u8) ?u32 {
-    const names = .{
+    // Historical aliases and spellings kept for configuration compatibility.
+    const aliases = .{
         .{ "return", 0xff0d },                  .{ "enter", 0xff0d },                     .{ "space", 0x20 },                      .{ "tab", 0xff09 },
         .{ "escape", 0xff1b },                  .{ "esc", 0xff1b },                       .{ "backspace", 0xff08 },                .{ "delete", 0xffff },
         .{ "capslock", 0xffe5 },                .{ "caps_lock", 0xffe5 },                 .{ "caps", 0xffe5 },                     .{ "print", 0xff61 },
@@ -287,13 +373,12 @@ fn resolveKeysym(token: []const u8) ?u32 {
         .{ "xf86kbdbrightnessup", 0x1008ff05 }, .{ "xf86kbdbrightnessdown", 0x1008ff06 }, .{ "xf86display", 0x1008ff59 },          .{ "xf86search", 0x1008ff1b },
         .{ "xf86launch1", 0x1008ff41 },
     };
-    inline for (names) |entry| if (std.ascii.eqlIgnoreCase(token, entry[0])) return entry[1];
-    if (token.len >= 2 and token.len <= 3 and (token[0] == 'f' or token[0] == 'F')) {
-        const number = std.fmt.parseInt(u8, token[1..], 10) catch 0;
-        if (number >= 1 and number <= 24) return 0xffbe + @as(u32, number) - 1;
-    }
+    inline for (aliases) |entry| if (std.ascii.eqlIgnoreCase(token, entry[0])) return entry[1];
     if (token.len == 1 and token[0] >= 0x20 and token[0] <= 0x7e) return std.ascii.toLower(token[0]);
-    return null;
+    if (canonical.exact.get(token)) |value| return value;
+    var lower_buf: [64]u8 = undefined;
+    if (token.len > lower_buf.len) return null;
+    return canonical.fuzzy.get(std.ascii.lowerString(&lower_buf, token));
 }
 
 fn unquote(value: []const u8) []const u8 {
@@ -310,7 +395,35 @@ test "key chord parsing supports modifiers named and media keys" {
     try std.testing.expectEqual(@as(u32, 0xffe5), parseChord("CapsLock").?.keysym);
     try std.testing.expectEqual(parseChord("CapsLock").?, parseChord("Caps_Lock").?);
     try std.testing.expectEqual(parseChord("CapsLock").?, parseChord("Caps").?);
+    try std.testing.expectEqual(@as(u32, 0x1008127a), parseChord("XF86SelectiveScreenshot").?.keysym);
+    try std.testing.expectEqual(parseChord("XF86SelectiveScreenshot").?, parseChord("xf86selectivescreenshot").?);
+    try std.testing.expectEqual(Chord{ .modifiers = 64, .keysym = 0x1008127a }, parseChord("Super+XF86SelectiveScreenshot").?);
     try std.testing.expect(parseChord("Super+Shift") == null);
+}
+
+test "key chord parsing accepts canonical keysym names beyond the alias table" {
+    try std.testing.expectEqual(@as(u32, 0x1008ffa9), parseChord("XF86TouchpadToggle").?.keysym);
+    try std.testing.expectEqual(@as(u32, 0x1008ff2f), parseChord("XF86Sleep").?.keysym);
+    try std.testing.expectEqual(@as(u32, 0xffdb), parseChord("F30").?.keysym);
+    try std.testing.expectEqual(@as(u32, 0xff55), parseChord("PageUp").?.keysym);
+    try std.testing.expectEqual(@as(u32, 0xff56), parseChord("pagedown").?.keysym);
+    // Case-distinct canonical pairs need exact case; the lowercase form is
+    // ambiguous and must not silently pick one of them.
+    try std.testing.expectEqual(@as(u32, 0x07e1), parseChord("Greek_alpha").?.keysym);
+    try std.testing.expectEqual(@as(u32, 0x07c1), parseChord("Greek_ALPHA").?.keysym);
+    try std.testing.expect(parseChord("greek_alpha") == null);
+    // Single characters keep their historical lowercase mapping.
+    try std.testing.expectEqual(@as(u32, 'h'), parseChord("Super+Shift+H").?.keysym);
+    try std.testing.expect(parseChord("XF86NotAKey") == null);
+}
+
+test "addBinding drops unrecognized chords without creating a binding" {
+    var snapshot: Snapshot = .{};
+    addBinding(&snapshot, "XF86NotAKey", "builtin:close_focused");
+    try std.testing.expectEqual(@as(u16, 0), snapshot.binding_count);
+    addBinding(&snapshot, "XF86SelectiveScreenshot", "builtin:screenshot");
+    try std.testing.expectEqual(@as(u16, 1), snapshot.binding_count);
+    try std.testing.expectEqualStrings("builtin:screenshot", snapshot.find(0x1008127a, 0).?);
 }
 
 test "workspace cycle defaults support both modifiers and explicit replacement or unbinding" {

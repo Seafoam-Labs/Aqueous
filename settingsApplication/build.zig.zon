@@ -3,6 +3,13 @@
     .version = "1.3.4",
     .fingerprint = 0x5c64203a857509f7,
     .minimum_zig_version = "0.17.1",
-    .dependencies = .{},
+    .dependencies = .{
+        // Same pinned tarball as compositor/build.zig.zon; only the pure
+        // generated keysym table is compiled (no libxkbcommon linking).
+        .xkbcommon = .{
+            .url = "https://codeberg.org/ifreund/zig-xkbcommon/archive/v0.5.0.tar.gz",
+            .hash = "xkbcommon-0.5.0-VDqIe8y3AgDU-cGL02xZplwABH3WbpTimrrgbgTgD_3g",
+        },
+    },
     .paths = .{ "build.zig", "build.zig.zon", "src", "docs", "packaging", "tests", "README.md" },
 }
