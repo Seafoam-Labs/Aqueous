@@ -161,6 +161,7 @@ jobs:
           export AQUEOUS_PORTAL_CHOOSER_BINARY="$GITHUB_WORKSPACE/publish/aqueous-chooser/bin/aqueous-dms-portal-chooser"
           tag="${{ github.event.inputs.tag || github.ref_name }}"
           bash packaging/tests/test-components.sh
+          bash packaging/tests/test-aqueous-wm.sh
           bash packaging/release-components.sh publish --version "${tag#v}" --architecture x86_64
           tar -czf publish/Aqueous-Compositor-linux-x64.tar.gz -C publish/aqueous-compositor .
           (cd publish && sha256sum Aqueous-Compositor-linux-x64.tar.gz >> SHA256SUMS.txt)
