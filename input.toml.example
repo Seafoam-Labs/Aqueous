@@ -11,14 +11,19 @@
 #   5. /etc/xdg/aqueous/input.toml
 #
 # This file overlays [input] settings from wm.toml and is hot-reloaded. Device
-# options are nullable overrides: omit a key to retain the libinput default.
-# The legacy pointer scalar settings below are best defined in only one file:
+# options are nullable overrides: omit a touchpad key to retain the built-in
+# touchpad defaults (natural scrolling, tap-to-click, disable-while-typing,
+# clickfinger clicks, two-finger scrolling); other devices keep the libinput
+# default. The legacy pointer scalar settings below are best defined in only one file:
 # their default values cannot clear non-default values inherited from wm.toml.
 # Keyboard repeat and Num Lock track explicit presence and can override any wm.toml
 # value, including by restoring the documented defaults.
 
-# Gesture bindings may live here or in wm.toml. When the same gesture appears
-# in both files, the binding in this input sidecar takes precedence.
+# This file is the default storage location for gesture bindings; wm.toml
+# also accepts [gestures], but when the same gesture appears in both files the
+# binding in this input sidecar takes precedence. The three bindings below are
+# also the built-in defaults; set an empty string (e.g. swipe_3_left = "") to
+# unbind a gesture and forward it to clients instead.
 [gestures]
 swipe_3_left = "builtin:focus_workspace_down"
 swipe_3_right = "builtin:focus_workspace_up"

@@ -157,6 +157,12 @@ pub fn initDefaults(snapshot: *Snapshot) void {
     // Meta always names physical Super, including when Alt is primary.
     addBuiltin(snapshot, "wheel_scroll_up", "Alt+Meta+WheelUp");
     addBuiltin(snapshot, "wheel_scroll_down", "Alt+Meta+WheelDown");
+    // Touchpad gestures work out of the box like the wheel chords above.
+    // Users can rebind them in [gestures] or unbind with an empty string to
+    // forward the gesture to clients again.
+    addGesture(snapshot, .swipe, .left, 3, "builtin:focus_workspace_down");
+    addGesture(snapshot, .swipe, .right, 3, "builtin:focus_workspace_up");
+    addGesture(snapshot, .pinch, .in, 4, "builtin:toggle_start_menu");
 }
 
 /// Verbs that remain reachable even when a client has seized the keyboard
@@ -223,15 +229,24 @@ pub fn addBinding(snapshot: *Snapshot, chord: []const u8, verb: []const u8) void
 }
 
 pub fn addGesture(snapshot: *Snapshot, kind: GestureKind, direction: GestureDirection, fingers: u8, verb: []const u8) void {
-    var gesture: GestureBinding = .{ .direction = direction, .kind = kind, .fingers = fingers };
-    if (!gesture.verb.set(verb)) return;
     var i: usize = 0;
     while (i < snapshot.gestures_count) : (i += 1) {
-        if (snapshot.gestures[i].direction == gesture.direction and snapshot.gestures[i].fingers == gesture.fingers and snapshot.gestures[i].kind == gesture.kind) {
-            snapshot.gestures[i] = gesture;
+        if (snapshot.gestures[i].direction == direction and snapshot.gestures[i].fingers == fingers and snapshot.gestures[i].kind == kind) {
+            if (verb.len == 0) {
+                // Unbind: drop the gesture so it reaches clients again.
+                snapshot.gestures_count -= 1;
+                snapshot.gestures[i] = snapshot.gestures[snapshot.gestures_count];
+            } else {
+                var gesture: GestureBinding = .{ .direction = direction, .kind = kind, .fingers = fingers };
+                if (!gesture.verb.set(verb)) return;
+                snapshot.gestures[i] = gesture;
+            }
             return;
         }
     }
+    if (verb.len == 0) return;
+    var gesture: GestureBinding = .{ .direction = direction, .kind = kind, .fingers = fingers };
+    if (!gesture.verb.set(verb)) return;
     if (snapshot.gestures_count == max_gestures) return;
     snapshot.gestures[snapshot.gestures_count] = gesture;
     snapshot.gestures_count += 1;
@@ -467,6 +482,31 @@ test "default escape chords bind escape verbs" {
         const verb = snapshot.find(chord.keysym, chord.modifiers).?;
         try std.testing.expect(isEscapeVerb(verb));
     }
+}
+
+test "shipped defaults bind touchpad workspace and menu gestures" {
+    var snapshot: Snapshot = .{};
+    initDefaults(&snapshot);
+    try std.testing.expect(snapshot.hasGesture(.swipe, 3));
+    try std.testing.expect(snapshot.hasGesture(.pinch, 4));
+    try std.testing.expectEqualStrings("builtin:focus_workspace_down", snapshot.findGesture(.swipe, .left, 3).?);
+    try std.testing.expectEqualStrings("builtin:focus_workspace_up", snapshot.findGesture(.swipe, .right, 3).?);
+    try std.testing.expectEqualStrings("builtin:toggle_start_menu", snapshot.findGesture(.pinch, .in, 4).?);
+}
+
+test "empty gesture verb unbinds a default so clients receive it again" {
+    var snapshot: Snapshot = .{};
+    initDefaults(&snapshot);
+    addGesture(&snapshot, .swipe, .left, 3, "");
+    try std.testing.expect(snapshot.findGesture(.swipe, .left, 3) == null);
+    try std.testing.expectEqualStrings("builtin:focus_workspace_up", snapshot.findGesture(.swipe, .right, 3).?);
+    addGesture(&snapshot, .swipe, .right, 3, "");
+    try std.testing.expect(!snapshot.hasGesture(.swipe, 3));
+    addGesture(&snapshot, .pinch, .in, 4, "");
+    try std.testing.expect(!snapshot.hasGesture(.pinch, 4));
+    // Unbinding an absent gesture is a no-op.
+    addGesture(&snapshot, .swipe, .up, 4, "");
+    try std.testing.expectEqual(@as(u8, 0), snapshot.gestures_count);
 }
 
 test "gesture bindings can be captured, resolved, and replaced" {

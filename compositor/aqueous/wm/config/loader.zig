@@ -802,16 +802,58 @@ test "input sidecar applies gestures and overrides matching wm bindings" {
     );
 
     try std.testing.expectEqual(@as(u31, 55), snapshot.wm.input.repeat_rate);
-    try std.testing.expectEqual(@as(u8, 2), snapshot.actions.gestures_count);
+    // The untouched default swipe_3_right survives alongside the overrides.
+    try std.testing.expectEqual(@as(u8, 3), snapshot.actions.gestures_count);
     try std.testing.expectEqualStrings(
         "builtin:focus_workspace_up",
         snapshot.actions.findGesture(.swipe, .left, 3).?,
+    );
+    try std.testing.expectEqualStrings(
+        "builtin:focus_workspace_up",
+        snapshot.actions.findGesture(.swipe, .right, 3).?,
     );
     try std.testing.expectEqualStrings(
         "builtin:toggle_start_menu",
         snapshot.actions.findGesture(.pinch, .in, 4).?,
     );
     try std.testing.expect(snapshot.actions.find('e', 64) == null);
+}
+
+test "input sidecar can unbind default gestures with an empty verb" {
+    var snapshot: Snapshot = .{};
+    actions.initDefaults(&snapshot.actions);
+    applyInputSource(&snapshot,
+        \\[gestures]
+        \\swipe_3_left = ""
+    );
+    try std.testing.expect(snapshot.actions.findGesture(.swipe, .left, 3) == null);
+    try std.testing.expect(snapshot.actions.hasGesture(.swipe, 3));
+    try std.testing.expectEqualStrings(
+        "builtin:focus_workspace_up",
+        snapshot.actions.findGesture(.swipe, .right, 3).?,
+    );
+}
+
+test "touchpad defaults apply when unset and sidecar omission retains wm values" {
+    var snapshot: Snapshot = .{};
+    // Without any configuration the effective policy enables natural
+    // scrolling, tap-to-click and disable-while-typing.
+    const effective = snapshot.wm.input.touchpad.withDefaults(wm.touchpad_defaults);
+    try std.testing.expectEqual(@as(?bool, true), effective.natural_scroll);
+    try std.testing.expectEqual(@as(?bool, true), effective.tap);
+    try std.testing.expectEqual(@as(?bool, true), effective.dwt);
+
+    // wm.toml disables natural scroll; an inert sidecar must not restore the
+    // built-in default over the explicit wm.toml value.
+    wm.apply(&snapshot.wm, &snapshot.layout, "[input.touchpad]\nnatural_scroll = false\n");
+    applyInputSource(&snapshot, "[input]\nrepeat_rate = 55\n");
+    try std.testing.expectEqual(@as(?bool, false), snapshot.wm.input.touchpad.natural_scroll);
+
+    // An explicit sidecar value still wins in both directions.
+    applyInputSource(&snapshot, "[input.touchpad]\nnatural_scroll = true\n");
+    try std.testing.expectEqual(@as(?bool, true), snapshot.wm.input.touchpad.natural_scroll);
+    applyInputSource(&snapshot, "[input.touchpad]\nnatural_scroll = false\n");
+    try std.testing.expectEqual(@as(?bool, false), snapshot.wm.input.touchpad.natural_scroll);
 }
 
 test "layout sidecar applies workspace mappings as well as layout engines" {
