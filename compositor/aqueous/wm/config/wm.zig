@@ -18,6 +18,15 @@ pub const DrmColorPipeline = enum { auto, on, off };
 /// shell client (Pearl) through aqueous_shell_manager_v1.get_window_decoration.
 pub const DecorationRenderer = enum { compositor, shell };
 
+/// What directional focus does when no window neighbor exists in the given
+/// direction. `workspace` continues horizontal focus into the neighboring
+/// workspace (wrapping between the last and the first); `stop` keeps focus
+/// put; `cycle` wraps within the workspace in the scrolling layout (columns
+/// horizontally, column members vertically) and stops in other layouts;
+/// `output` crosses into the physically adjacent output in that direction,
+/// staying on its active workspace, and stops at the physical edge.
+pub const FocusAtBoundary = enum { stop, cycle, workspace, output };
+
 pub const Text = struct {
     bytes: [256]u8 = undefined,
     len: u16 = 0,
@@ -102,10 +111,8 @@ pub const Input = struct {
     mouse_follows_focus_set: bool = false,
     focus_new_windows: bool = false,
     focus_new_windows_set: bool = false,
-    /// Horizontal directional focus continues into the neighboring workspace
-    /// when it runs out of windows, wrapping between the last and the first.
-    focus_crosses_workspaces: bool = true,
-    focus_crosses_workspaces_set: bool = false,
+    focus_at_boundary: FocusAtBoundary = .workspace,
+    focus_at_boundary_set: bool = false,
     /// Focus and visual stacking are independent. This defaults to the current
     /// Aqueous click-to-raise behavior but may be disabled for sloppy focus.
     raise_on_focus: bool = true,
@@ -393,10 +400,14 @@ fn applyInput(input: *Input, key: []const u8, value: []const u8) void {
         input.focus_new_windows = parsed;
         input.focus_new_windows_set = true;
     };
-    if (std.mem.eql(u8, key, "focus_crosses_workspaces")) if (parseBool(value)) |parsed| {
-        input.focus_crosses_workspaces = parsed;
-        input.focus_crosses_workspaces_set = true;
+    if (std.mem.eql(u8, key, "focus_at_boundary")) if (std.meta.stringToEnum(FocusAtBoundary, value)) |parsed| {
+        input.focus_at_boundary = parsed;
+        input.focus_at_boundary_set = true;
     };
+    if (std.mem.eql(u8, key, "focus_crosses_workspaces")) std.log.scoped(.aqueous).warn(
+        "ignoring removed input key focus_crosses_workspaces; use focus_at_boundary = \"stop\", \"cycle\", \"workspace\" or \"output\"",
+        .{},
+    );
     if (std.mem.eql(u8, key, "raise_on_focus")) if (parseBool(value)) |parsed| {
         input.raise_on_focus = parsed;
         input.raise_on_focus_set = true;
@@ -725,6 +736,25 @@ test "new-window focus defaults to disabled" {
     try std.testing.expect(!snapshot.input.focus_new_windows);
     try std.testing.expect(!snapshot.input.focus_new_windows_set);
     try std.testing.expectEqual(scaling.BufferScalePolicy.native, snapshot.buffer_scale_policy);
+}
+
+test "focus at boundary defaults to workspace and parses enum overrides" {
+    var snapshot: Snapshot = .{};
+    var layout_snapshot: layout.Snapshot = .{};
+    try std.testing.expectEqual(FocusAtBoundary.workspace, snapshot.input.focus_at_boundary);
+    try std.testing.expect(!snapshot.input.focus_at_boundary_set);
+    apply(&snapshot, &layout_snapshot, "[input]\nfocus_at_boundary = \"cycle\"");
+    try std.testing.expectEqual(FocusAtBoundary.cycle, snapshot.input.focus_at_boundary);
+    try std.testing.expect(snapshot.input.focus_at_boundary_set);
+    apply(&snapshot, &layout_snapshot, "[input]\nfocus_at_boundary = \"invalid\"");
+    try std.testing.expectEqual(FocusAtBoundary.cycle, snapshot.input.focus_at_boundary);
+    apply(&snapshot, &layout_snapshot, "[input]\nfocus_at_boundary = \"stop\"");
+    try std.testing.expectEqual(FocusAtBoundary.stop, snapshot.input.focus_at_boundary);
+    apply(&snapshot, &layout_snapshot, "[input]\nfocus_at_boundary = \"output\"");
+    try std.testing.expectEqual(FocusAtBoundary.output, snapshot.input.focus_at_boundary);
+    // The removed boolean is ignored and must not disturb the enum.
+    apply(&snapshot, &layout_snapshot, "[input]\nfocus_crosses_workspaces = true");
+    try std.testing.expectEqual(FocusAtBoundary.output, snapshot.input.focus_at_boundary);
 }
 
 test "scaling buffer policy is opt-in and rejects unknown values" {

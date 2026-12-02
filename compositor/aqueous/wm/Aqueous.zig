@@ -2624,10 +2624,34 @@ fn focusOutput(aqueous: *Aqueous, delta: i32, move: bool) void {
 }
 
 fn directionalFocus(aqueous: *Aqueous, dx: i32, dy: i32) void {
+    const policy = aqueous.config.wm.input.focus_at_boundary;
     if (aqueous.api.focusedWindow()) |focused| {
         if (aqueous.api.directionalNeighbor(focused, dx, dy)) |target| return aqueous.requestFocus(target);
+        switch (policy) {
+            .cycle => {
+                if (aqueous.wrappedScrollingNeighbor(focused, dx, dy)) |target| aqueous.requestFocus(target);
+                return;
+            },
+            .stop => return,
+            .output => return aqueous.focusAdjacentOutput(dx, dy),
+            .workspace => {},
+        }
     }
-    if (dx != 0 and aqueous.config.wm.input.focus_crosses_workspaces) aqueous.focusAdjacentWorkspace(dx);
+    if (policy == .workspace and dx != 0) aqueous.focusAdjacentWorkspace(dx);
+    if (policy == .output) aqueous.focusAdjacentOutput(dx, dy);
+}
+
+/// Boundary wrap for `focus_at_boundary = "cycle"`. Only scrolling instances
+/// wrap; the layout state is keyed by the focused window's own workspace, and
+/// the target must pass the same validity checks as workspace-edge focus.
+fn wrappedScrollingNeighbor(aqueous: *Aqueous, focused: layout_types.Handle, dx: i32, dy: i32) ?layout_types.Handle {
+    const context = aqueous.api.focusedContext() orelse return null;
+    const key: LayoutStateKey = .{ .output = context.output.policyId(), .workspace = context.workspace_number };
+    const state = aqueous.layout_states.getPtr(key) orelse return null;
+    const target = layout_engine.wrappedNeighbor(state, focused, dx, dy) orelse return null;
+    const candidates: EdgeFocusContext = .{ .aqueous = aqueous, .output_id = key.output, .workspace_number = key.workspace };
+    if (!edgeFocusCandidateValid(candidates, target)) return null;
+    return target;
 }
 
 /// Continue horizontal focus into the neighboring workspace, landing on the
@@ -2639,10 +2663,45 @@ fn focusAdjacentWorkspace(aqueous: *Aqueous, dx: i32) void {
     const target = workspace_navigation.adjacent(context.workspace_number, dx, count) orelse return;
     const candidates: EdgeFocusContext = .{ .aqueous = aqueous, .output_id = output_id, .workspace_number = target };
     // Focus recovery after the switch picks the most recent history entry.
-    if (aqueous.api.edgeWindow(output_id, target, -dx, candidates, edgeFocusCandidateValid)) |handle| {
+    if (aqueous.api.edgeWindow(output_id, target, -dx, 0, candidates, edgeFocusCandidateValid)) |handle| {
         aqueous.focus_history.record(workspaceKey(output_id, target), handle) catch {};
     }
     aqueous.focusWorkspace(target);
+}
+
+/// Continue directional focus into the physically adjacent output, staying on
+/// each output's active workspace. Lands on the window nearest the entry edge;
+/// an empty target workspace clears focus but keeps the output selected. There
+/// is no wrap at the physical edge of the output arrangement.
+fn focusAdjacentOutput(aqueous: *Aqueous, dx: i32, dy: i32) void {
+    const origin_id = if (aqueous.api.focusedContext()) |focused|
+        focused.output.policyId()
+    else
+        (aqueous.api.workspaceContext() orelse return).output.policyId();
+    var snapshot = aqueous.api.policySnapshot(util.gpa) catch return;
+    defer snapshot.deinit(util.gpa);
+    const direction: output_navigation.Direction = if (dx < 0) .left else if (dx > 0) .right else if (dy < 0) .up else .down;
+    const target_index = output_navigation.neighbor(snapshot.outputs, origin_id, direction) orelse return;
+    const target = snapshot.outputs[target_index];
+    if (!aqueous.api.selectOutput(target.id)) return;
+    const candidates: OutputFocusContext = .{
+        .aqueous = aqueous,
+        .windows = target.windows,
+        .output_id = target.id,
+        .workspace_number = target.workspace_number,
+    };
+    if (aqueous.api.edgeWindow(target.id, target.workspace_number, -dx, -dy, candidates, outputFocusCandidateValid)) |handle| {
+        // Mirror workspace crossing: the entry-edge window leads focus history
+        // so later recovery lands where directional focus entered.
+        aqueous.focus_history.record(workspaceKey(target.id, target.workspace_number), handle) catch {};
+        aqueous.requestFocus(handle);
+    } else {
+        // Surface focus and output selection are deliberately independent:
+        // an empty output remains selected after keyboard focus is cleared.
+        aqueous.clearFocus();
+    }
+    aqueous.api.warpPointerToOutput(target.id);
+    aqueous.api.requestManageCycle();
 }
 
 fn focusComposableSlot(aqueous: *Aqueous, slot: u8) void {

@@ -511,6 +511,34 @@ pub fn columnMembers(state: *const State, handle: types.Handle) ?[]const types.H
     return state.columns.items[location.column].windows.items;
 }
 
+/// Wrap target for `focus_at_boundary = "cycle"`. Returns a window on the
+/// opposite edge only when the focused member sits on the layout edge the
+/// direction points past: horizontally the first/last column, vertically the
+/// first/last member of its column. Null when a normal neighbor exists or
+/// there is nothing to wrap onto. Horizontal wraps preserve the current row,
+/// clamped into a shorter destination column.
+pub fn wrappedNeighbor(state: *const State, focused: types.Handle, dx: i32, dy: i32) ?types.Handle {
+    const location = locate(state, focused) orelse return null;
+    if (dx != 0) {
+        const count = state.columns.items.len;
+        if (count < 2) return null;
+        const target_column = if (dx < 0)
+            (if (location.column == 0) count - 1 else return null)
+        else
+            (if (location.column == count - 1) 0 else return null);
+        const members = state.columns.items[target_column].windows.items;
+        if (members.len == 0) return null;
+        return members[@min(location.row, members.len - 1)];
+    }
+    if (dy != 0) {
+        const members = state.columns.items[location.column].windows.items;
+        if (members.len < 2) return null;
+        if (dy < 0) return if (location.row == 0) members[members.len - 1] else null;
+        return if (location.row == members.len - 1) members[0] else null;
+    }
+    return null;
+}
+
 /// Resize a tiled scrolling member without removing it from the layout. Width
 /// is shared by every member in the column; height belongs only to `handle`.
 pub fn resize(
@@ -1231,6 +1259,76 @@ test "horizontal movement swaps a whole column and vertical movement reorders a 
     try std.testing.expect(moveColumn(&state, 2, 1));
     try std.testing.expectEqualSlices(types.Handle, &.{3}, state.columns.items[0].windows.items);
     try std.testing.expectEqualSlices(types.Handle, &.{ 2, 1 }, state.columns.items[1].windows.items);
+}
+
+test "boundary wrap cycles columns and column members only at the edges" {
+    var state: State = .{};
+    defer state.deinit(std.testing.allocator);
+    const windows = [_]types.Window{ .{ .handle = 1 }, .{ .handle = 2 }, .{ .handle = 3 }, .{ .handle = 4 } };
+    const placements = try arrange(std.testing.allocator, &state, .{ .x = 0, .y = 0, .width = 100, .height = 80 }, &windows, 1, .{ .gaps_outer = 0, .gaps_inner = 0 }, .{});
+    std.testing.allocator.free(placements);
+    try std.testing.expect(try consumeFromRight(&state, std.testing.allocator, 1));
+    try std.testing.expect(try consumeFromRight(&state, std.testing.allocator, 3));
+    try std.testing.expectEqualSlices(types.Handle, &.{ 1, 2 }, state.columns.items[0].windows.items);
+    try std.testing.expectEqualSlices(types.Handle, &.{ 3, 4 }, state.columns.items[1].windows.items);
+
+    // Horizontal wrap preserves the row across equal-height columns.
+    try std.testing.expectEqual(@as(?types.Handle, 4), wrappedNeighbor(&state, 2, -1, 0));
+    try std.testing.expectEqual(@as(?types.Handle, 2), wrappedNeighbor(&state, 4, 1, 0));
+    try std.testing.expectEqual(@as(?types.Handle, null), wrappedNeighbor(&state, 1, 1, 0));
+    try std.testing.expectEqual(@as(?types.Handle, null), wrappedNeighbor(&state, 4, -1, 0));
+
+    // Vertical wrap stays inside the focused column.
+    try std.testing.expectEqual(@as(?types.Handle, 2), wrappedNeighbor(&state, 1, 0, -1));
+    try std.testing.expectEqual(@as(?types.Handle, 1), wrappedNeighbor(&state, 2, 0, 1));
+    try std.testing.expectEqual(@as(?types.Handle, 4), wrappedNeighbor(&state, 3, 0, -1));
+    try std.testing.expectEqual(@as(?types.Handle, 3), wrappedNeighbor(&state, 4, 0, 1));
+
+    try std.testing.expectEqual(@as(?types.Handle, null), wrappedNeighbor(&state, 99, 1, 0));
+    try std.testing.expectEqual(@as(?types.Handle, null), wrappedNeighbor(&state, 1, 0, 0));
+}
+
+test "boundary wrap clamps the row into a shorter destination column" {
+    var state: State = .{};
+    defer state.deinit(std.testing.allocator);
+    const windows = [_]types.Window{ .{ .handle = 1 }, .{ .handle = 2 }, .{ .handle = 3 } };
+    const placements = try arrange(std.testing.allocator, &state, .{ .x = 0, .y = 0, .width = 100, .height = 80 }, &windows, 1, .{ .gaps_outer = 0, .gaps_inner = 0 }, .{});
+    std.testing.allocator.free(placements);
+    try std.testing.expect(try consumeFromRight(&state, std.testing.allocator, 1));
+    try std.testing.expectEqualSlices(types.Handle, &.{ 1, 2 }, state.columns.items[0].windows.items);
+    try std.testing.expectEqualSlices(types.Handle, &.{3}, state.columns.items[1].windows.items);
+
+    try std.testing.expectEqual(@as(?types.Handle, 3), wrappedNeighbor(&state, 2, -1, 0));
+    try std.testing.expectEqual(@as(?types.Handle, 1), wrappedNeighbor(&state, 3, 1, 0));
+    // A single-member column has no vertical wrap.
+    try std.testing.expectEqual(@as(?types.Handle, null), wrappedNeighbor(&state, 3, 0, 1));
+    try std.testing.expectEqual(@as(?types.Handle, null), wrappedNeighbor(&state, 3, 0, -1));
+}
+
+test "boundary wrap ignores interior columns" {
+    var state: State = .{};
+    defer state.deinit(std.testing.allocator);
+    const windows = [_]types.Window{ .{ .handle = 1 }, .{ .handle = 2 }, .{ .handle = 3 } };
+    const placements = try arrange(std.testing.allocator, &state, .{ .x = 0, .y = 0, .width = 100, .height = 80 }, &windows, 1, .{ .gaps_outer = 0, .gaps_inner = 0 }, .{});
+    std.testing.allocator.free(placements);
+
+    try std.testing.expectEqual(@as(?types.Handle, null), wrappedNeighbor(&state, 2, 1, 0));
+    try std.testing.expectEqual(@as(?types.Handle, null), wrappedNeighbor(&state, 2, -1, 0));
+    try std.testing.expectEqual(@as(?types.Handle, 3), wrappedNeighbor(&state, 1, -1, 0));
+    try std.testing.expectEqual(@as(?types.Handle, 1), wrappedNeighbor(&state, 3, 1, 0));
+}
+
+test "boundary wrap is a no-op horizontally with a single column" {
+    var state: State = .{};
+    defer state.deinit(std.testing.allocator);
+    const windows = [_]types.Window{ .{ .handle = 1 }, .{ .handle = 2 } };
+    const placements = try arrange(std.testing.allocator, &state, .{ .x = 0, .y = 0, .width = 100, .height = 80 }, &windows, 1, .{ .gaps_outer = 0, .gaps_inner = 0 }, .{});
+    std.testing.allocator.free(placements);
+    try std.testing.expect(try consumeFromRight(&state, std.testing.allocator, 1));
+
+    try std.testing.expectEqual(@as(?types.Handle, null), wrappedNeighbor(&state, 1, -1, 0));
+    try std.testing.expectEqual(@as(?types.Handle, null), wrappedNeighbor(&state, 2, 1, 0));
+    try std.testing.expectEqual(@as(?types.Handle, 2), wrappedNeighbor(&state, 1, 0, -1));
 }
 
 test "horizontal window movement joins adjacent columns" {

@@ -619,14 +619,38 @@ Example: Super+2 on `DP-1` records workspace 1 as previous, activates workspace
 previous-workspace action can then return to workspace 1 without consulting a
 global workspace stack.
 
-By default, `focus_left` and `focus_right` continue into the neighboring
-workspace when the focused window has no neighbor in that direction, or when
-the workspace is empty. Every workspace is a stop, including empty ones, and
-navigation wraps between the last workspace and workspace 1. The window
-nearest the entry edge is recorded in the target's focus history before the
-switch, so focus recovery lands on the leftmost window when moving right and
-the rightmost window when moving left. Set `[input] focus_crosses_workspaces =
-false` to keep directional focus within the current workspace.
+`[input] focus_at_boundary` controls what `focus_left`, `focus_right`,
+`focus_up` and `focus_down` do when the focused window has no neighbor in that
+direction:
+
+- `"workspace"` (default): `focus_left` and `focus_right` continue into the
+  neighboring workspace, also when the workspace is empty. Every workspace is
+  a stop, including empty ones, and navigation wraps between the last
+  workspace and workspace 1. The window nearest the entry edge is recorded in
+  the target's focus history before the switch, so focus recovery lands on the
+  leftmost window when moving right and the rightmost window when moving
+  left. Vertical focus stops at the workspace edge.
+- `"stop"`: directional focus never leaves the current workspace.
+- `"cycle"`: directional focus wraps within the current workspace in the
+  scrolling layout (including scrolling children of the composable layout):
+  left/right wrap between the first and last column, preserving the row when
+  the destination column is shorter; up/down wrap between the top and bottom
+  member of the focused column. The viewport pans to reveal the wrapped
+  window. Other layouts stop at the boundary, and an empty workspace is a
+  no-op.
+- `"output"`: directional focus crosses into the physically adjacent output
+  in that direction (all four directions, using the same placement-aware
+  neighbor selection as `focus_output_left`/`focus_output_right`), staying on
+  that output's active workspace — no workspace is activated or switched.
+  Focus lands on the window nearest the entry edge of the target's active
+  workspace, and that window is recorded in its focus history. An empty
+  target workspace clears keyboard focus but keeps the output selected, so
+  repeated presses keep walking across outputs. There is no wrap at the
+  physical edge of the output arrangement; focus stops there.
+
+The former `focus_crosses_workspaces` boolean was removed; `true` corresponds
+to `"workspace"` and `false` to `"stop"`. The old key is ignored with a
+warning.
 
 ## Layer shell and Noctalia
 

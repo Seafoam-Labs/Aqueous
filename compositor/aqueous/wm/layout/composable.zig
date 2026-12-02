@@ -232,6 +232,11 @@ pub fn supportsViewportScroll(state: *const State, handle: types.Handle) bool {
     return leaf.supportsViewportScroll(child, handle);
 }
 
+pub fn wrappedNeighbor(state: *const State, focused: types.Handle, dx: i32, dy: i32) ?types.Handle {
+    const child = constChildForHandle(state, focused) orelse return null;
+    return leaf.wrappedNeighbor(child, focused, dx, dy);
+}
+
 pub fn prefersVerticalScroll(state: *const State, handle: types.Handle) bool {
     const child = constChildForHandle(state, handle) orelse return false;
     return leaf.prefersVerticalScroll(child, handle);
