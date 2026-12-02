@@ -2353,6 +2353,7 @@ fn updatePresentation(window: *Window) void {
     if (moved_viewport) |*viewport| {
         viewport.x += offset.x;
         viewport.y += offset.y;
+        _ = viewport.intersection(viewport, &window.anim_viewport.?);
     }
     var window_clip = moved_viewport;
     if (clip) |layout| {
