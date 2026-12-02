@@ -89,6 +89,15 @@ pub fn windowIsFullscreen(_: CompositorApi, handle: layout.Handle) bool {
     return window.wm_requested.fullscreen != null;
 }
 
+/// A mapped shell-drawn titlebar above the content box. This is the grab
+/// affordance that lets a client-initiated move rearrange tiles instead of
+/// floating; CSD/X11 windows without one keep their existing move policy.
+pub fn windowHasShellTitlebar(_: CompositorApi, handle: layout.Handle) bool {
+    const ref: Window.Ref = @bitCast(handle);
+    const window = ref.get() orelse return false;
+    return window.shellDecorationInsets().top > 0;
+}
+
 pub fn snapshot(_: CompositorApi) Trace.Snapshot {
     var geometry_hash = std.hash.Wyhash.init(0);
     var window_it = server.wm.windows.iterator();
@@ -134,6 +143,11 @@ pub fn setLegacyServerDecorationForce(_: CompositorApi, force_ssd: bool) void {
 const snap_overlay_normal_alpha: f32 = 0.16;
 const snap_overlay_selected_alpha: f32 = 0.32;
 
+/// Translucent interior fraction for the tiled-drop preview. Its outline uses
+/// the full window-border color; only the fill is dimmed so the target window
+/// shows through.
+const tiled_drag_fill_alpha: f32 = 0.16;
+
 fn snapOverlayColor(argb: u32, alpha: f32) [4]f32 {
     // Scene rects expect premultiplied sRGB: the rounded-rect pipeline
     // un-premultiplies by alpha before gamma decoding, so straight RGB with a
@@ -171,6 +185,50 @@ pub fn hideSnapOverlay(_: CompositorApi) void {
         overlay.deinit();
         server.scene.snap_overlay = null;
     } else return;
+    server.wm.dirtyWindowing();
+}
+
+/// Show the tiled-drop preview, clipped to the owning output. The outline uses
+/// the configured window-border color (border focused) at full strength so it
+/// matches a real window border; the fill is a translucent tint of that same
+/// color. The overlay tree is global, so clipping is required: a scrolling
+/// window can extend past its viewport.
+pub fn showTiledDragOverlay(_: CompositorApi, output_id: u64, rect: layout.Rect, border: layout.Border) void {
+    const output = outputById(output_id) orelse return;
+    const full = output.policyFullBox();
+    const clipped = layout_math.intersect(rect, .{
+        .x = full.x,
+        .y = full.y,
+        .width = full.width,
+        .height = full.height,
+    });
+    if (clipped.width <= 0 or clipped.height <= 0) {
+        server.scene.drag_overlay.hide();
+        server.wm.dirtyWindowing();
+        return;
+    }
+    server.scene.drag_overlay.retarget(
+        output_id,
+        .{ .x = clipped.x, .y = clipped.y, .width = clipped.width, .height = clipped.height },
+        snapOverlayColor(border.focused, tiled_drag_fill_alpha),
+        snapOverlayColor(border.focused, 1.0),
+    );
+    if (output.wlr_output) |wlr_output| wlr_output.scheduleFrame();
+    server.wm.dirtyWindowing();
+}
+
+pub fn hideTiledDragOverlay(_: CompositorApi) void {
+    if (!server.scene.drag_overlay.tree.node.enabled) return;
+    const output_id = server.scene.drag_overlay.output_id;
+    if (outputById(output_id) == null) {
+        // The owning output is gone; no frame will arrive to run the fade.
+        server.scene.drag_overlay.cancel();
+    } else {
+        server.scene.drag_overlay.hide();
+        if (outputById(output_id)) |output| {
+            if (output.wlr_output) |wlr_output| wlr_output.scheduleFrame();
+        }
+    }
     server.wm.dirtyWindowing();
 }
 

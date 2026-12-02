@@ -1,5 +1,11 @@
 # Tiled window drag overlay and animation tutorial
 
+> **Note:** The interaction has since changed to *deferred-commit*: tiled windows
+> stay put during the drag and the drop is applied once on release (see
+> `compositor-interactions.md`). The live-reorder steps below — per-motion
+> `drop()`, the `awaiting_layout` guard, and retarget-on-settle — are historical.
+> The overlay, scene-layer, frame-loop, and shader guidance still applies.
+
 This tutorial adds an input-inert drop preview for every non-floating layout
 while preserving Aqueous's current tiled-drag behavior:
 

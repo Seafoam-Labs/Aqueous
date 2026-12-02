@@ -180,6 +180,8 @@ fn sendLocked(manager: *LockManager) void {
     log.info("session locked", .{});
     // The lock client may have been destroyed, for example due to a protocol error.
     if (manager.lock) |lock| lock.sendLocked();
+    // A root-level drop preview must never survive over a lock surface.
+    server.scene.drag_overlay.cancel();
     manager.state = .locked;
     server.wm.dirtyWindowing();
 }
