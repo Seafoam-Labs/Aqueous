@@ -143,6 +143,14 @@ clears `prev_workspace`, so finalizing a swap on one output cannot flash the
 previous workspace on a neighboring output. It uses the opt-in window-state
 diagnostics instead of relying on screencopy timing.
 
+`scripts/test-workspace-output-clip.sh` covers issue #198. It slides a bright-red
+floating workspace on the right output of a two-output headless session and
+asserts the neighboring output never renders the travelling content mid-slide.
+The default client is a red Ghostty terminal; `AQUEOUS_WORKSPACE_CLIP_CLIENT=fixture`
+builds the shm solid-color fixture instead, which needs no GPU. The Vulkan render
+seam workflow runs the fixture mode on every compositor change, building wlrctl
+from source and rendering through lavapipe.
+
 `scripts/test-pip-stacking.sh` covers issue #161 (picture-in-picture). A browser
 video pop-out is a plain `xdg_toplevel` titled `Picture-in-Picture` with no
 protocol hint; the built-in fallback rule floats it, marks it always-above, and

@@ -5,6 +5,10 @@ set -euo pipefail
 # animation snapshots live in shared scene layers. Put a bright-red workspace
 # on the right output, slide it left, and verify that the neighboring output
 # never renders the off-screen snapshot.
+#
+# The default client is a red Ghostty terminal. Set
+# AQUEOUS_WORKSPACE_CLIP_CLIENT=fixture to build the shm solid-color fixture
+# instead; it needs no GPU, so GPU-less CI runners use that mode.
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 AQUEOUS_COMPOSITOR_BIN=${AQUEOUS_COMPOSITOR_BIN:-"$here/zig-out/bin/aqueous"}
@@ -12,6 +16,7 @@ AQUEOUSCTL_BIN=${AQUEOUSCTL_BIN:-"$here/zig-out/bin/aqueousctl"}
 WM_CONFIG="$here/scripts/fixtures/workspace-output-clip-wm.toml"
 GHOSTTY_CONFIG="$here/scripts/fixtures/workspace-output-clip-ghostty.conf"
 TEST_RENDERER=${AQUEOUS_WORKSPACE_CLIP_RENDERER:-vulkan}
+CLIENT_MODE=${AQUEOUS_WORKSPACE_CLIP_CLIENT:-ghostty}
 
 die() { echo "FAIL: $*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -20,10 +25,21 @@ have() { command -v "$1" >/dev/null 2>&1; }
     die "aqueous binary not found at $AQUEOUS_COMPOSITOR_BIN"
 [ -x "$AQUEOUSCTL_BIN" ] ||
     die "aqueousctl binary not found at $AQUEOUSCTL_BIN"
-for file in "$WM_CONFIG" "$GHOSTTY_CONFIG"; do
-    [ -r "$file" ] || die "missing test input: $file"
-done
-for tool in ghostty grim jq magick nc wlrctl; do
+[ -r "$WM_CONFIG" ] || die "missing test input: $WM_CONFIG"
+case "$CLIENT_MODE" in
+    ghostty)
+        [ -r "$GHOSTTY_CONFIG" ] || die "missing test input: $GHOSTTY_CONFIG"
+        have ghostty ||
+            die "ghostty is required (or set AQUEOUS_WORKSPACE_CLIP_CLIENT=fixture)"
+        ;;
+    fixture)
+        for tool in cc pkg-config wayland-scanner; do
+            have "$tool" || die "$tool is required for the fixture client"
+        done
+        ;;
+    *) die "unknown AQUEOUS_WORKSPACE_CLIP_CLIENT: $CLIENT_MODE" ;;
+esac
+for tool in grim jq magick nc wlrctl; do
     have "$tool" || die "$tool is required"
 done
 
@@ -101,15 +117,33 @@ output_state=$(
 # Move to the rightmost output before mapping the client. wlrctl pointer move
 # is relative, and wlroots clamps the oversized delta to the layout boundary.
 wlrctl pointer move 5000 100
-ghostty \
-    --config-file="$GHOSTTY_CONFIG" \
-    --config-default-files=false \
-    --gtk-single-instance=false \
-    --window-decoration=false \
-    --class=aq-workspace-clip,aq-workspace-clip \
-    --title=aq-workspace-clip \
-    -e sleep 30 >/dev/null 2>&1 &
-CLIENT_PID=$!
+if [ "$CLIENT_MODE" = fixture ]; then
+    protocols=$(pkg-config --variable=pkgdatadir wayland-protocols)
+    wayland-scanner client-header "$protocols/stable/xdg-shell/xdg-shell.xml" \
+        "$TEST_ROOT/xdg-shell-client-protocol.h"
+    wayland-scanner private-code "$protocols/stable/xdg-shell/xdg-shell.xml" \
+        "$TEST_ROOT/xdg-shell-protocol.c"
+    # shellcheck disable=SC2046
+    cc -std=c11 -Wall -Wextra -Werror -O2 -I"$TEST_ROOT" \
+        "$here/scripts/fixtures/empty-scrolling-client.c" \
+        "$TEST_ROOT/xdg-shell-protocol.c" -o "$TEST_ROOT/client" \
+        $(pkg-config --cflags --libs wayland-client) ||
+        die "fixture client build failed"
+    "$TEST_ROOT/client" --color ff0000 \
+        --app-id aq-workspace-clip --title aq-workspace-clip \
+        >"$TEST_ROOT/client.log" 2>&1 &
+    CLIENT_PID=$!
+else
+    ghostty \
+        --config-file="$GHOSTTY_CONFIG" \
+        --config-default-files=false \
+        --gtk-single-instance=false \
+        --window-decoration=false \
+        --class=aq-workspace-clip,aq-workspace-clip \
+        --title=aq-workspace-clip \
+        -e sleep 30 >/dev/null 2>&1 &
+    CLIENT_PID=$!
+fi
 
 windows_json="[]"
 for _ in $(seq 1 200); do
