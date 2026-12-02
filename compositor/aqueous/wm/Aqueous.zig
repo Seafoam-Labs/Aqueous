@@ -116,7 +116,10 @@ pub const Drag = struct {
     last_pointer_y: f64,
     action: pointer_drag.Action,
     layout_key: LayoutStateKey = .{ .output = 0, .workspace = 0 },
-    awaiting_layout: ?layout_types.Handle = null,
+    /// Deferred drop intent for a swap drag: nothing moves until release.
+    /// `key` equals layout_key for a same-workspace drop, or the destination
+    /// workspace for a cross-output drop.
+    pending_drop: ?PendingDrop = null,
     click_eligible: bool = true,
     /// Edges moved by a resize drag. Floating modifier drags hit-test the
     /// pointer quadrant so the opposing corner stays anchored; the default
@@ -138,6 +141,13 @@ const TiledTransfer = struct {
     target: ?layout_types.Handle = null,
     zone: layout_types.DropZone = .column_after,
     layout: ?layout_config.LayoutId = null,
+};
+
+/// A recorded tiled-drop intent, committed once on release.
+const PendingDrop = struct {
+    key: LayoutStateKey,
+    target: layout_types.Handle,
+    zone: layout_types.DropZone,
 };
 
 const SnapCandidate = struct {
@@ -284,6 +294,7 @@ pub fn reloadConfig(aqueous: *Aqueous) !void {
     preserveTabletPolicy(aqueous, &replacement);
     aqueous.config = replacement;
     if (aqueous.pending_tiled_transfer) |*pending| pending.target = null;
+    if (aqueous.drag) |*drag| drag.pending_drop = null;
     {
         var seats = server.input_manager.seats.iterator(.forward);
         while (seats.next()) |seat| seat.wheel.reset();
@@ -1091,6 +1102,7 @@ pub fn createClientDrag(
     const uses_floating_layout = aqueous.windowUsesFloatingLayout(layout_key, handle);
     var layout_floating = state.kind() == .tiled and uses_floating_layout;
     var drag_start = window_rect;
+    var effective_action = action;
 
     if (state.kind() == .maximized) {
         if (action != .move_floating) return null;
@@ -1110,6 +1122,17 @@ pub fn createClientDrag(
             pointer.x,
             pointer.y,
         );
+    } else if (state.kind() == .tiled and !layout_floating) {
+        // A shell-drawn titlebar gives tiled windows a modifier-free grab
+        // affordance: rearrange tiles instead of rejecting the move. The DnD
+        // path (owns_grab=false) and windows without a shell titlebar keep
+        // freeform semantics, so protocol drag-and-drop is unaffected.
+        if (owns_grab and action == .move_floating and aqueous.api.windowHasShellTitlebar(handle)) {
+            effective_action = pointer_drag.clientMoveAction(state.kind(), layout_floating, true);
+        } else {
+            log.debug("client pointer drag rejected handle={} kind={s} floating_layout={}", .{ handle, @tagName(state.kind()), uses_floating_layout });
+            return null;
+        }
     } else if (state.kind() != .floating and !layout_floating) {
         log.debug("client pointer drag rejected handle={} kind={s} floating_layout={}", .{ handle, @tagName(state.kind()), uses_floating_layout });
         return null;
@@ -1155,16 +1178,21 @@ pub fn createClientDrag(
         .pointer_y = pointer.y,
         .last_pointer_x = pointer.x,
         .last_pointer_y = pointer.y,
-        .action = action,
+        .action = effective_action,
         .layout_key = layout_key,
-        .resize_edges = edges,
+        .resize_edges = if (effective_action == .swap_tiled) .{} else edges,
         .constraints = aqueous.api.windowConstraints(handle),
         .client_seat = if (owns_grab) pointer.seat else null,
         .dnd = !owns_grab,
         .layout_floating = layout_floating,
+        // A stationary titlebar click must not trigger the scrolling
+        // double-click width reset; Pearl owns titlebar double-click maximize.
+        .click_eligible = effective_action != .swap_tiled,
     };
-    log.debug("client pointer drag started handle={} action={s} stacking_owned={}", .{ handle, @tagName(action), layout_floating });
-    aqueous.api.beginInteractive(handle, action == .resize_floating);
+    log.debug("client pointer drag started handle={} action={s} stacking_owned={}", .{ handle, @tagName(effective_action), layout_floating });
+    // Swap drags stay tiled and animate through the normal reflow path, so they
+    // intentionally skip beginInteractive (matching the modifier-drag path).
+    if (effective_action != .swap_tiled) aqueous.api.beginInteractive(handle, effective_action == .resize_floating);
     if (owns_grab) aqueous.requestFocus(handle);
     return result;
 }
@@ -1356,6 +1384,17 @@ pub fn forgetWindow(aqueous: *Aqueous, handle: layout_types.Handle) void {
             pending.target = null;
         }
     }
+    if (aqueous.drag) |*drag| {
+        if (drag.handle == handle) {
+            // The dragged window is gone; cancel the deferred drop entirely.
+            drag.pending_drop = null;
+        } else if (drag.pending_drop) |drop| {
+            if (drop.target == handle) {
+                drag.pending_drop = null;
+                aqueous.api.hideTiledDragOverlay();
+            }
+        }
+    }
     if (!aqueous.started) return;
     var close_overview = false;
     if (aqueous.overview) |*overview| {
@@ -1414,6 +1453,10 @@ fn finishInteractiveDrag(aqueous: *Aqueous) void {
 
 pub fn finishDrag(aqueous: *Aqueous, drag: Drag) void {
     if (!drag.dnd) aqueous.api.hideSnapOverlay();
+    if (drag.action == .swap_tiled) {
+        aqueous.commitTiledDrop(drag);
+        aqueous.api.hideTiledDragOverlay();
+    }
     if (drag.snap_candidate) |candidate| {
         if (candidate.output_id == drag.layout_key.output) {
             if (aqueous.window_states.get(drag.handle)) |state| {
@@ -1827,31 +1870,28 @@ pub fn updateInteractiveDrag(aqueous: *Aqueous, drag: *Drag, x: f64, y: f64) voi
         if (!pointer_drag.stayedClick(drag.pointer_x, drag.pointer_y, x, y)) {
             drag.click_eligible = false;
         }
-        // Resolve output ownership even over empty space or while the previous
-        // output's layout/scene is still catching up with a reorder.
-        if (aqueous.transferTiledDrag(drag, x, y)) return;
-        if (aqueous.pending_tiled_transfer != null) return;
-        const target = aqueous.api.windowAt(x, y) orelse return;
-        if (drag.awaiting_layout != null) {
-            // Do not swap back while the scene still exposes the old geometry.
-            // Re-arm once a manage cycle has moved the dragged window beneath
-            // the pointer.
-            if (target.handle == drag.handle) drag.awaiting_layout = null;
-            return;
+        // Deferred commit: nothing moves during the drag. Record the drop
+        // intent and preview it; the layout changes once, on release.
+        const intent = aqueous.tiledDropIntent(drag, x, y);
+        drag.pending_drop = intent;
+        if (intent) |drop| {
+            drag.click_eligible = false;
+            const layout_state = aqueous.layout_states.getPtr(drop.key) orelse {
+                aqueous.api.hideTiledDragOverlay();
+                return;
+            };
+            const target_geometry = aqueous.api.windowGeometry(drop.target) orelse {
+                aqueous.api.hideTiledDragOverlay();
+                return;
+            };
+            aqueous.api.showTiledDragOverlay(
+                drop.key.output,
+                pointer_drag.previewGeometry(layout_state.active_layout, target_geometry, drop.zone),
+                aqueous.config.layout.layoutOptions(layout_state.active_layout).border,
+            );
+        } else {
+            aqueous.api.hideTiledDragOverlay();
         }
-        if (target.handle == drag.handle) return;
-        const target_state = aqueous.window_states.get(target.handle) orelse return;
-        if (target_state.kind() != .tiled) return;
-        if (!aqueous.api.windowOnWorkspace(target.handle, drag.layout_key.output, drag.layout_key.workspace)) return;
-        const layout_state = aqueous.layout_states.getPtr(drag.layout_key) orelse return;
-        const zone = pointer_drag.dropZone(target.geometry, x, y);
-        if (!(layout_engine.drop(util.gpa, layout_state, drag.handle, target.handle, zone) catch {
-            log.err("out of memory updating pointer drop target", .{});
-            return;
-        })) return;
-        drag.click_eligible = false;
-        drag.awaiting_layout = target.handle;
-        aqueous.api.requestManageCycle();
         return;
     }
     const dx: i32 = @intFromFloat(x - drag.pointer_x);
@@ -2024,23 +2064,56 @@ fn updateStackingSnapPreview(
     return false;
 }
 
-/// Ownership is committed immediately; destination ordering waits for arrange
-/// to admit the window. Only the latest crossing can have a pending drop.
-fn transferTiledDrag(aqueous: *Aqueous, drag: *Drag, x: f64, y: f64) bool {
-    const target = aqueous.api.outputTargetAt(x, y, false) orelse return false;
-    if (target.id == drag.layout_key.output) return false;
-    const key: LayoutStateKey = .{ .output = target.id, .workspace = target.workspace_number };
-    var pending: TiledTransfer = .{ .handle = drag.handle, .key = key };
+/// Resolve the deferred drop intent under the pointer: a tiled target on its
+/// output's active workspace, in the same or another workspace. Returns null
+/// over empty space, the dragged window itself, or a non-tiled target.
+fn tiledDropIntent(aqueous: *Aqueous, drag: *const Drag, x: f64, y: f64) ?PendingDrop {
+    const output_target = aqueous.api.outputTargetAt(x, y, false) orelse return null;
+    const key: LayoutStateKey = .{ .output = output_target.id, .workspace = output_target.workspace_number };
+    const target = aqueous.api.windowAt(x, y) orelse return null;
+    if (target.handle == drag.handle) return null;
+    const target_state = aqueous.window_states.get(target.handle) orelse return null;
+    if (target_state.kind() != .tiled) return null;
+    if (!aqueous.api.windowOnWorkspace(target.handle, key.output, key.workspace)) return null;
+    if (aqueous.layout_states.getPtr(key) == null) return null;
+    return .{ .key = key, .target = target.handle, .zone = pointer_drag.dropZone(target.geometry, x, y) };
+}
+
+/// Commit the deferred tiled drop once, on release. A same-workspace drop
+/// rearranges immediately; a cross-output drop moves the window and lets
+/// destination admission place it (pending_tiled_transfer).
+fn commitTiledDrop(aqueous: *Aqueous, drag: Drag) void {
+    const drop = drag.pending_drop orelse return;
+    const state = aqueous.window_states.get(drag.handle) orelse return;
+    if (!pointer_drag.tiledMoveAllowed(state.kind(), state.fixed_position, aqueous.api.windowIsFullscreen(drag.handle))) return;
+    if (!aqueous.api.windowOnWorkspace(drag.handle, drag.layout_key.output, drag.layout_key.workspace)) return;
+    // Re-validate the target: it may have been destroyed or moved during the drag.
+    const target_state = aqueous.window_states.get(drop.target) orelse return;
+    if (target_state.kind() != .tiled) return;
+    if (!aqueous.api.windowOnWorkspace(drop.target, drop.key.output, drop.key.workspace)) return;
+
+    if (std.meta.eql(drop.key, drag.layout_key)) {
+        const layout_state = aqueous.layout_states.getPtr(drag.layout_key) orelse return;
+        if (layout_engine.usesFloatingLayout(layout_state, drag.handle)) return;
+        _ = layout_engine.drop(util.gpa, layout_state, drag.handle, drop.target, drop.zone) catch {
+            log.err("out of memory committing tiled drop", .{});
+            return;
+        };
+        aqueous.api.requestManageCycle();
+        return;
+    }
+    aqueous.commitTiledTransfer(drag, drop);
+}
+
+/// Cross-output commit: ownership moves immediately; destination ordering waits
+/// for arrange to admit the window, then completeTiledTransfer applies the drop.
+fn commitTiledTransfer(aqueous: *Aqueous, drag: Drag, drop: PendingDrop) void {
+    const key = drop.key;
+    var pending: TiledTransfer = .{ .handle = drag.handle, .key = key, .target = drop.target, .zone = drop.zone };
     if (aqueous.layout_states.getPtr(key)) |layout_state| {
         pending.layout = layout_state.active_layout;
     }
-    if (aqueous.api.windowAt(x, y)) |hit| {
-        if (hit.handle != drag.handle and aqueous.api.windowOnWorkspace(hit.handle, key.output, key.workspace)) {
-            pending.target = hit.handle;
-            pending.zone = pointer_drag.dropZone(hit.geometry, x, y);
-        }
-    }
-    if (!aqueous.api.moveWindowToWorkspace(drag.handle, key.output, key.workspace)) return false;
+    if (!aqueous.api.moveWindowToWorkspace(drag.handle, key.output, key.workspace)) return;
     if (aqueous.layout_states.getPtr(drag.layout_key)) |source| {
         // Orders/columns are reconciled by arrange; persistent composable
         // membership and cached freeform geometry must not follow a departure.
@@ -2051,9 +2124,6 @@ fn transferTiledDrag(aqueous: *Aqueous, drag: *Drag, x: f64, y: f64) bool {
         state.overrideWorkspace();
         state.needs_output_recovery = false;
     }
-    drag.layout_key = key;
-    drag.awaiting_layout = null;
-    drag.click_eligible = false;
     aqueous.last_scrolling_click = null;
     aqueous.pending_tiled_transfer = pending;
     _ = aqueous.api.selectOutput(key.output);
@@ -2062,8 +2132,7 @@ fn transferTiledDrag(aqueous: *Aqueous, drag: *Drag, x: f64, y: f64) bool {
     defer aqueous.focus_cause = previous_cause;
     aqueous.requestFocus(drag.handle);
     aqueous.api.requestManageCycle();
-    log.debug("tiled drag entered output {} workspace {}", .{ key.output, key.workspace });
-    return true;
+    log.debug("tiled drop committed to output {} workspace {}", .{ key.output, key.workspace });
 }
 
 /// Called after destination admission, including when release ended the drag.

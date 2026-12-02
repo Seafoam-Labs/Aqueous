@@ -5,6 +5,7 @@ const std = @import("std");
 const PolicyState = @import("../state/PolicyState.zig");
 const types = @import("../layout/types.zig");
 const geometry_policy = @import("../geometry.zig");
+const layout_config = @import("../config/layout.zig");
 
 pub const Action = enum { move_floating, resize_floating, resize_scrolling, swap_tiled };
 pub const ResizeAxis = enum { horizontal, vertical };
@@ -149,6 +150,23 @@ pub fn action(
     return if (button == 0x111) .resize_floating else .move_floating;
 }
 
+/// Client-initiated (titlebar) moves rearrange tiles instead of floating, but
+/// only when a shell-drawn titlebar supplies the grab affordance. Members of a
+/// floating layout and windows without a shell titlebar keep freeform move
+/// semantics, so CSD/X11 move requests on tiled windows are unchanged.
+pub fn clientMoveAction(kind: PolicyState.Kind, layout_floating: bool, has_shell_titlebar: bool) Action {
+    if (kind == .tiled and !layout_floating and has_shell_titlebar) return .swap_tiled;
+    return .move_floating;
+}
+
+test "client titlebar move swaps tiled windows only with a shell titlebar" {
+    try std.testing.expectEqual(Action.swap_tiled, clientMoveAction(.tiled, false, true));
+    try std.testing.expectEqual(Action.move_floating, clientMoveAction(.tiled, false, false));
+    try std.testing.expectEqual(Action.move_floating, clientMoveAction(.tiled, true, true));
+    try std.testing.expectEqual(Action.move_floating, clientMoveAction(.floating, false, true));
+    try std.testing.expectEqual(Action.move_floating, clientMoveAction(.maximized, false, true));
+}
+
 pub fn resize(start: types.Rect, dx: i32, dy: i32, edges: ResizeEdges) types.Rect {
     return geometry_policy.resize(start, dx, dy, edges, .{});
 }
@@ -168,6 +186,44 @@ pub fn dropZone(geometry: types.Rect, x: f64, y: f64) types.DropZone {
     if (y < top + height / 3.0) return .stack_before;
     if (y >= top + height * 2.0 / 3.0) return .stack_after;
     return if (x < left + width / 2.0) .column_before else .column_after;
+}
+
+/// Intent preview for a tiled drop. Scrolling shows the same four insertion
+/// regions as dropZone(); every other tiled layout previews a full-window swap.
+/// This is a visualization, not a second layout engine: once the manage cycle
+/// settles, the overlay retargets to the dragged window's authoritative box.
+pub fn previewGeometry(active_layout: layout_config.LayoutId, target: types.Rect, zone: types.DropZone) types.Rect {
+    if (active_layout != .scrolling) return target;
+    const half_width = @max(1, @divTrunc(target.width, 2));
+    const half_height = @max(1, @divTrunc(target.height, 2));
+    return switch (zone) {
+        .stack_before => .{ .x = target.x, .y = target.y, .width = target.width, .height = half_height },
+        .stack_after => .{ .x = target.x, .y = target.bottom() - half_height, .width = target.width, .height = half_height },
+        .column_before => .{ .x = target.x, .y = target.y, .width = half_width, .height = target.height },
+        .column_after => .{ .x = target.right() - half_width, .y = target.y, .width = half_width, .height = target.height },
+    };
+}
+
+test "drop preview uses scrolling insertion regions" {
+    const target: types.Rect = .{ .x = 100, .y = 50, .width = 300, .height = 180 };
+    try std.testing.expectEqual(
+        types.Rect{ .x = 100, .y = 50, .width = 300, .height = 90 },
+        previewGeometry(.scrolling, target, .stack_before),
+    );
+    try std.testing.expectEqual(
+        types.Rect{ .x = 100, .y = 140, .width = 300, .height = 90 },
+        previewGeometry(.scrolling, target, .stack_after),
+    );
+    try std.testing.expectEqual(
+        types.Rect{ .x = 100, .y = 50, .width = 150, .height = 180 },
+        previewGeometry(.scrolling, target, .column_before),
+    );
+    try std.testing.expectEqual(
+        types.Rect{ .x = 250, .y = 50, .width = 150, .height = 180 },
+        previewGeometry(.scrolling, target, .column_after),
+    );
+    try std.testing.expectEqual(target, previewGeometry(.grid, target, .column_after));
+    try std.testing.expectEqual(target, previewGeometry(.tile, target, .stack_before));
 }
 
 test "modified left drag swaps tiled windows without forcing floating" {

@@ -412,6 +412,15 @@ middle-left or middle-right creates an adjacent column. A full-width flag is
 owned by the window that triggered it, but all members share their column's
 horizontal width.
 
+When Pearl server-side titlebars are enabled, a plain left-drag on a tiled
+window's titlebar reorders it without any modifier, using the same drop rules
+(scrolling insertion zones, pairwise swap elsewhere). Both the modifier chord
+and the titlebar drag are deferred-commit: while dragging, a drop preview in
+the window-border color marks the target and the windows stay put;
+releasing commits the reorder once (or nothing, over empty space). Dragging
+across onto another monitor moves the window there on release. CSD windows
+without a shell titlebar still require the modifier chord.
+
 `Super`+right-drag resizes a scrolling member without making it floating.
 The dominant axis of the first non-tied pointer movement locks the resize for
 the rest of that drag. Horizontal motion changes the whole column's width;

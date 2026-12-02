@@ -15,6 +15,7 @@ const server = &@import("main.zig").server;
 const Window = @import("Window.zig");
 const SceneNodeData = @import("SceneNodeData.zig");
 const SnapOverlay = @import("SnapOverlay.zig");
+const DragOverlay = @import("DragOverlay.zig");
 const fx = @import("fx.zig");
 const scene_buffer_clone = @import("scene_buffer_clone.zig");
 const color_management = @import("color_management.zig");
@@ -49,6 +50,9 @@ interactive_tree: *wlr.SceneTree,
 /// in a separate tree from the interactive tree.
 drag_icons: *wlr.SceneTree,
 snap_overlay: ?SnapOverlay,
+/// Input-inert tiled-drop preview, kept under drag_icons (outside the
+/// interactive tree) so it can never become a pointer hit-test result.
+drag_overlay: DragOverlay,
 /// Always disabled, used for staging changes
 /// TODO can this be refactored away?
 hidden_tree: *wlr.SceneTree,
@@ -92,6 +96,7 @@ pub fn init(scene: *Scene) !void {
 
     const interactive_tree = try wlr_scene.tree.createSceneTree();
     const drag_icons = try wlr_scene.tree.createSceneTree();
+    const drag_overlay = try DragOverlay.init(drag_icons);
     const hidden_tree = try wlr_scene.tree.createSceneTree();
     hidden_tree.node.setEnabled(false);
 
@@ -104,6 +109,7 @@ pub fn init(scene: *Scene) !void {
         .interactive_tree = interactive_tree,
         .drag_icons = drag_icons,
         .snap_overlay = null,
+        .drag_overlay = drag_overlay,
         .hidden_tree = hidden_tree,
         .normal_tree = normal_tree,
         .locked_tree = locked_tree,

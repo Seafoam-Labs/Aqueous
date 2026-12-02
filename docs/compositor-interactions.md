@@ -452,19 +452,38 @@ window's child membership rather than by the workspace's top-level layout ID.
 
 ### Example: rearranging tiled windows with the pointer
 
-1. Super+left-click hit-tests the scene and finds the window handle.
+1. Super+left-click (or a plain left-drag on a shell-drawn titlebar) hit-tests
+   the scene and finds the window handle.
 2. For a tiled window in a tiling layout, the drag action is `swap_tiled`; the
    window is not converted to floating.
-3. Pointer motion hit-tests the window under the cursor. In the scrolling
-   layout, its top/bottom thirds are stack insertion zones and its middle-left
-   and middle-right are adjacent-column zones. Other layouts retain pairwise
-   swapping.
-4. A manage cycle recalculates geometry. A guard waits until scene hit-testing
-   reflects the new arrangement before another swap can occur, preventing the
-   old scene geometry from immediately swapping the pair back.
-5. Releasing the button ends the drag. The scrolling column-major projection is
-   copied into initialized dormant layout orders, so the order survives layout
-   switches.
+3. The drag is deferred-commit: nothing moves while the button is held. Pointer
+   motion hit-tests the window under the cursor and records the drop intent
+   (target and zone). In the scrolling layout, its top/bottom thirds are stack
+   insertion zones and its middle-left and middle-right are adjacent-column
+   zones. Other layouts use pairwise swapping.
+4. Releasing the button commits the drop once. A manage cycle recalculates
+   geometry and the affected windows glide to their new cells through the normal
+   reflow animation. The scrolling column-major projection is copied into
+   initialized dormant layout orders, so the order survives layout switches.
+   Releasing over empty space or the dragged window itself commits nothing.
+
+While a swap drag is active, an input-inert drop preview (`DragOverlay`) shows
+the recorded intent: the full target window for pairwise-swap layouts, or the
+matching insertion half for scrolling. Its outline uses the configured
+window-border color (with a translucent fill of the same color), is clipped to
+the owning output, eases between targets as the pointer moves, and fades out on
+release from the output frame loop. Because it lives outside the interactive
+scene tree it never steals hover. The dragged window stays in its cell until
+release, so the preview is the only thing that moves during the drag.
+
+Dragging across onto another monitor records a cross-output intent; on release
+the window moves to that output's active workspace and is placed once destination
+admission completes.
+
+A shell-drawn titlebar (Pearl SSD) is a modifier-free entry point: a plain
+left-drag on it starts the same `swap_tiled` interaction for a tiled window.
+Windows without a shell titlebar (CSD/X11) keep the existing client-move policy,
+and the protocol drag-and-drop path is unaffected.
 
 Super+right-drag keeps members tiled in tile and scrolling layouts. The
 dominant axis of the first non-tied pointer movement is locked for the
@@ -488,10 +507,12 @@ validated with the `xdg_toplevel` seat and serial. XWayland
 the default pointer has an active press focused on the requesting top-level.
 Resize requests preserve the client-selected edge or corner. Requests from
 ordinary windows in non-floating layouts or minimized windows are consumed
-without changing their geometry or removing them from layout. A validated move
-request on a maximized floating presentation immediately restores its remembered
-normal size beneath the pointer and continues through the same floating-drag
-path. Client maximize and minimize requests follow the same presentation rule.
+without changing their geometry or removing them from layout, except that a
+validated move on a tiled window carrying a mapped shell-drawn titlebar starts a
+`swap_tiled` reorder instead (the titlebar is the grab affordance). A validated
+move request on a maximized floating presentation immediately restores its
+remembered normal size beneath the pointer and continues through the same
+floating-drag path. Client maximize and minimize requests follow the same presentation rule.
 Maximize records whether the window came from a persistent overlay or the
 workspace floating layout, so unmaximize or titlebar-drag restoration returns
 to floating or tiled policy ownership respectively and reuses the appropriate

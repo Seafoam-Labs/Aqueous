@@ -1829,6 +1829,9 @@ fn clearWorkspaces(output: *Output) void {
 /// workspace pointer in deferred recovery: the final output can disappear too.
 fn evacuateWorkspaces(output: *Output, dest: ?*Output) void {
     output.cancelTransition();
+    // The drop preview is a root-level visual; never let it survive an output
+    // teardown where no further frame is guaranteed to fade it out.
+    server.scene.drag_overlay.cancel();
     output.active_workspace = null;
     var number: u32 = 1;
     var it = output.workspaces.safeIterator(.forward);
@@ -2455,6 +2458,7 @@ fn stepAnimations(output: *Output) bool {
         if (dt_s > 0 and window.stepAnimation(dt_s)) changed = true;
     }
     if (dt_s > 0 and server.overview.step(output, dt_s)) changed = true;
+    if (dt_s > 0 and server.scene.drag_overlay.step(output.policyId(), dt_s)) changed = true;
     return changed;
 }
 
@@ -2467,7 +2471,8 @@ fn hasActiveAnimations(output: *Output) bool {
         if (ws.output != output) continue;
         if (window.anim_active) return true;
     }
-    return server.overview.animatingOn(output.policyId());
+    return server.overview.animatingOn(output.policyId()) or
+        server.scene.drag_overlay.animatingOn(output.policyId());
 }
 
 /// Advance shake-to-grow cursor animation for seats whose cursor is on this
