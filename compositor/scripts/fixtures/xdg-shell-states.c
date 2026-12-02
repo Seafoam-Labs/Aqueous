@@ -104,7 +104,16 @@ static void top_configure(void *data, struct xdg_toplevel *object, int32_t w, in
 }
 static void close_top(void *data, struct xdg_toplevel *object) { (void)data; (void)object; exit(0); }
 static void bounds(void *data, struct xdg_toplevel *object, int32_t w, int32_t h) { (void)data; (void)object; (void)w; (void)h; }
-static void caps(void *data, struct xdg_toplevel *object, struct wl_array *values) { (void)data; (void)object; (void)values; }
+static void caps(void *data, struct xdg_toplevel *object, struct wl_array *values) {
+    (void)data; (void)object;
+    printf("{\"event\":\"caps\",\"values\":[");
+    uint32_t *value; bool first = true;
+    wl_array_for_each(value, values) {
+        printf("%s%u", first ? "" : ",", *value);
+        first = false;
+    }
+    printf("]}\n");
+}
 static const struct xdg_toplevel_listener top_listener = {
     .configure = top_configure, .close = close_top, .configure_bounds = bounds, .wm_capabilities = caps,
 };
