@@ -1796,7 +1796,20 @@ pub fn manageFinish(window: *Window) bool {
         .activated = activated,
         .ssd = wm_requested.ssd,
         .tiled = wm_requested.tiled,
-        .capabilities = wm_requested.capabilities,
+        // Integrated policy owns client-request acceptance, so advertise only
+        // the capabilities the store will actually honor. The
+        // external policy keeps full control via set_capabilities.
+        .capabilities = if (server.aqueous.mode.runsInternal()) blk: {
+            const freeform = window.policy_state.clientFreeform(
+                server.aqueous.clientWindowUsesFloatingLayout(@bitCast(window.ref)),
+            );
+            break :blk .{
+                .window_menu = true,
+                .maximize = freeform,
+                .fullscreen = true,
+                .minimize = freeform,
+            };
+        } else wm_requested.capabilities,
         .resizing = wm_requested.resizing,
         .maximized = wm_requested.maximized,
         .inform_fullscreen = wm_requested.inform_fullscreen,
@@ -2722,7 +2735,7 @@ pub fn sendFrameDone(window: Window) void {
     assert(window.state == .mapped);
     assert(window.impl != .destroying);
 
-    // A window kept managed across an X11 iconic unmap (issue #179) has no
+    // A window kept managed across an X11 iconic unmap has no
     // surface until the client re-maps; there is nothing to pace.
     const surface = window.rootSurface() orelse return;
     var now = util.timestamp();

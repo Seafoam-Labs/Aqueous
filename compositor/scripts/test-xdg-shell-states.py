@@ -13,6 +13,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 SUSPENDED = 1 << 9
 CONSTRAINED = sum(1 << bit for bit in range(10, 14))
+# xdg_toplevel wm_capabilities enum values (sequential, not bit positions).
+WINDOW_MENU, MAXIMIZE, FULLSCREEN, MINIMIZE = 1, 2, 3, 4
 
 
 def main():
@@ -89,6 +91,15 @@ def main():
         return wait(lambda: (v := state(label)) and (v['states'] & mask == mask) == enabled and v,
                     f'{label}: mask {mask} enabled={enabled}')
 
+    def expect_caps(label, value, present):
+        def check():
+            values = events(label, 'caps')
+            if not values:
+                return None
+            last = values[-1]['values']
+            return last if (value in last) == present else None
+        return wait(check, f'{label}: capability {value} present={present}')
+
     try:
         protocols = Path('/usr/share/wayland-protocols')
         generated = []
@@ -144,6 +155,11 @@ def main():
             w = wait(lambda: window(label), f'{label}: no window')
             wait(lambda: events(label, 'draw'), 'initial draw')
             assert events(label, 'global')[0]['version'] == 7
+            if version >= 5:
+                # Rule-floating windows advertise maximize/minimize from the
+                # first configure.
+                expect_caps(label, MAXIMIZE, True)
+                expect_caps(label, MINIMIZE, True)
             command(child, label, 'f')
             expect_state(label, 1 << 2, True)
             if version == 7:
@@ -244,6 +260,12 @@ def main():
         for layout, constrained in [('tile', True), ('scrolling', True), ('floating', False)]:
             ctl('layout', '--output', w['output'], '--set', layout)
             expect_state(label, CONSTRAINED, constrained)
+            # Tiled presentations must not advertise maximize/minimize they
+            # cannot use; a floating layout restores both.
+            expect_caps(label, MAXIMIZE, layout == 'floating')
+            expect_caps(label, MINIMIZE, layout == 'floating')
+            expect_caps(label, WINDOW_MENU, True)
+            expect_caps(label, FULLSCREEN, True)
             if layout != 'floating':
                 expect_state(label, sum(1 << bit for bit in range(5, 9)), True)
         command(child, label, 'c')
@@ -254,7 +276,7 @@ def main():
         child.stdin.write(b'q'); child.stdin.flush()
         assert child.wait(timeout=5) == 0
         wait(lambda: window(label) is None, 'destroy during resize/capture')
-        print('PASS workspace/power, capture, lock, overview, late ack, quiet state, and layout edges', flush=True)
+        print('PASS workspace/power, capture, lock, overview, late ack, quiet state, layout edges, and wm_capabilities', flush=True)
         print('PASS xdg-shell states', flush=True)
     finally:
         for child in reversed(children):

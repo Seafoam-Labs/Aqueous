@@ -132,7 +132,7 @@ skip_taskbar: bool = false,
 escape_fullscreen_restore: bool = false,
 /// An X11 client entered its iconic state and unmapped its surface, but the
 /// window is kept managed (visibility = .minimized) so it stays in the taskbar
-/// and window switcher and can be restored (issue #179). Cleared when the
+/// and window switcher and can be restored. Cleared when the
 /// client re-maps. While set, the window is hidden regardless of visibility so
 /// a restore does not present an empty tile before the surface returns.
 iconic_unmapped: bool = false,
@@ -156,6 +156,31 @@ pub fn isFloating(state: *const PolicyState) bool {
 
 pub fn isVisible(state: *const PolicyState) bool {
     return state.visibility == .visible;
+}
+
+/// Whether client-driven maximize/minimize is honored for this window: either
+/// a persistent floating presentation or an ordinary layout-owned window
+/// currently presented by a floating layout. The store's request acceptance,
+/// the shell's window controls, and the xdg wm_capabilities advertisement all
+/// derive from this check so clients never show buttons for requests the
+/// policy would reject.
+pub fn clientFreeform(state: *const PolicyState, layout_floating: bool) bool {
+    return state.presentation == .floating or layout_floating;
+}
+
+test "client freeform follows presentation or the active floating layout" {
+    var state: PolicyState = .{};
+    try std.testing.expect(!state.clientFreeform(false));
+    try std.testing.expect(state.clientFreeform(true));
+    state.presentation = .floating;
+    try std.testing.expect(state.clientFreeform(false));
+    try std.testing.expect(state.clientFreeform(true));
+    // The maximize/minimize axes do not change the presentation check.
+    state.geometry_state = .maximized;
+    state.visibility = .minimized;
+    try std.testing.expect(state.clientFreeform(false));
+    state.presentation = .tiled;
+    try std.testing.expect(!state.clientFreeform(false));
 }
 
 /// Cancel an unfinished initial natural-size handshake. If that handshake was

@@ -166,12 +166,11 @@ pub fn setClientMaximized(
 ) bool {
     const entry = store.resolver(handle) orelse return false;
     if (maximized) {
+        if (!entry.clientFreeform(layout_floating)) return false;
         const origin: ClientMaximizeOrigin = if (entry.presentation == .floating)
             .floating_overlay
-        else if (entry.presentation == .tiled and layout_floating)
-            .workspace_floating
         else
-            return false;
+            .workspace_floating;
         entry.overrideFloating();
         entry.client_maximize_origin = origin;
         entry.geometry_state = .maximized;
@@ -223,7 +222,7 @@ pub fn clientMinimizeAllowed(
 }
 
 fn canMinimizeFrom(entry: *const Entry, layout_floating: bool) bool {
-    return entry.presentation == .floating or layout_floating;
+    return entry.clientFreeform(layout_floating);
 }
 
 pub fn minimize(store: *Store, handle: types.Handle) !bool {
@@ -333,6 +332,28 @@ test "client state requests remain confined to freeform presentations" {
     try std.testing.expectEqual(ClientMaximizeOrigin.workspace_floating, TestResolver.entries[0].client_maximize_origin);
     try std.testing.expect(store.setClientMaximized(1, false, false));
     try std.testing.expectEqual(Kind.tiled, TestResolver.entries[0].kind());
+}
+
+test "freeform capability check matches client request acceptance" {
+    TestResolver.reset();
+    var store = Store.init(std.testing.allocator, TestResolver.resolve);
+    defer store.deinit();
+
+    const entry = &TestResolver.entries[0];
+    // Tiled in a non-floating layout: capabilities off, requests rejected.
+    try std.testing.expect(!entry.clientFreeform(false));
+    try std.testing.expect(!store.clientMinimizeAllowed(1, true, false));
+    try std.testing.expect(!store.setClientMaximized(1, true, false));
+    // Tiled in a floating layout: capabilities on, requests honored.
+    try std.testing.expect(entry.clientFreeform(true));
+    try std.testing.expect(store.clientMinimizeAllowed(1, true, true));
+    try std.testing.expect(store.setClientMaximized(1, true, true));
+    try std.testing.expect(store.setClientMaximized(1, false, true));
+    // Persistent floats advertise and accept regardless of the layout.
+    entry.presentation = .floating;
+    try std.testing.expect(entry.clientFreeform(false));
+    try std.testing.expect(store.clientMinimizeAllowed(1, true, false));
+    try std.testing.expect(store.setClientMaximized(1, true, false));
 }
 
 test "manual maximize supersedes client provenance" {
