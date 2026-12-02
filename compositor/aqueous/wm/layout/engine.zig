@@ -261,6 +261,13 @@ pub fn scrollingColumnMembers(state: *const State, handle: types.Handle) ?[]cons
         leaf.scrollingColumnMembers(&state.standalone, handle);
 }
 
+pub fn wrappedNeighbor(state: *const State, focused: types.Handle, dx: i32, dy: i32) ?types.Handle {
+    return if (state.active_layout == .composable)
+        composable.wrappedNeighbor(&state.composite, focused, dx, dy)
+    else
+        leaf.wrappedNeighbor(&state.standalone, focused, dx, dy);
+}
+
 pub fn resizeScrolling(
     allocator: std.mem.Allocator,
     state: *State,

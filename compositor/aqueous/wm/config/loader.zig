@@ -616,9 +616,9 @@ fn mergeInput(base: *wm.Input, overlay: wm.Input) void {
         base.focus_new_windows = overlay.focus_new_windows;
         base.focus_new_windows_set = true;
     }
-    if (overlay.focus_crosses_workspaces_set) {
-        base.focus_crosses_workspaces = overlay.focus_crosses_workspaces;
-        base.focus_crosses_workspaces_set = true;
+    if (overlay.focus_at_boundary_set) {
+        base.focus_at_boundary = overlay.focus_at_boundary;
+        base.focus_at_boundary_set = true;
     }
     if (overlay.raise_on_focus_set) {
         base.raise_on_focus = overlay.raise_on_focus;
@@ -781,6 +781,30 @@ test "input sidecar can explicitly disable new-window focus" {
 
     try std.testing.expect(!base.focus_new_windows);
     try std.testing.expect(base.focus_new_windows_set);
+}
+
+test "input sidecar focus at boundary overrides inherited values and omission retains them" {
+    var base: wm.Input = .{ .focus_at_boundary = .cycle, .focus_at_boundary_set = true };
+    var ignored_layout: layout.Snapshot = .{};
+    var overlay_wm: wm.Snapshot = .{};
+    wm.apply(&overlay_wm, &ignored_layout,
+        \\[input]
+        \\focus_at_boundary = "stop"
+    );
+    mergeInput(&base, overlay_wm.input);
+    try std.testing.expectEqual(wm.FocusAtBoundary.stop, base.focus_at_boundary);
+
+    // An inert sidecar must not restore the default over the explicit value.
+    var inert: wm.Snapshot = .{};
+    wm.apply(&inert, &ignored_layout, "[input]\nrepeat_rate = 55");
+    mergeInput(&base, inert.input);
+    try std.testing.expectEqual(wm.FocusAtBoundary.stop, base.focus_at_boundary);
+
+    // The removed boolean in a sidecar changes nothing.
+    var legacy: wm.Snapshot = .{};
+    wm.apply(&legacy, &ignored_layout, "[input]\nfocus_crosses_workspaces = true");
+    mergeInput(&base, legacy.input);
+    try std.testing.expectEqual(wm.FocusAtBoundary.stop, base.focus_at_boundary);
 }
 
 test "input sidecar applies gestures and overrides matching wm bindings" {

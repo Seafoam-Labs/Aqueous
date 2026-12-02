@@ -587,13 +587,16 @@ pub fn workspaceCount(_: CompositorApi, output_id: u64) u32 {
     return 0;
 }
 
-/// Return the valid window of a workspace nearest its left (dx < 0) or right
-/// (dx > 0) edge, preferring the topmost one on ties.
+/// Return the valid window of a workspace nearest the edge focus entered
+/// from: left (dx < 0) or right (dx > 0) for horizontal entry, top (dy < 0)
+/// or bottom (dy > 0) for vertical entry. Ties prefer the topmost window for
+/// horizontal entry and the leftmost one for vertical entry.
 pub fn edgeWindow(
     _: CompositorApi,
     output_id: u64,
     number: u32,
     dx: i32,
+    dy: i32,
     context: anytype,
     comptime is_valid: fn (@TypeOf(context), layout.Handle) bool,
 ) ?layout.Handle {
@@ -611,8 +614,12 @@ pub fn edgeWindow(
         if (!is_valid(context, handle)) continue;
         const cx = window.box.x + @divTrunc(window.box.width, 2);
         const cy = window.box.y + @divTrunc(window.box.height, 2);
-        const closer = if (dx < 0) cx < best_x else cx > best_x;
-        if (best == null or closer or (cx == best_x and cy < best_y)) {
+        const closer = if (dx != 0)
+            (if (dx < 0) cx < best_x else cx > best_x)
+        else
+            (if (dy < 0) cy < best_y else cy > best_y);
+        const tie = if (dx != 0) (cx == best_x and cy < best_y) else (cy == best_y and cx < best_x);
+        if (best == null or closer or tie) {
             best = handle;
             best_x = cx;
             best_y = cy;

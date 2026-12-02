@@ -37,9 +37,17 @@ focus_follows_mouse = false
 # Output navigation still moves the pointer when this is disabled.
 mouse_follows_focus = false
 focus_new_windows = false
-# Moving focus left/right past the last window continues into the previous/next
-# workspace, wrapping between the last workspace and workspace 1.
-focus_crosses_workspaces = true
+# What directional focus does past the last window in a direction:
+#   "workspace" - left/right continue into the previous/next workspace,
+#                 wrapping between the last workspace and workspace 1.
+#   "stop"      - focus stays on the current window.
+#   "cycle"     - wrap within the workspace in the scrolling layout
+#                 (columns left/right, column members up/down); other
+#                 layouts stop.
+#   "output"    - cross into the physically adjacent output in that
+#                 direction, staying on its active workspace; stops at the
+#                 physical edge of the output arrangement.
+focus_at_boundary = "workspace"
 # Focus and raising are independent. A nonzero delay is especially useful with
 # focus_follows_mouse, where briefly crossing a window should not restack it.
 raise_on_focus = true

@@ -205,6 +205,13 @@ pub fn supportsViewportScroll(state: *const State, handle: types.Handle) bool {
     };
 }
 
+pub fn wrappedNeighbor(state: *const State, focused: types.Handle, dx: i32, dy: i32) ?types.Handle {
+    return switch (state.active_layout) {
+        .scrolling => scrolling.wrappedNeighbor(&state.scrolling, focused, dx, dy),
+        else => null,
+    };
+}
+
 pub fn prefersVerticalScroll(state: *const State, handle: types.Handle) bool {
     return switch (state.active_layout) {
         .scrolling => scrolling.prefersVerticalScroll(&state.scrolling, handle),
