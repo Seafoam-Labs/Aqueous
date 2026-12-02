@@ -29,6 +29,7 @@ on:
       - 'compositor/scripts/test-renderer-candidates.py'
       - 'compositor/scripts/test-scene-capture.py'
       - 'compositor/scripts/test-vulkan-sync.py'
+      - 'compositor/scripts/test-workspace-output-clip.sh'
   pull_request:
     branches:
       - master
@@ -57,6 +58,7 @@ on:
       - 'compositor/scripts/test-renderer-candidates.py'
       - 'compositor/scripts/test-scene-capture.py'
       - 'compositor/scripts/test-vulkan-sync.py'
+      - 'compositor/scripts/test-workspace-output-clip.sh'
   workflow_dispatch:
 
 permissions:
@@ -234,3 +236,22 @@ jobs:
           else
             echo 'Vulkan pointer-warp runtime tests require a DRM render node; Pixman runtime and Vulkan build covered.'
           fi
+
+      - name: Test workspace transition output containment (issue #198)
+        shell: bash
+        run: |
+          pacman -S --noconfirm --needed \
+            grim jq imagemagick openbsd-netcat
+          curl -sL -o "$RUNNER_TEMP/wlrctl.tar.gz" \
+            https://git.sr.ht/~brocellous/wlrctl/archive/v0.2.2.tar.gz
+          tar -xzf "$RUNNER_TEMP/wlrctl.tar.gz" -C "$RUNNER_TEMP"
+          meson setup "$RUNNER_TEMP/wlrctl-v0.2.2/build" "$RUNNER_TEMP/wlrctl-v0.2.2" \
+            -Dwerror=false --buildtype=release
+          ninja -C "$RUNNER_TEMP/wlrctl-v0.2.2/build"
+          install -Dm755 "$RUNNER_TEMP/wlrctl-v0.2.2/build/wlrctl" /usr/local/bin/wlrctl
+          mapfile -t icds < <(compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json')
+          test "${#icds[@]}" -eq 1
+          export VK_DRIVER_FILES="${icds[0]}"
+          cd compositor
+          AQUEOUS_WORKSPACE_CLIP_CLIENT=fixture \
+            bash scripts/test-workspace-output-clip.sh
