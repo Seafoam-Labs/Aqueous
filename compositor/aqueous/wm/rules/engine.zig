@@ -82,6 +82,22 @@ pub const Matching = enum {
     }
 };
 
+/// Admission-only scrolling insertion override. Mirrors the layout engine's
+/// `NewWindowPosition`; the window manager converts between the two at the
+/// layout boundary. `append` extends the far end of the column order; every
+/// other value inserts adjacent to the focus anchor.
+pub const ScrollingPosition = enum {
+    append,
+    right,
+    left,
+    above,
+    below,
+
+    pub fn parse(value: []const u8) ?ScrollingPosition {
+        return std.meta.stringToEnum(ScrollingPosition, value);
+    }
+};
+
 pub const OverlayPreference = enum {
     off,
     prefer,
@@ -136,6 +152,13 @@ pub const Rule = struct {
     scrolling_full_width: ?bool = null,
     /// Base scrolling column footprint as a fraction of its usable viewport.
     scrolling_width: ?f64 = null,
+    /// Admission-only scrolling column slot (1-based). Consumed when the
+    /// window first joins a scrolling order; never re-applied to an arranged
+    /// window, so manual reordering and hot reloads keep the user's order.
+    scrolling_index: ?u32 = null,
+    /// Admission-only override of the global scrolling new-window position.
+    /// Null follows `[layout.options.scrolling].new_window_position`.
+    scrolling_position: ?ScrollingPosition = null,
     ignore_struts: bool = false,
     blur: ?bool = null,
     opacity: ?f64 = null,
@@ -210,6 +233,8 @@ pub const Rule = struct {
         hash.update(std.mem.asBytes(&rule.fullscreen));
         hashOptionalBool(&hash, rule.scrolling_full_width);
         hashOptionalFloat(&hash, rule.scrolling_width);
+        hashOptionalU32(&hash, rule.scrolling_index);
+        hashOptionalEnum(&hash, rule.scrolling_position);
         hash.update(std.mem.asBytes(&rule.ignore_struts));
         hashOptionalBool(&hash, rule.blur);
         hashOptionalFloat(&hash, rule.opacity);
@@ -260,6 +285,8 @@ pub const Rule = struct {
         placement_only.fullscreen = false;
         placement_only.scrolling_full_width = null;
         placement_only.scrolling_width = null;
+        placement_only.scrolling_index = null;
+        placement_only.scrolling_position = null;
         placement_only.blur = null;
         placement_only.opacity = null;
         placement_only.hdr_expand = null;
@@ -426,6 +453,8 @@ pub fn resolve(engine: *const Engine, identity: Identity) ?Rule {
         visual.fullscreen = false;
         visual.scrolling_full_width = null;
         visual.scrolling_width = null;
+        visual.scrolling_index = null;
+        visual.scrolling_position = null;
         visual.ignore_struts = false;
         visual.stack_layer = null;
         visual.pip = null;
@@ -570,6 +599,11 @@ fn hashOptionalInt(hash: *std.hash.Wyhash, value: ?i32) void {
     if (value) |v| hash.update(std.mem.asBytes(&v));
 }
 
+fn hashOptionalU32(hash: *std.hash.Wyhash, value: ?u32) void {
+    hash.update(&.{@intFromBool(value != null)});
+    if (value) |v| hash.update(std.mem.asBytes(&v));
+}
+
 fn hashOptionalString(hash: *std.hash.Wyhash, value: ?[]const u8) void {
     if (value) |text| {
         hash.update(&.{1});
@@ -658,14 +692,28 @@ test "scrolling presets affect semantic identity but not placement or visual-onl
     try std.testing.expectEqual(unset.floatingFingerprint(), enabled.floatingFingerprint());
     try std.testing.expectEqual(unset.placementFingerprint(), enabled.placementFingerprint());
 
+    // Admission placement edits change semantic identity but never the
+    // matcher clause, so claimed once/startup ownership survives them.
+    var placed = unset;
+    placed.scrolling_index = 2;
+    placed.scrolling_position = .left;
+    try std.testing.expect(unset.fingerprint() != placed.fingerprint());
+    try std.testing.expectEqual(unset.matcherFingerprint(), placed.matcherFingerprint());
+    try std.testing.expectEqual(unset.floatingFingerprint(), placed.floatingFingerprint());
+    try std.testing.expectEqual(unset.placementFingerprint(), placed.placementFingerprint());
+
     var engine = Engine.init(std.testing.allocator);
     defer engine.deinit();
     enabled.content_type = .video;
     enabled.opacity = 0.8;
+    enabled.scrolling_index = 4;
+    enabled.scrolling_position = .right;
     try engine.reload(&.{enabled});
     const visual = engine.resolve(.{ .app_id = "browser", .content_type = .video }).?;
     try std.testing.expectEqual(@as(?bool, null), visual.scrolling_full_width);
     try std.testing.expectEqual(@as(?f64, null), visual.scrolling_width);
+    try std.testing.expectEqual(@as(?u32, null), visual.scrolling_index);
+    try std.testing.expectEqual(@as(?ScrollingPosition, null), visual.scrolling_position);
     try std.testing.expectEqual(@as(?Layout, null), visual.layout);
     try std.testing.expectEqual(@as(?f64, 0.8), visual.opacity);
 }

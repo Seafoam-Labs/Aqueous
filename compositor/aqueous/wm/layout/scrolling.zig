@@ -74,6 +74,9 @@ pub const Options = struct {
 
 const Location = struct { column: usize, row: usize };
 
+/// An insertion target; a null row creates a new column at `column`.
+const Insertion = struct { column: usize, row: ?usize };
+
 pub fn arrange(
     allocator: std.mem.Allocator,
     state: *State,
@@ -89,7 +92,13 @@ pub fn arrange(
     const added = try sync(state, allocator, windows, focused, options.new_window_anchor, prefer_vertical, position);
     state.prefer_vertical = prefer_vertical;
     if (added) |location| {
-        const vertical_arrival = prefer_vertical or position == .above or position == .below;
+        const member = findWindow(windows, state.columns.items[location.column].windows.items[location.row]).?;
+        const effective_position = member.scrolling_position orelse position;
+        // An explicit rule index or position overrides portrait stacking; a
+        // rule-owned vertical arrival still anchors its column's viewport.
+        const vertical_arrival = member.scrolling_index == null and
+            (effective_position == .above or effective_position == .below or
+                (prefer_vertical and member.scrolling_position == null));
         if (vertical_arrival and scrolling_options.follow_new_windows) {
             const column = &state.columns.items[location.column];
             column.viewport_anchor = column.windows.items[location.row];
@@ -634,38 +643,45 @@ fn sync(
     var insert_at = state.columns.items.len;
     var insert_row: ?usize = null;
     if (position != .append) {
-        const anchor = new_window_anchor orelse focused;
-        const location = if (anchor) |handle| locate(state, handle) else null;
-        const previous = if (state.last_local_focus) |handle| locate(state, handle) else null;
-        if (location orelse previous) |target| {
-            switch (position) {
-                .right => insert_at = target.column + 1,
-                .left => insert_at = target.column,
-                .above => {
-                    insert_at = target.column;
-                    insert_row = target.row;
-                },
-                .below => {
-                    insert_at = target.column;
-                    insert_row = target.row + 1;
-                },
-                .append => unreachable,
-            }
-        } else switch (position) {
-            // Without any anchor, fall back to the matching layout edge: left
-            // prepends, right appends, and vertical positions join the last
-            // column (a new column when the order is empty).
-            .left => insert_at = 0,
-            .above, .below => if (state.columns.items.len > 0) {
-                insert_at = state.columns.items.len - 1;
-                insert_row = if (position == .above) 0 else state.columns.items[insert_at].windows.items.len;
-            },
-            .right, .append => {},
-        }
+        const target = resolveInsertion(state, new_window_anchor, focused, position);
+        insert_at = target.column;
+        insert_row = target.row;
     }
     var added: ?Location = null;
     for (windows) |window| {
         if (locate(state, window.handle) != null) continue;
+        // Rule-owned admission targets are resolved per arrival and override
+        // both the global position and portrait stacking. They never disturb
+        // an already-arranged window: only new handles reach this loop.
+        if (window.scrolling_index) |requested| {
+            const index = ruleIndexSlot(state, windows, requested);
+            try insertColumn(state, allocator, window.handle, index);
+            if (position != .append and index <= insert_at) insert_at += 1;
+            if (target_column) |vertical| {
+                if (index <= vertical) target_column = vertical + 1;
+            } else if (prefer_vertical) target_column = index;
+            added = .{ .column = index, .row = 0 };
+            continue;
+        }
+        if (window.scrolling_position) |rule_position| {
+            const target = resolveInsertion(state, new_window_anchor, focused, rule_position);
+            if (target.row) |row| {
+                const column = &state.columns.items[target.column];
+                try column.windows.insert(allocator, row, window.handle);
+                if (insert_row) |batch_row| {
+                    if (target.column == insert_at and row <= batch_row) insert_row = batch_row + 1;
+                }
+                added = .{ .column = target.column, .row = row };
+                continue;
+            }
+            try insertColumn(state, allocator, window.handle, target.column);
+            if (position != .append and target.column <= insert_at) insert_at += 1;
+            if (target_column) |vertical| {
+                if (target.column <= vertical) target_column = vertical + 1;
+            } else if (prefer_vertical) target_column = target.column;
+            added = .{ .column = target.column, .row = 0 };
+            continue;
+        }
         if (prefer_vertical and target_column != null) {
             const column = &state.columns.items[target_column.?];
             try column.windows.append(allocator, window.handle);
@@ -679,18 +695,9 @@ fn sync(
             insert_row = row + 1;
             continue;
         }
-        var column = try singleWindowColumn(allocator, window.handle);
         const index = if (position != .append) insert_at else state.columns.items.len;
-        const old_columns = state.columns.items.len;
-        state.columns.insert(allocator, index, column) catch |err| {
-            column.deinit(allocator);
-            return err;
-        };
-        if (position != .append) {
-            if (state.focused_column < old_columns and index <= state.focused_column) state.focused_column += 1;
-            if (state.viewport_column < old_columns and index <= state.viewport_column) state.viewport_column += 1;
-            insert_at += 1;
-        }
+        try insertColumn(state, allocator, window.handle, index);
+        if (position != .append) insert_at += 1;
         added = .{ .column = index, .row = 0 };
         if (prefer_vertical) target_column = index;
     }
@@ -699,6 +706,92 @@ fn sync(
         refreshWidthOwner(column, windows);
     }
     return added;
+}
+
+/// Insert a new single-window column, shifting the focused/viewport cursors
+/// when the insertion lands at or before them. Appending at the end never
+/// shifts an existing cursor.
+fn insertColumn(state: *State, allocator: std.mem.Allocator, handle: types.Handle, index: usize) !void {
+    var column = try singleWindowColumn(allocator, handle);
+    const old_columns = state.columns.items.len;
+    state.columns.insert(allocator, index, column) catch |err| {
+        column.deinit(allocator);
+        return err;
+    };
+    if (state.focused_column < old_columns and index <= state.focused_column) state.focused_column += 1;
+    if (state.viewport_column < old_columns and index <= state.viewport_column) state.viewport_column += 1;
+}
+
+/// Resolve an anchor-relative insertion target against the current column
+/// order. Without any anchor, fall back to the matching layout edge: left
+/// prepends, right appends, and vertical positions join the last column (a
+/// new column when the order is empty).
+fn resolveInsertion(
+    state: *const State,
+    new_window_anchor: ?types.Handle,
+    focused: ?types.Handle,
+    position: types.NewWindowPosition,
+) Insertion {
+    var target: Insertion = .{ .column = state.columns.items.len, .row = null };
+    const anchor = new_window_anchor orelse focused;
+    const location = if (anchor) |handle| locate(state, handle) else null;
+    const previous = if (state.last_local_focus) |handle| locate(state, handle) else null;
+    if (location orelse previous) |anchor_location| {
+        switch (position) {
+            .right => target.column = anchor_location.column + 1,
+            .left => target.column = anchor_location.column,
+            .above => {
+                target.column = anchor_location.column;
+                target.row = anchor_location.row;
+            },
+            .below => {
+                target.column = anchor_location.column;
+                target.row = anchor_location.row + 1;
+            },
+            .append => {},
+        }
+    } else switch (position) {
+        .left => target.column = 0,
+        .above, .below => if (state.columns.items.len > 0) {
+            target.column = state.columns.items.len - 1;
+            target.row = if (position == .above) 0 else state.columns.items[target.column].windows.items.len;
+        },
+        .right, .append => {},
+    }
+    return target;
+}
+
+/// Smallest rule-owned column slot among a column's members, or null when no
+/// member carries a rule index. Stacked members share one column, so the
+/// column orders by its most demanding member.
+fn columnRuleIndex(column: Column, windows: []const types.Window) ?u32 {
+    var best: ?u32 = null;
+    for (column.windows.items) |handle| {
+        const window = findWindow(windows, handle) orelse continue;
+        if (window.scrolling_index) |index| best = if (best) |current| @min(current, index) else index;
+    }
+    return best;
+}
+
+/// Clamp a rule's 1-based column slot to the current order, then keep the
+/// configured order convergent regardless of admission sequence: insert before
+/// columns already owned by a greater index, and after columns admitted with
+/// the same index so equal slots retain arrival order.
+fn ruleIndexSlot(state: *const State, windows: []const types.Window, requested: u32) usize {
+    const slot_index = @max(1, requested);
+    const count = state.columns.items.len;
+    var slot = @min(slot_index - 1, count);
+    while (slot > 0) {
+        const key = columnRuleIndex(state.columns.items[slot - 1], windows) orelse break;
+        if (key <= slot_index) break;
+        slot -= 1;
+    }
+    while (slot < count) {
+        const key = columnRuleIndex(state.columns.items[slot], windows) orelse break;
+        if (key != slot_index) break;
+        slot += 1;
+    }
+    return slot;
 }
 
 fn fractionalContentWidth(available: i32, fraction: f64, border: i32) i32 {
@@ -1705,6 +1798,139 @@ test "above and below insertion join the focused column stack in batch order" {
         // A vertical arrival pans its column to the newest member.
         try std.testing.expectEqual(@as(?types.Handle, 5), state.columns.items[1].viewport_anchor);
     }
+}
+
+test "rule column indices converge regardless of admission order" {
+    const orders = [_][]const types.Handle{ &.{ 1, 2, 3 }, &.{ 3, 2, 1 }, &.{ 2, 3, 1 }, &.{ 3, 1, 2 }, &.{ 2, 1, 3 } };
+    for (orders) |order| {
+        var state: State = .{};
+        defer state.deinit(std.testing.allocator);
+        var admitted: std.ArrayListUnmanaged(types.Window) = .empty;
+        defer admitted.deinit(std.testing.allocator);
+        for (order) |handle| {
+            try admitted.append(std.testing.allocator, .{ .handle = handle, .scrolling_index = @intCast(handle) });
+            const placements = try arrange(std.testing.allocator, &state, landscape_area, admitted.items, null, test_gaps, .{});
+            std.testing.allocator.free(placements);
+        }
+        try expectColumnOrder(&state, &.{ 1, 2, 3 });
+    }
+}
+
+test "rule column indices clamp to the order and respect unruled columns" {
+    var state: State = .{};
+    defer state.deinit(std.testing.allocator);
+    const initial = [_]types.Window{ .{ .handle = 1 }, .{ .handle = 2 } };
+    var placements = try arrange(std.testing.allocator, &state, landscape_area, &initial, null, test_gaps, .{});
+    std.testing.allocator.free(placements);
+    const arrivals = initial ++ [_]types.Window{
+        .{ .handle = 3, .scrolling_index = 1 },
+        .{ .handle = 4, .scrolling_index = 99 },
+    };
+    placements = try arrange(std.testing.allocator, &state, landscape_area, &arrivals, null, test_gaps, .{});
+    defer std.testing.allocator.free(placements);
+    try expectColumnOrder(&state, &.{ 3, 1, 2, 4 });
+}
+
+test "equal rule column indices keep arrival order across batches" {
+    var state: State = .{};
+    defer state.deinit(std.testing.allocator);
+    const initial = [_]types.Window{.{ .handle = 1 }};
+    var placements = try arrange(std.testing.allocator, &state, landscape_area, &initial, null, test_gaps, .{});
+    std.testing.allocator.free(placements);
+    const second = initial ++ [_]types.Window{.{ .handle = 2, .scrolling_index = 2 }};
+    placements = try arrange(std.testing.allocator, &state, landscape_area, &second, null, test_gaps, .{});
+    std.testing.allocator.free(placements);
+    const third = second ++ [_]types.Window{.{ .handle = 3, .scrolling_index = 2 }};
+    placements = try arrange(std.testing.allocator, &state, landscape_area, &third, null, test_gaps, .{});
+    defer std.testing.allocator.free(placements);
+    try expectColumnOrder(&state, &.{ 1, 2, 3 });
+}
+
+test "rule insertion position overrides the global option and portrait stacking" {
+    var state: State = .{};
+    defer state.deinit(std.testing.allocator);
+    const initial = [_]types.Window{ .{ .handle = 1 }, .{ .handle = 2 }, .{ .handle = 3 } };
+    var options: Options = .{ .new_window_position = .right, .prefer_vertical_on_portrait = true };
+    var placements = try arrange(std.testing.allocator, &state, portrait_area, &initial, 2, test_gaps, options);
+    std.testing.allocator.free(placements);
+    const arrivals = initial ++ [_]types.Window{.{ .handle = 4, .scrolling_position = .left }};
+    placements = try arrange(std.testing.allocator, &state, portrait_area, &arrivals, 2, test_gaps, options);
+    std.testing.allocator.free(placements);
+    // The global option would append to the right of anchor 2; the rule wins.
+    try expectColumnOrder(&state, &.{ 1, 4, 2, 3 });
+    options.new_window_position = .append;
+    const more = arrivals ++ [_]types.Window{.{ .handle = 5, .scrolling_index = 1 }};
+    placements = try arrange(std.testing.allocator, &state, portrait_area, &more, 2, test_gaps, options);
+    std.testing.allocator.free(placements);
+    // Portrait stacking is active, but the explicit index still owns a column.
+    try expectColumnOrder(&state, &.{ 5, 1, 4, 2, 3 });
+    const stacked = more ++ [_]types.Window{.{ .handle = 6 }};
+    placements = try arrange(std.testing.allocator, &state, portrait_area, &stacked, 2, test_gaps, options);
+    defer std.testing.allocator.free(placements);
+    // Unruled arrivals keep stacking into the focused column.
+    try std.testing.expectEqualSlices(types.Handle, &.{ 2, 6 }, state.columns.items[3].windows.items);
+}
+
+test "rule vertical positions join the anchor column and pan to the arrival" {
+    for ([_]types.NewWindowPosition{ .above, .below }) |position| {
+        var state: State = .{};
+        defer state.deinit(std.testing.allocator);
+        const initial = [_]types.Window{ .{ .handle = 1 }, .{ .handle = 2 }, .{ .handle = 3 } };
+        var placements = try arrange(std.testing.allocator, &state, landscape_area, &initial, 2, test_gaps, .{});
+        std.testing.allocator.free(placements);
+        const arrivals = initial ++ [_]types.Window{.{ .handle = 4, .scrolling_position = position }};
+        placements = try arrange(std.testing.allocator, &state, landscape_area, &arrivals, 2, test_gaps, .{});
+        defer std.testing.allocator.free(placements);
+        try expectColumnOrder(&state, if (position == .above) &.{ 1, 4, 2, 3 } else &.{ 1, 2, 4, 3 });
+        try std.testing.expectEqual(@as(usize, 3), state.columns.items.len);
+        try std.testing.expectEqual(@as(?types.Handle, 4), state.columns.items[1].viewport_anchor);
+    }
+}
+
+test "ruled arrivals interleave without reversing the unruled batch cursor" {
+    var state: State = .{};
+    defer state.deinit(std.testing.allocator);
+    const initial = [_]types.Window{ .{ .handle = 1 }, .{ .handle = 2 }, .{ .handle = 3 } };
+    const options: Options = .{ .new_window_position = .right };
+    var placements = try arrange(std.testing.allocator, &state, landscape_area, &initial, 1, test_gaps, options);
+    std.testing.allocator.free(placements);
+    var runtime = test_gaps;
+    runtime.new_window_anchor = 1;
+    const arrivals = initial ++ [_]types.Window{
+        .{ .handle = 4 },
+        .{ .handle = 5, .scrolling_index = 1 },
+        .{ .handle = 6 },
+    };
+    placements = try arrange(std.testing.allocator, &state, landscape_area, &arrivals, 1, runtime, options);
+    defer std.testing.allocator.free(placements);
+    try expectColumnOrder(&state, &.{ 5, 1, 4, 6, 2, 3 });
+}
+
+test "rule indices never reorder arranged windows and reapply on readmission" {
+    var state: State = .{};
+    defer state.deinit(std.testing.allocator);
+    var windows = [_]types.Window{
+        .{ .handle = 1, .scrolling_index = 1 },
+        .{ .handle = 2, .scrolling_index = 2 },
+    };
+    var placements = try arrange(std.testing.allocator, &state, landscape_area, &windows, null, test_gaps, .{});
+    std.testing.allocator.free(placements);
+    try expectColumnOrder(&state, &.{ 1, 2 });
+    // A reload editing the rule fields must not re-sort the settled strip.
+    windows[0].scrolling_index = 9;
+    windows[1].scrolling_index = 1;
+    placements = try arrange(std.testing.allocator, &state, landscape_area, &windows, null, test_gaps, .{});
+    std.testing.allocator.free(placements);
+    try expectColumnOrder(&state, &.{ 1, 2 });
+    // Leaving the order and returning is a fresh admission: the rule applies.
+    placements = try arrange(std.testing.allocator, &state, landscape_area, windows[1..], null, test_gaps, .{});
+    std.testing.allocator.free(placements);
+    try expectColumnOrder(&state, &.{2});
+    windows[0].scrolling_index = 1;
+    windows[1].scrolling_index = 2;
+    placements = try arrange(std.testing.allocator, &state, landscape_area, &windows, null, test_gaps, .{});
+    defer std.testing.allocator.free(placements);
+    try expectColumnOrder(&state, &.{ 1, 2 });
 }
 
 test "left insertion preserves and shifts a manually selected viewport column" {

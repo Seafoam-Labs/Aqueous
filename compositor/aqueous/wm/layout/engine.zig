@@ -975,6 +975,64 @@ test "fractional widths use game remainder and composable region rectangles" {
     try std.testing.expectEqual(@as(i32, 75), result[1].geometry.width);
 }
 
+test "rule admission indices route through scrolling, game remainder and composable regions" {
+    const area: types.Rect = .{ .x = 0, .y = 0, .width = 400, .height = 200 };
+    var snapshot: config.Snapshot = .{};
+    for (&snapshot.options) |*options| {
+        options.gaps_outer = 0;
+        options.gaps_inner = 0;
+        options.border = .none;
+    }
+    // Admit out of order: handle 3 wants slot 1, handle 1 slot 2, handle 2 slot 3.
+    const windows = [_]types.Window{
+        .{ .handle = 3, .scrolling_index = 1 },
+        .{ .handle = 1, .scrolling_index = 2 },
+        .{ .handle = 2, .scrolling_index = 3 },
+    };
+    snapshot.default = .scrolling;
+    var state: State = .{};
+    defer state.deinit(std.testing.allocator);
+    var result = try arrange(std.testing.allocator, &state, &snapshot, area, &windows, null, .{});
+    std.testing.allocator.free(result);
+    try std.testing.expectEqual(@as(?u32, 0), orderIndex(&state, 3));
+    try std.testing.expectEqual(@as(?u32, 1), orderIndex(&state, 1));
+    try std.testing.expectEqual(@as(?u32, 2), orderIndex(&state, 2));
+
+    // Game-mode scrolling remainder: the anchor keeps its own placement while
+    // companions order by rule index inside the remainder instance.
+    snapshot.default = .game_mode;
+    var game_state: State = .{};
+    defer game_state.deinit(std.testing.allocator);
+    const game = gameModeState(&game_state);
+    game.rule_anchor = 99;
+    game.rule_options = .{
+        .anchor = .left,
+        .size = .{ .pixels = .{ .width = 100, .height = 100 } },
+        .remainder = .scrolling,
+        .gaps_inner = 0,
+    };
+    const game_windows = [_]types.Window{.{ .handle = 99 }} ++ windows;
+    result = try arrange(std.testing.allocator, &game_state, &snapshot, area, &game_windows, null, .{});
+    try expectPlacementOrder(result, &.{ 99, 3, 1, 2 });
+    std.testing.allocator.free(result);
+
+    // A single scrolling composable region admits the same configured order.
+    snapshot.default = .composable;
+    config.apply(&snapshot,
+        \\[layout.composable.a]
+        \\layout = "scrolling"
+        \\p1 = [0.0, 0.0]
+        \\p2 = [1.0, 0.0]
+        \\p3 = [1.0, 1.0]
+        \\p4 = [0.0, 1.0]
+    );
+    var composite_state: State = .{};
+    defer composite_state.deinit(std.testing.allocator);
+    result = try arrange(std.testing.allocator, &composite_state, &snapshot, area, &windows, null, .{});
+    defer std.testing.allocator.free(result);
+    try expectPlacementOrder(result, &.{ 3, 1, 2 });
+}
+
 test "published order follows layout moves without focus ordering" {
     const a = std.testing.allocator;
     const area: types.Rect = .{ .x = 0, .y = 0, .width = 300, .height = 100 };
