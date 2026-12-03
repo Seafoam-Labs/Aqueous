@@ -644,6 +644,11 @@ global workspace stack.
 `focus_up` and `focus_down` do when the focused window has no neighbor in that
 direction:
 
+Directional focus only considers visible, focusable windows. Minimized windows
+(and windows matched by a `focus = false` rule) are skipped as neighbors, so
+they neither block navigation nor get selected; restore them from the window
+switcher or taskbar to make them reachable again.
+
 - `"workspace"` (default): `focus_left` and `focus_right` continue into the
   neighboring workspace, also when the workspace is empty. Every workspace is
   a stop, including empty ones, and navigation wraps between the last
