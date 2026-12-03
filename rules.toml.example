@@ -88,6 +88,17 @@ gaps_inner = 8             # integer >= 0
 #                   layout (layout="float" also sets floating=true)
 #   fullscreen      true/false
 #   scrolling_width finite fraction in (0, 1], e.g. 0.65 for 65% width
+#   scrolling_index integer >= 1; open the window in this 1-based scrolling
+#                   column slot, clamped to the current column count. Applied
+#                   only when the window first joins the scrolling order, so
+#                   manual reordering and reloads keep your order. Wins over
+#                   scrolling_position and the global new_window_position.
+#                   Combine with matching = "startup" for a login base layout.
+#   scrolling_position
+#                   append | right | left | above | below; per-window override
+#                   of [layout.options.scrolling].new_window_position, applied
+#                   only at admission. An explicit index or position also
+#                   overrides portrait stacking for that window.
 #   ignore_struts   true/false; use the full output instead of panel struts
 #   stack_layer     below | normal | above
 #   pip             true/false; classify the window as picture-in-picture. While
@@ -175,6 +186,30 @@ gaps_inner = 8             # integer >= 0
 # app_id = "wezterm"
 # matching = "once" # only the first terminal claims this rule
 # workspace = 5
+
+# -----------------------------------------------------------------------------
+# Scrolling base layout example (issue #141)
+# -----------------------------------------------------------------------------
+# Rebuild a familiar column order at login regardless of application start
+# order. Slots are clamped to the current column count; windows sharing a slot
+# keep their arrival order. Manual reordering afterwards is never undone.
+# [[window]]
+# app_id = "wezterm"
+# matching = "startup"
+# scrolling_index = 1
+# [[window]]
+# app_id = "firefox"
+# matching = "startup"
+# scrolling_index = 2
+# [[window]]
+# app_id = "org.example.Chat"
+# matching = "startup"
+# scrolling_index = 3
+#
+# Guide every later window of an application instead (default matching):
+# [[window]]
+# app_id = "org.example.Editor"
+# scrolling_position = "right" # always open beside the focused window
 
 # -----------------------------------------------------------------------------
 # Complete Game Mode example

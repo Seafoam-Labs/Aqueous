@@ -196,6 +196,9 @@ follow_new_windows = true
 # Any explicit position takes precedence over portrait stacking. The
 # deprecated open_new_windows_to_right boolean remains accepted and maps
 # true/false onto right/append; when both keys appear, the later one wins.
+# Per-window rules can override this at admission: scrolling_position applies
+# the same five values to one window, and scrolling_index opens it in a fixed
+# 1-based column slot. See rules.toml.example.
 new_window_position = "append"
 # Add new windows to a vertical stack when this scrolling instance's local
 # usable rectangle is taller than it is wide. false keeps horizontal placement.

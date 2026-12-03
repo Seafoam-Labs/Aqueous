@@ -230,6 +230,8 @@ fn applyValue(rule: *Engine.Rule, key: []const u8, value: []const u8) void {
     if (std.mem.eql(u8, key, "fullscreen")) rule.fullscreen = parseBool(value) orelse rule.fullscreen;
     if (std.mem.eql(u8, key, "scrolling_full_width")) rule.scrolling_full_width = parseBool(value) orelse rule.scrolling_full_width;
     if (std.mem.eql(u8, key, "scrolling_width")) rule.scrolling_width = parseScrollingWidth(value) orelse rule.scrolling_width;
+    if (std.mem.eql(u8, key, "scrolling_index")) rule.scrolling_index = parseScrollingIndex(value) orelse rule.scrolling_index;
+    if (std.mem.eql(u8, key, "scrolling_position")) rule.scrolling_position = Engine.ScrollingPosition.parse(value) orelse rule.scrolling_position;
     if (std.mem.eql(u8, key, "ignore_struts")) rule.ignore_struts = parseBool(value) orelse rule.ignore_struts;
     if (std.mem.eql(u8, key, "blur")) rule.blur = parseBool(value) orelse rule.blur;
     if (std.mem.eql(u8, key, "opacity")) rule.opacity = parseOpacity(value) orelse rule.opacity;
@@ -348,6 +350,11 @@ fn parseOpacity(value: []const u8) ?f64 {
 fn parseScrollingWidth(value: []const u8) ?f64 {
     const result = std.fmt.parseFloat(f64, value) catch return null;
     return if (std.math.isFinite(result) and result > 0 and result <= 1) result else null;
+}
+
+fn parseScrollingIndex(value: []const u8) ?u32 {
+    const parsed = std.fmt.parseInt(u32, value, 10) catch return null;
+    return if (parsed > 0) parsed else null;
 }
 
 fn exists(path: []const u8) bool {
@@ -678,13 +685,59 @@ test "scrolling fractions accept only finite positive values through one" {
     try std.testing.expectEqual(Engine.Layout.scrolling, engine.resolve(.{ .app_id = "test" }).?.layout.?);
 }
 
+test "scrolling placement rules parse admission index and position and tolerate invalid values" {
+    var engine = Engine.init(std.testing.allocator);
+    defer engine.deinit();
+    try parseAndReload(std.testing.allocator, &engine,
+        \\[[window]]
+        \\app_id = "terminal"
+        \\matching = "startup"
+        \\scrolling_index = 1
+        \\[[window]]
+        \\app_id = "browser"
+        \\scrolling_position = "left"
+        \\scrolling_index = 3
+    );
+    const terminal = engine.resolve(.{ .app_id = "terminal", .startup_phase = true }).?;
+    try std.testing.expectEqual(@as(?u32, 1), terminal.scrolling_index);
+    try std.testing.expectEqual(@as(?Engine.ScrollingPosition, null), terminal.scrolling_position);
+    try std.testing.expectEqual(@as(?Engine.Layout, null), terminal.layout);
+    const browser = engine.resolve(.{ .app_id = "browser" }).?;
+    try std.testing.expectEqual(@as(?u32, 3), browser.scrolling_index);
+    try std.testing.expectEqual(@as(?Engine.ScrollingPosition, .left), browser.scrolling_position);
+    // Invalid values are discarded at parse time, like other managed fields.
+    try parseAndReload(std.testing.allocator, &engine,
+        \\[[window]]
+        \\app_id = "browser"
+        \\scrolling_position = "sideways"
+        \\scrolling_index = 0
+    );
+    const discarded = engine.resolve(.{ .app_id = "browser" }).?;
+    try std.testing.expectEqual(@as(?u32, null), discarded.scrolling_index);
+    try std.testing.expectEqual(@as(?Engine.ScrollingPosition, null), discarded.scrolling_position);
+    inline for (.{ "scrolling_index = -2", "scrolling_index = 1.5", "scrolling_index = \"two\"", "scrolling_position = \"diagonal\"" }) |property| {
+        try parseAndReload(std.testing.allocator, &engine, "[[window]]\napp_id = \"browser\"\n" ++ property ++ "\n");
+        const rule = engine.resolve(.{ .app_id = "browser" }).?;
+        try std.testing.expectEqual(@as(?u32, null), rule.scrolling_index);
+        try std.testing.expectEqual(@as(?Engine.ScrollingPosition, null), rule.scrolling_position);
+    }
+    // Every position spelling accepted by the global option parses here too.
+    inline for (.{ "append", "right", "left", "above", "below" }) |position| {
+        try parseAndReload(std.testing.allocator, &engine, "[[window]]\napp_id = \"browser\"\nscrolling_position = \"" ++ position ++ "\"\n");
+        try std.testing.expectEqual(
+            std.meta.stringToEnum(Engine.ScrollingPosition, position).?,
+            engine.resolve(.{ .app_id = "browser" }).?.scrolling_position.?,
+        );
+    }
+}
+
 test "popup rules validate atomically and preserve explicit zero placement" {
     var engine = Engine.init(std.testing.allocator);
     defer engine.deinit();
     try parseAndReload(std.testing.allocator, &engine, "[[window]]\nscope = \"override_redirect\"\nwindow_type = \"notification\"\nx = 0\nopacity = 0.8\nfocus = false\n");
     try std.testing.expectEqual(@as(?i32, 0), engine.rules[0].position_x);
     try std.testing.expectEqual(@as(?i32, null), engine.rules[0].position_y);
-    inline for (.{ "floating = false", "focus = true", "workspace = 2", "blur = false", "typo = 1", "opacity = nan", "focus = typo", "x = 100001", "matching = \"once\"", "keep_render = true" }) |property| {
+    inline for (.{ "floating = false", "focus = true", "workspace = 2", "blur = false", "typo = 1", "opacity = nan", "focus = typo", "x = 100001", "matching = \"once\"", "keep_render = true", "scrolling_index = 1", "scrolling_position = \"left\"" }) |property| {
         try std.testing.expectError(error.UnsupportedOverrideRedirectRule, parseAndReload(std.testing.allocator, &engine, "[[window]]\nscope = \"override_redirect\"\nclass = \"*\"\n" ++ property));
         try std.testing.expectEqual(@as(?f64, 0.8), engine.rules[0].opacity);
     }

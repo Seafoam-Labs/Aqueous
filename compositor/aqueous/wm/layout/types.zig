@@ -109,6 +109,13 @@ pub const Window = struct {
     fullscreen: bool = false,
     scrolling_full_width: bool = false,
     scrolling_width: ?f64 = null,
+    /// Admission-only column slot (1-based) requested by a window rule. The
+    /// scrolling sync consumes it when the window first joins the order and
+    /// ignores it for already-arranged windows, so manual reorders survive.
+    scrolling_index: ?u32 = null,
+    /// Admission-only override of the layout's new-window position. Null
+    /// follows the configured global position.
+    scrolling_position: ?NewWindowPosition = null,
     /// Shell-drawn SSD extents beyond the content box. Layouts allocate cells
     /// large enough for content + extents, then emit the content box inset by
     /// these amounts (see engine.arrange).

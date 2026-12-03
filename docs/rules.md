@@ -76,6 +76,8 @@ matters.
 | `floating` | bool | no | Force floating placement. |
 | `scrolling_full_width` | bool | no | Set the initial scrolling column preset, equivalent to `Super+Shift+Z` when true. False starts with the preset disabled; unset leaves it alone. A rule using this field preserves the current layout when `layout` is omitted. |
 | `scrolling_width` | number | no | Base scrolling column width as a finite fraction greater than `0` and at most `1` (`0.65` means 65%). Unset uses the global column fraction unless another member owns the column width. Preserves the current layout when `layout` is omitted. |
+| `scrolling_index` | integer | no | Open the window in this 1-based column slot of the scrolling layout, clamped to the current column count. Admission-only: consumed when the window first joins a scrolling order, never re-applied to arranged windows. Wins over `scrolling_position` and the global `new_window_position`. Preserves the current layout when `layout` is omitted. |
+| `scrolling_position` | string | no | Per-window override of `[layout.options.scrolling].new_window_position`: `append`, `right`, `left`, `above`, or `below`. Admission-only, like `scrolling_index`. Preserves the current layout when `layout` is omitted. |
 | `placement_policy` | string | no | Per-rule `cascade`, `center`, `under-pointer`, or `minimal-overlap` initial placement. |
 | `stack_layer` | string | no | Place the window in the `below`, `normal`, or `above` semantic stack layer. |
 | `focus` | bool | no | When false, exclude the window from compositor focus selection. |
@@ -180,6 +182,40 @@ Reloads update fractions still owned by a rule; removing a field or matcher
 restores the previous fraction without undoing manual overrides. Manual overrides
 survive edits to the same matcher until a different matcher becomes active.
 Add `scrolling_width` to the first matching rule, or it will not take effect.
+
+To guide where applications open in the scrolling column order, give each one
+a column slot:
+
+```toml
+[[window]]
+app_id = "wezterm"
+matching = "startup"
+scrolling_index = 1
+
+[[window]]
+app_id = "firefox"
+matching = "startup"
+scrolling_index = 2
+```
+
+`scrolling_index` is applied only when a window first joins a scrolling order.
+Slots are clamped to the current column count, and a window inserts before
+columns already owned by a greater index, so applications converge to the
+configured order no matter which one maps first. Windows sharing an index keep
+their arrival order. Manual drag/keyboard reordering is never undone: reloads
+and manage cycles ignore the field for arranged windows. A window which leaves
+the order (another workspace, output, or a floating round-trip) and returns is
+a fresh admission and follows the current rule again. With `matching =
+"startup"` only login-time windows are guided; the default `always` also
+guides every later window of the application, and `once` only the first.
+
+`scrolling_position` overrides the global `new_window_position` for one
+window: `right`/`left` insert beside the focus anchor, `above`/`below` join its
+column stack, and `append` adds a column at the far end. An explicit index or
+position also overrides portrait stacking for that window. Both fields work
+in game-mode scrolling remainders/fallbacks and composable scrolling regions,
+and have no effect in other layouts. They are placement edits: content-type
+rules ignore them, and override-redirect rules reject them.
 
 Older versions implicitly selected game mode for most rules with no `layout`.
 To retain that behavior for a game, add `layout = "game-mode"` to its matching

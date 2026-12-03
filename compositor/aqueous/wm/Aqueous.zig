@@ -641,6 +641,11 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
             // for this transaction's first arrangement too.
             layout_window.scrolling_full_width = state.scrolling_full_width;
             layout_window.scrolling_width = state.scrolling_width;
+            // Admission-only placement: the scrolling sync consumes these for
+            // new arrivals and ignores them for already-arranged windows, so
+            // manual reorders and hot reloads never re-sort the strip.
+            layout_window.scrolling_index = if (rule) |matched| matched.scrolling_index else null;
+            layout_window.scrolling_position = if (rule) |matched| (if (matched.scrolling_position) |position| @as(?layout_types.NewWindowPosition, @fromBackingInt(@intCast(@backingInt(position)))) else null) else null;
             managed.appendAssumeCapacity(layout_window);
             if (effect.workspace_visible and window.accepts_focus and state.focus_allowed) focusable.appendAssumeCapacity(window);
             if (rule != null and rule.?.layout == .game_mode and managed.items.len > 1) {

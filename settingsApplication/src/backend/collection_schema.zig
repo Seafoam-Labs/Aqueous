@@ -16,11 +16,12 @@ pub const SnapTablePath = struct {
 };
 
 pub const rule_keys: []const []const u8 = &.{
-    "app_id",               "class",           "title",         "content_type", "layout",         "output",        "workspace",
-    "floating",             "fullscreen",      "ignore_struts", "width",        "height",         "x",             "y",
-    "placement_policy",     "anchor",          "size",          "scale",        "blur",           "opacity",       "buffer_scale_policy",
-    "hdr_expand",           "overlay_plane",   "decoration",    "stack_layer",   "focus",        "fixed_position", "skip_switcher", "skip_taskbar",
-    "scrolling_full_width", "scrolling_width", "tag",           "scope",        "window_type",    "matching",      "keep_render",
+    "app_id",           "class",                "title",           "content_type",    "layout",             "output",         "workspace",
+    "floating",         "fullscreen",           "ignore_struts",   "width",           "height",             "x",              "y",
+    "placement_policy", "anchor",               "size",            "scale",           "blur",               "opacity",        "buffer_scale_policy",
+    "hdr_expand",       "overlay_plane",        "decoration",      "stack_layer",     "focus",              "fixed_position", "skip_switcher",
+    "skip_taskbar",     "scrolling_full_width", "scrolling_width", "scrolling_index", "scrolling_position", "tag",            "scope",
+    "window_type",      "matching",             "keep_render",
 };
 
 pub fn parseSnapTablePath(name: []const u8) ?SnapTablePath {
@@ -72,7 +73,7 @@ pub fn ruleBoolean(key: []const u8) bool {
 }
 
 pub fn ruleInteger(key: []const u8) bool {
-    inline for (.{ "workspace", "width", "height", "x", "y" }) |known| if (std.mem.eql(u8, key, known)) return true;
+    inline for (.{ "workspace", "width", "height", "x", "y", "scrolling_index" }) |known| if (std.mem.eql(u8, key, known)) return true;
     return false;
 }
 
@@ -103,6 +104,7 @@ pub fn validateRuleRaw(key: []const u8, raw: []const u8) !void {
     if (ruleInteger(key)) {
         const value = std.fmt.parseInt(i64, std.mem.trim(u8, raw, " \t\r"), 10) catch return error.InvalidWindowRuleValue;
         if ((std.mem.eql(u8, key, "workspace") and (value < 1 or value > std.math.maxInt(u32))) or
+            (std.mem.eql(u8, key, "scrolling_index") and (value < 1 or value > std.math.maxInt(u32))) or
             ((std.mem.eql(u8, key, "width") or std.mem.eql(u8, key, "height")) and (value < 1 or value > 100_000)) or
             ((std.mem.eql(u8, key, "x") or std.mem.eql(u8, key, "y")) and (value < -100_000 or value > 100_000))) return error.InvalidWindowRuleValue;
         return;
@@ -184,5 +186,6 @@ pub fn ruleOptions(key: []const u8) []const []const u8 {
     if (std.mem.eql(u8, key, "decoration")) return &.{ "csd", "ssd" };
     if (std.mem.eql(u8, key, "stack_layer")) return &.{ "below", "normal", "above" };
     if (std.mem.eql(u8, key, "matching")) return &.{ "always", "once", "startup" };
+    if (std.mem.eql(u8, key, "scrolling_position")) return &.{ "append", "right", "left", "above", "below" };
     return &.{};
 }

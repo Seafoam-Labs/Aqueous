@@ -1506,6 +1506,7 @@ fn encodeRuleValue(allocator: Allocator, key: []const u8, value: Json) ![]const 
     if (ruleInteger(key)) {
         const actual = jsonInteger(value) orelse return error.InvalidWindowRuleValue;
         if ((std.mem.eql(u8, key, "workspace") and (actual < 1 or actual > std.math.maxInt(u32))) or
+            (std.mem.eql(u8, key, "scrolling_index") and (actual < 1 or actual > std.math.maxInt(u32))) or
             ((std.mem.eql(u8, key, "width") or std.mem.eql(u8, key, "height")) and (actual < 1 or actual > 100_000)) or
             ((std.mem.eql(u8, key, "x") or std.mem.eql(u8, key, "y")) and (actual < -100_000 or actual > 100_000))) return error.InvalidWindowRuleValue;
         return std.fmt.allocPrint(allocator, "{d}", .{actual});
@@ -2541,6 +2542,74 @@ test "tag-only rules survive backend add, edit and JSON round trips" {
     try std.testing.expectError(error.WindowRuleMissingMatcher, validateWindowRules(&document));
 }
 
+test "scrolling placement rules validate, round trip and publish schema options" {
+    try std.testing.expectError(error.InvalidWindowRuleValue, validateRuleRaw("scrolling_index", "0"));
+    try std.testing.expectError(error.InvalidWindowRuleValue, validateRuleRaw("scrolling_index", "-3"));
+    try std.testing.expectError(error.InvalidWindowRuleValue, validateRuleRaw("scrolling_index", "4294967296"));
+    try validateRuleRaw("scrolling_index", "1");
+    try validateRuleRaw("scrolling_index", "4294967295");
+    try std.testing.expectError(error.InvalidWindowRuleValue, validateRuleRaw("scrolling_position", "sideways"));
+    try validateRuleRaw("scrolling_position", "\"above\"");
+    try std.testing.expect(collections.ruleInteger("scrolling_index"));
+    try std.testing.expect(collections.ruleKnown("scrolling_position"));
+    try std.testing.expectEqual(@as(usize, 5), collections.ruleOptions("scrolling_position").len);
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // The published schema drives Pearl's editor: integer slot with a range,
+    // position with the five canonical choices.
+    var schema_output: std.Io.Writer.Allocating = .init(a);
+    var schema_json: std.json.Stringify = .{ .writer = &schema_output.writer };
+    try writeCollectionSchema(&schema_json);
+    const published = try std.json.parseFromSliceLeaky(Json, a, schema_output.written(), .{});
+    var index_spec: ?Json = null;
+    var position_spec: ?Json = null;
+    for (published.object.get("window_rules").?.object.get("fields").?.array.items) |spec| {
+        const key = spec.object.get("key").?.string;
+        if (std.mem.eql(u8, key, "scrolling_index")) index_spec = spec;
+        if (std.mem.eql(u8, key, "scrolling_position")) position_spec = spec;
+    }
+    try std.testing.expectEqualStrings("integer", index_spec.?.object.get("type").?.string);
+    try std.testing.expectEqual(@as(?f64, 1), jsonNumber(index_spec.?.object.get("range").?.array.items[0]));
+    try std.testing.expectEqualStrings("string", position_spec.?.object.get("type").?.string);
+    try std.testing.expectEqual(@as(usize, 5), position_spec.?.object.get("options").?.array.items.len);
+
+    var document = try config.Document.init(a, "");
+    defer document.deinit();
+    const add = try std.json.parseFromSliceLeaky(Json, a,
+        \\[{"op":"add","values":{"app_id":"terminal","matching":"startup","scrolling_index":2,"scrolling_position":"left"}}]
+    , .{});
+    try applyWindowRuleChanges(a, &document, add.array.items);
+    try validateWindowRules(&document);
+    var output: std.Io.Writer.Allocating = .init(a);
+    var json: std.json.Stringify = .{ .writer = &output.writer };
+    try writeWindowRules(&json, &document);
+    const snapshot = try std.json.parseFromSliceLeaky(Json, a, output.written(), .{});
+    const values = snapshot.array.items[0].object.get("values").?.object;
+    try std.testing.expectEqual(@as(i64, 2), values.get("scrolling_index").?.integer);
+    try std.testing.expectEqualStrings("left", values.get("scrolling_position").?.string);
+    // Removing the fields restores inheritance without touching the matcher.
+    const id = snapshot.array.items[0].object.get("id").?.string;
+    const table = try ruleTableFromId(&document, id);
+    const clear = try std.json.parseFromSliceLeaky(Json, a, "{\"scrolling_index\":null,\"scrolling_position\":null}", .{});
+    try applyRuleValues(a, &document, table, clear.object);
+    try validateWindowRules(&document);
+    output.clearRetainingCapacity();
+    json = .{ .writer = &output.writer };
+    try writeWindowRules(&json, &document);
+    const cleared = try std.json.parseFromSliceLeaky(Json, a, output.written(), .{});
+    const remaining = cleared.array.items[0].object.get("values").?.object;
+    try std.testing.expect(remaining.get("scrolling_index") == null);
+    try std.testing.expect(remaining.get("scrolling_position") == null);
+    try std.testing.expectEqualStrings("terminal", remaining.get("app_id").?.string);
+    // Unmanaged scope rejects the placement fields like the compositor parser.
+    try setTableRaw(&document, table, "scope", "\"override_redirect\"");
+    try setTableRaw(&document, table, "scrolling_index", "1");
+    try std.testing.expectError(error.UnsupportedOverrideRedirectRule, validateWindowRules(&document));
+}
+
 fn writeDisplayObservation(a: Allocator, json: *std.json.Stringify) !void {
     var client = @import("display_config").ipc.Client.open(a) catch |err| return json.write(.{ .status = "unavailable", .reason = @errorName(err) });
     defer client.close();
@@ -2577,7 +2646,7 @@ fn writeCollectionSchema(json: *std.json.Stringify) !void {
         try field(json, "default", @as(?bool, null));
         try field(json, "options", ruleOptions(key));
         try field(json, "matcher", if (std.mem.eql(u8, key, "app_id") or std.mem.eql(u8, key, "class") or std.mem.eql(u8, key, "title")) @as(?[]const u8, "anchored_case_sensitive_glob") else null);
-        const bounds: ?[2]f64 = if (std.mem.eql(u8, key, "workspace")) .{ 1, std.math.maxInt(u32) } else if (std.mem.eql(u8, key, "width") or std.mem.eql(u8, key, "height")) .{ 1, 100000 } else if (std.mem.eql(u8, key, "x") or std.mem.eql(u8, key, "y")) .{ -100000, 100000 } else if (std.mem.eql(u8, key, "scale")) .{ 0, 16 } else if (std.mem.eql(u8, key, "opacity") or std.mem.eql(u8, key, "scrolling_width")) .{ 0, 1 } else null;
+        const bounds: ?[2]f64 = if (std.mem.eql(u8, key, "workspace") or std.mem.eql(u8, key, "scrolling_index")) .{ 1, std.math.maxInt(u32) } else if (std.mem.eql(u8, key, "width") or std.mem.eql(u8, key, "height")) .{ 1, 100000 } else if (std.mem.eql(u8, key, "x") or std.mem.eql(u8, key, "y")) .{ -100000, 100000 } else if (std.mem.eql(u8, key, "scale")) .{ 0, 16 } else if (std.mem.eql(u8, key, "opacity") or std.mem.eql(u8, key, "scrolling_width")) .{ 0, 1 } else null;
         try field(json, "range", bounds);
         try field(json, "exclusive_minimum", std.mem.eql(u8, key, "scale") or std.mem.eql(u8, key, "scrolling_width"));
         try json.endObject();

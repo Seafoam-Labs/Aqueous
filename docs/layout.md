@@ -284,6 +284,14 @@ reorder existing columns. `input.focus_new_windows` still controls keyboard
 focus, and `follow_new_windows` retains its viewport-following behavior; a
 vertical arrival (`above`/`below`) pans within its column to stay visible.
 
+Per-window rules can override this placement at admission: `scrolling_position`
+in a matching `[[window]]` rule applies the same five positions to that window
+only, and `scrolling_index` opens it in a fixed 1-based column slot (clamped to
+the current order), so startup applications converge to a configured base
+layout regardless of which one maps first. Both fields are consumed only when
+a window first joins the scrolling order and never re-sort arranged windows;
+see [window rules](rules.md).
+
 Setting
 `prefer_vertical_on_portrait = true` adds future windows to the bottom of the
 active column whenever that scrolling instance's local usable rectangle is
