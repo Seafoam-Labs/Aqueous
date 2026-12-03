@@ -617,6 +617,13 @@ pub fn directionalNeighbor(_: CompositorApi, handle: layout.Handle, dx: i32, dy:
     while (windows.next()) |candidate| {
         if (candidate == origin or candidate.workspace != workspace or candidate.state == .closing or candidate.state == .init) continue;
         if (Window.resolveModalHandle(@bitCast(candidate.ref)) == handle) continue;
+        // Minimized windows keep stale geometry and are excluded from the
+        // focusable set, and focus_allowed=false windows reject requestFocus.
+        // Selecting either as the nearest neighbor would stall directional
+        // focus on an unreachable window. Skip them, mirroring the edge/output
+        // focus validators.
+        const policy = &candidate.policy_state;
+        if (policy.kind() == .minimized or !policy.focus_allowed) continue;
         const cx = candidate.box.x + @divTrunc(candidate.box.width, 2);
         const cy = candidate.box.y + @divTrunc(candidate.box.height, 2);
         const delta_x = cx - ox;

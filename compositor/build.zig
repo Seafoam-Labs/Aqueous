@@ -308,6 +308,14 @@ pub fn build(b: *Build) !void {
     }
 
     {
+        const step = b.step("test-directional-focus-minimized", "Headless directional focus skips minimized windows (requires wayland-scanner, cc, -Dvulkan-effects=false)");
+        const command = b.addSystemCommand(&.{"python3"});
+        command.addFileArg(b.path("scripts/test-directional-focus-minimized.py"));
+        command.step.dependOn(b.getInstallStep());
+        step.dependOn(&command.step);
+    }
+
+    {
         const river = b.addExecutable(.{
             .name = "aqueous",
             .root_module = b.createModule(.{
