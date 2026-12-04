@@ -107,6 +107,14 @@ with tempfile.TemporaryDirectory(prefix='aqueous-collection-impact-') as scratch
     check(s, {'window_rule_changes': [dict(op='delete', id=s['window_rules'][1]['id'])]}, apply=True)
     s = seed(rules=RULE + RULE)
     check(s, {'window_rule_changes': [dict(op='move', id=s['window_rules'][1]['id'], direction=-1)]}, effects=['none'])
+    other = RULE.replace('pearl-test-*', 'pearl-other-*')
+    moved = RULE.replace('pearl-test-*', 'pearl-move-*')
+    s = seed(rules='# rule comment\n' + RULE + other + moved)
+    s = check(s, {'window_rule_changes': [dict(op='move', id=s['window_rules'][2]['id'], index=0)]}, apply=True)
+    assert s['raw_files']['rules'] == '# rule comment\n' + moved + RULE + other
+    assert [r['values']['app_id'] for r in s['window_rules']] == ['pearl-move-*', 'pearl-test-*', 'pearl-other-*']
+    s = seed(rules=RULE + other)
+    check(s, {'window_rule_changes': [dict(op='move', id=s['window_rules'][1]['id'], index=1)]}, effects=['none'])
     s = seed(rules=RULE)
     check(s, {'raw_files': {'rules': RULE.replace('opacity = 0.8', 'opacity = 0.800')}}, effects=['none'])
     check(s, {'raw_files': {'rules': '[[window]]\nopacity = 0.8\nfloating = false\napp_id = "pearl-test-*"\n'}})

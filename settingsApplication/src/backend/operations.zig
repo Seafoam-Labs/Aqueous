@@ -1418,6 +1418,15 @@ fn applyWindowRuleChanges(allocator: Allocator, document: *config.Document, requ
     if (move_change != null and (non_move_count > 0 or requested.len > 1)) return error.ConflictingRuleOperations;
     if (move_change) |change| {
         const table_index = try ruleTableFromId(document, jsonString(change.object.get("id")) orelse return error.InvalidWindowRuleId);
+        const index_value = change.object.get("index");
+        if (index_value != null and change.object.get("direction") != null) return error.InvalidWindowRuleMove;
+        if (index_value) |value| {
+            const index = jsonInteger(value) orelse return error.InvalidWindowRuleMove;
+            if (index < 0) return error.InvalidWindowRuleMove;
+            const move = try windowRuleIndexMove(document, table_index, std.math.cast(usize, index) orelse return error.InvalidWindowRuleMove);
+            if (move) |m| try document.moveTable(table_index, m.target, m.after);
+            return;
+        }
         const direction = jsonInteger(change.object.get("direction")) orelse return error.InvalidWindowRuleMove;
         if (direction != -1 and direction != 1) return error.InvalidWindowRuleMove;
         const peer = try adjacentWindowRuleTable(document, table_index, direction);
@@ -1577,6 +1586,26 @@ fn adjacentWindowRuleTable(document: *const config.Document, wanted: usize, dire
         previous = table.index;
     }
     return null;
+}
+
+// Rule-list positions are not table indices; enumerate repeated [[window]]
+// tables in document order. Null means the rule already sits at the position.
+fn windowRuleIndexMove(document: *const config.Document, wanted: usize, position: usize) !?struct { target: usize, after: bool } {
+    const tables = try document.tables(document.allocator);
+    defer document.allocator.free(tables);
+    var source: ?usize = null;
+    var target: ?usize = null;
+    var count: usize = 0;
+    for (tables) |table| {
+        if (!table.repeated or !std.mem.eql(u8, table.name, "window")) continue;
+        if (table.index == wanted) source = count;
+        if (count == position) target = table.index;
+        count += 1;
+    }
+    if (position >= count) return error.InvalidWindowRuleMove;
+    const current = source orelse return error.UnknownWindowRule;
+    if (position == current) return null;
+    return .{ .target = target.?, .after = position > current };
 }
 
 const ruleKnown = collections.ruleKnown;
@@ -2634,6 +2663,7 @@ fn writeCollectionSchema(json: *std.json.Stringify) !void {
     try json.objectField("window_rules");
     try json.beginObject();
     try field(json, "operations", .{ "add", "update", "delete", "move" });
+    try field(json, "move", .{ .isolation = "sole_change", .direction = .{ -1, 1 }, .index = "final_zero_based_position", .same_position = "no_op", .exclusive = .{ "direction", "index" } });
     try field(json, "missing_field", "inherit");
     try field(json, "matchers", .{ .combination = "all_present", .ordering = "first_match_wins", .glob = .{ .anchored = true, .case_sensitive = true, .star = "zero_or_more_bytes", .question_mark = "one_byte", .missing_value = "empty_string" }, .tag = .{ .backslash_escape = true, .missing_value = "never_matches" } });
     try json.objectField("fields");

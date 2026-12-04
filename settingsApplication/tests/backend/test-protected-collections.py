@@ -171,6 +171,24 @@ with Fixture() as f:
     saved = f.call('apply', f.approved(req))
     assert 'scrolling_width' not in saved['window_rules'][0]['values']
 
+# Absolute index moves stay isolated, digest-bound and byte-preserving.
+with Fixture() as f:
+    other = RULE.replace('pearl-test-*', 'pearl-other-*')
+    moved = RULE.replace('pearl-test-*', 'pearl-move-*')
+    f.files['rules'].write_text('# rule comment\n' + RULE + other + moved)
+    snap = f.call('snapshot')
+    req = f.request(snap, window_rule_changes=[dict(op='move', id=snap['window_rules'][2]['id'], index=0)])
+    saved = f.call('apply', f.approved(req))
+    assert saved['raw_files']['rules'] == '# rule comment\n' + moved + RULE + other
+    assert [r['values']['app_id'] for r in saved['window_rules']] == ['pearl-move-*', 'pearl-test-*', 'pearl-other-*']
+    req = f.request(saved, window_rule_changes=[dict(op='move', id=saved['window_rules'][0]['id'], index=0)])
+    assert f.review(req)['candidate_impact']['effects'] == ['none']
+    saved = f.call('apply', f.approved(req))
+    assert saved['raw_files']['rules'] == '# rule comment\n' + moved + RULE + other
+with Fixture() as f:
+    for change in [dict(op='move', id='rule:1', index=1), dict(op='move', id='rule:1', index=0, direction=1)]:
+        f.reject(f.request(window_rule_changes=[change]), 'invalid_value', 'validate')
+
 # IDs survive unrelated source changes; approval never follows automatically.
 with Fixture() as f:
     req = f.request()

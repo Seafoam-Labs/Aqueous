@@ -308,8 +308,64 @@ jq -n --arg generation "$new_generation" --arg rule_id "$new_rule_id" '{protocol
 run_helper apply --request "$move_rule_request" >"$test_root/rule-moved.json"
 jq -e '([.window_rules[] | select(.values.app_id == "org.example.Stack") | .position][0]) < ([.window_rules[] | select(.values.title == "Dialog #1 = ready") | .position][0])' "$test_root/rule-moved.json" >/dev/null
 
+# Absolute index moves relocate a rule any distance in one isolated apply; the
+# index is the final 0-based position among saved rules after the move.
+jq -e '.capabilities | index("window_rule_move_index_v1") != null' "$snapshot" >/dev/null
+jq -e '.collection_schema.version == 1 and (.collection_schema.window_rules.move | has("direction") and has("index"))' "$snapshot" >/dev/null
 new_generation=$(jq -r .generation "$test_root/rule-moved.json")
-moved_rule_id=$(jq -r '.window_rules[] | select(.values.app_id == "org.example.Stack") | .id' "$test_root/rule-moved.json")
+dialog_move_id=$(jq -r '.window_rules[] | select(.values.title == "Dialog #1 = ready") | .id' "$test_root/rule-moved.json")
+index_move_request="$test_root/index-move-request.json"
+jq -n --arg generation "$new_generation" --arg rule_id "$dialog_move_id" '{protocol: 1, expected_generation: $generation, window_rule_changes: [{id: $rule_id, op: "move", index: 0}]}' >"$index_move_request"
+run_helper apply --request "$index_move_request" >"$test_root/rule-index-moved.json"
+jq -e '[.window_rules[] | .values.app_id // .values.title] == ["Dialog #1 = ready", "steam_app_*", "org.example.Stack"]' "$test_root/rule-index-moved.json" >/dev/null
+
+new_generation=$(jq -r .generation "$test_root/rule-index-moved.json")
+steam_move_id=$(jq -r '.window_rules[] | select(.values.app_id == "steam_app_*") | .id' "$test_root/rule-index-moved.json")
+jq -n --arg generation "$new_generation" --arg rule_id "$steam_move_id" '{protocol: 1, expected_generation: $generation, window_rule_changes: [{id: $rule_id, op: "move", index: 2}]}' >"$index_move_request"
+run_helper apply --request "$index_move_request" >"$test_root/rule-index-forward.json"
+jq -e '[.window_rules[] | .values.app_id // .values.title] == ["Dialog #1 = ready", "org.example.Stack", "steam_app_*"]' "$test_root/rule-index-forward.json" >/dev/null
+
+# Moving a rule onto its own position succeeds without touching the document.
+new_generation=$(jq -r .generation "$test_root/rule-index-forward.json")
+steam_move_id=$(jq -r '.window_rules[] | select(.values.app_id == "steam_app_*") | .id' "$test_root/rule-index-forward.json")
+jq -n --arg generation "$new_generation" --arg rule_id "$steam_move_id" '{protocol: 1, expected_generation: $generation, window_rule_changes: [{id: $rule_id, op: "move", index: 2}]}' >"$index_move_request"
+run_helper apply --request "$index_move_request" >"$test_root/rule-index-noop.json"
+test "$(jq -r .raw_files.rules "$test_root/rule-index-noop.json")" = "$(jq -r .raw_files.rules "$test_root/rule-index-forward.json")"
+
+new_generation=$(jq -r .generation "$test_root/rule-index-noop.json")
+jq -n --arg generation "$new_generation" --arg rule_id "$steam_move_id" '{protocol: 1, expected_generation: $generation, window_rule_changes: [{id: $rule_id, op: "move", index: 3}]}' >"$index_move_request"
+if run_helper validate --request "$index_move_request" >"$test_root/index-move-invalid.json"; then
+    echo "out-of-range window rule index unexpectedly validated" >&2
+    exit 1
+fi
+jq -e '.ok == false and .code == "invalid_value" and .message == "InvalidWindowRuleMove"' "$test_root/index-move-invalid.json" >/dev/null
+jq -n --arg generation "$new_generation" --arg rule_id "$steam_move_id" '{protocol: 1, expected_generation: $generation, window_rule_changes: [{id: $rule_id, op: "move", index: -1}]}' >"$index_move_request"
+if run_helper validate --request "$index_move_request" >"$test_root/index-move-invalid.json"; then
+    echo "negative window rule index unexpectedly validated" >&2
+    exit 1
+fi
+jq -e '.ok == false and .code == "invalid_value" and .message == "InvalidWindowRuleMove"' "$test_root/index-move-invalid.json" >/dev/null
+jq -n --arg generation "$new_generation" --arg rule_id "$steam_move_id" '{protocol: 1, expected_generation: $generation, window_rule_changes: [{id: $rule_id, op: "move", index: 0.5}]}' >"$index_move_request"
+if run_helper validate --request "$index_move_request" >"$test_root/index-move-invalid.json"; then
+    echo "non-integer window rule index unexpectedly validated" >&2
+    exit 1
+fi
+jq -e '.ok == false and .code == "invalid_value" and .message == "InvalidWindowRuleMove"' "$test_root/index-move-invalid.json" >/dev/null
+jq -n --arg generation "$new_generation" --arg rule_id "$steam_move_id" '{protocol: 1, expected_generation: $generation, window_rule_changes: [{id: $rule_id, op: "move", index: 0, direction: 1}]}' >"$index_move_request"
+if run_helper validate --request "$index_move_request" >"$test_root/index-move-invalid.json"; then
+    echo "combined direction and index unexpectedly validated" >&2
+    exit 1
+fi
+jq -e '.ok == false and .code == "invalid_value" and .message == "InvalidWindowRuleMove"' "$test_root/index-move-invalid.json" >/dev/null
+jq -n --arg generation "$new_generation" --arg rule_id "$steam_move_id" '{protocol: 1, expected_generation: $generation, window_rule_changes: [{id: $rule_id, op: "move", index: 0}, {id: $rule_id, op: "update", values: {focus: false}}]}' >"$index_move_request"
+if run_helper validate --request "$index_move_request" >"$test_root/index-move-invalid.json"; then
+    echo "window rule move mixed with an update unexpectedly validated" >&2
+    exit 1
+fi
+jq -e '.ok == false and .code == "invalid_value" and .message == "ConflictingRuleOperations"' "$test_root/index-move-invalid.json" >/dev/null
+
+new_generation=$(jq -r .generation "$test_root/rule-index-noop.json")
+moved_rule_id=$(jq -r '.window_rules[] | select(.values.app_id == "org.example.Stack") | .id' "$test_root/rule-index-noop.json")
 delete_collections_request="$test_root/delete-collections-request.json"
 jq -n --arg generation "$new_generation" --arg backups "$test_root/backups" --arg rule_id "$moved_rule_id" '{protocol: 1, expected_generation: $generation, backup_dir: $backups, snap_zone_changes: [{id: "b", op: "delete"}], window_rule_changes: [{id: $rule_id, op: "delete"}]}' >"$delete_collections_request"
 run_helper apply --request "$delete_collections_request" >"$test_root/collections-deleted.json"
