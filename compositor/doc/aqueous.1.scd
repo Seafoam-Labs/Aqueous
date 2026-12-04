@@ -119,3 +119,19 @@ that successfully initialized. *inherit* retains caller-managed application
 selectors. Client support for these selectors varies; selection logs report
 renderer identity separately from unverified client agreement. Applications
 can still request another GPU explicitly.
+
+# CURSOR
+
+Hardware-cursor motion advances the cursor plane through a dedicated
+cursor-only atomic commit instead of a full output frame: no scene rebuild,
+no primary-plane flip, and no frame callbacks. This keeps the pointer
+responsive and stops cursor motion from pacing FIFO clients and VRR panels
+to the mouse polling rate. Cursor image, scale and visibility changes that
+the fast path cannot handle still go through the normal commit path, and
+screen capture or mirroring forces the software cursor as before.
+
+*AQUEOUS_CURSOR_PLANE_COMMIT* defaults to on. Set it to *0* to disable the
+fast path and restore the full-frame-per-move behavior (for example while
+diagnosing driver-specific cursor or VRR issues). The value is read once at
+DRM backend initialization; restart the session to change it. Outputs whose
+driver rejects cursor-only commits fall back automatically.

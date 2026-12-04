@@ -810,6 +810,7 @@ fn sendCursorState(service: *Service, client: *Client) void {
         field(&json, "scale", output.scheduled.scale) catch return;
         field(&json, "hardware_active", cursor != null) catch return;
         field(&json, "software_cursor_locks", wlr_output.software_cursor_locks) catch return;
+        field(&json, "commit_seq", wlr_output.commit_seq) catch return;
         json.objectField("width") catch return;
         if (cursor) |value| json.write(value.width) catch return else json.write(null) catch return;
         json.objectField("height") catch return;
