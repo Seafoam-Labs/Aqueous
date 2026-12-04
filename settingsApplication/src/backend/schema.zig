@@ -11,6 +11,7 @@ pub const capabilities: []const []const u8 = &.{
     "display_model_v2",                  "recoverable_commit_v1",         "operation_receipts_v1",       "candidate_impact_v1",
     "display_observation_v1",            "display_preview_commit_v1",     "collection_schema_v1",        "collection_preconditions_v1",
     "display_preview_feature_policy_v1", "protected_collection_apply_v1", "collection_preconditions_v2", "display_declaration_mutations_v1",
+    "window_rule_move_index_v1",
 };
 
 pub const FileId = enum(u8) {
