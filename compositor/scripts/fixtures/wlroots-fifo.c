@@ -2,6 +2,8 @@
 // Real wire requests and wlroots commit cache, with deterministic output events.
 #define _GNU_SOURCE
 #define WLR_USE_UNSTABLE
+// wlroots compiles with -DWLR_PRIVATE=; match it to reach private surface state.
+#define WLR_PRIVATE
 #include <assert.h>
 #include <poll.h>
 #include <stdbool.h>
@@ -116,6 +118,22 @@ int main(int argc, char **argv) {
 
     bypass = argc > 1 && !strcmp(argv[1], "bypass");
     no_latch = argc > 1 && !strcmp(argv[1], "no-latch");
+    if (argc > 1 && !strcmp(argv[1], "occluded")) {
+        // Occluded by its own swapchain subsurface: suspended on every entered
+        // output yet still entered, so pacing_output() is NULL. The barrier must
+        // still be reported pending and clear presentation-driven (Aqueous#226).
+        struct wlr_surface_output *entered;
+        wl_list_for_each(entered, &surface->current_outputs, link) {
+            entered->suspended = true;
+        }
+        submit(fifo, s, true, false); assert(commits == 1);
+        submit(fifo, s, false, true); assert(commits == 1);
+        assert(wlr_fifo_manager_v1_output_pending(fifo_manager, output));
+        latch(output, true); assert(commits == 2);
+        assert(!wlr_fifo_manager_v1_output_pending(fifo_manager, output));
+        wp_fifo_v1_destroy(fifo); wl_surface_destroy(s); sync_client();
+        goto cleanup;
+    }
     if (argc > 1 && !bypass && !no_latch) {
         struct wp_fifo_v1 *duplicate = NULL;
         if (!strcmp(argv[1], "duplicate")) duplicate = wp_fifo_manager_v1_get_fifo(manager, s);
