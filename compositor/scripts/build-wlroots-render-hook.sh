@@ -62,6 +62,7 @@ patch_files=(
     "$here/patches/wlroots/0054-fifo-barrier-output-fallback.patch"
     "$here/patches/wlroots/0056-flip-fence-color-trace.patch"
     "$here/patches/wlroots/0057-cursor-sprite-scale.patch"
+    "$here/patches/wlroots/0058-cursor-plane-only-commit.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
@@ -113,6 +114,9 @@ grep -Fq '#define WLR_AQUEOUS_COMMIT_TIMING_VERSION 1' \
 grep -Fq '#define WLR_AQUEOUS_CURSOR_SCALE_VERSION 1' \
     "$source_dir/include/wlr/types/wlr_cursor.h" ||
     die "patched wlroots does not expose the cursor sprite scale API"
+grep -Fq '#define WLR_AQUEOUS_CURSOR_PLANE_COMMIT_VERSION 1' \
+    "$source_dir/include/wlr/types/wlr_output.h" ||
+    die "patched wlroots does not expose the cursor-plane commit API"
 scene_source="$source_dir/types/scene/wlr_scene.c"
 grep -Fq 'scene_output_damage_internal(scene_output, &damage, false, NULL);' \
     "$scene_source" ||
@@ -270,6 +274,7 @@ for symbol in \
     wlr_surface_has_windows_scrgb_image_description \
     wlr_backend_is_x11 \
     wlr_aqueous_set_color_guard \
+    wlr_output_commit_cursor_plane \
     wlr_xwayland_create; do
     nm -D --defined-only "$library" | grep " $symbol$" >/dev/null ||
         die "patched wlroots is missing $symbol"
@@ -322,6 +327,8 @@ python3 "$here/scripts/test-vulkan-selection.py" "$source_dir"
 python3 "$here/scripts/test-xwayland-size-hints.py" "$source_dir"
 python3 "$here/scripts/test-drm-lease-protocol.py" "$source_dir" "$prefix"
 python3 "$here/scripts/test-drm-lease-backend.py" "$source_dir" "$prefix"
+python3 "$here/scripts/test-cursor-plane-commit.py" "$source_dir" "$prefix" ||
+    die "cursor-plane-only commit fast path regression"
 
 echo "patched wlroots $version installed at $prefix"
 echo "export PKG_CONFIG_PATH=$prefix/lib/pkgconfig"

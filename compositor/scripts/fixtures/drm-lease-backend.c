@@ -72,6 +72,11 @@ static void disconnect_drm_connector(struct wlr_drm_connector *conn) {
     conn->crtc = NULL;
 }
 bool get_drm_prop(int fd, uint32_t obj, uint32_t prop, uint64_t *value) { return false; }
+static void drm_connector_cursor_fence_cleanup(struct wlr_drm_connector *conn) {
+    // The lease fixture never creates cursor out-fences; just reset the fields.
+    conn->cursor_fence_source = NULL;
+    conn->cursor_fence_fd = -1;
+}
 
 #include "drm-lease-backend-functions.h"
 

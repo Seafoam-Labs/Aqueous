@@ -1,0 +1,524 @@
+cursor: plane-only commit fast path for hardware cursor motion
+
+Hardware-cursor motion used to raise needs_frame on every move, dragging
+the whole presentation pipeline (scene rebuild, Vulkan render pass, DRM
+atomic commit, FIFO client pacing and VRR refresh) down to the pointer
+polling rate (Seafoam-Labs/Aqueous#224). On hybrid-GPU systems where each
+commit blits across GPUs the visible cursor literally lags the pointer.
+
+wlr_output_commit_cursor_plane() advances the cursor plane through a
+dedicated cursor-only atomic commit: no primary-plane flip, no scene
+rebuild, no frame/commit/present events. output_move_hardware_cursor()
+tries it before falling back to needs_frame.
+
+The DRM fast path is visibility-aware (it programs FB_ID/CRTC_ID exactly
+as the full commit does, so output crossings hide/show the plane without
+a content commit) and reuses the full commit's cursor FB precedence.
+Nonblocking cursor-only commits serialize per CRTC in the kernel, so each
+one carries a CRTC out-fence: a pollable fd drives a convergence callback
+that lands the latest stored position when the commit completes, and full
+nonblocking commits wait on the fence (bounded by ~one refresh) instead of
+failing with EBUSY. Transient EBUSY returns BUSY (never schedules a full
+frame); only an unsupported output falls back. A per-output TEST_ONLY
+probe and the AQUEOUS_CURSOR_PLANE_COMMIT=0 kill switch gate the fast path.
+Legacy DRM uses the immediate drmModeMoveCursor ioctl for shown-cursor
+moves.
+--- a/include/wlr/types/wlr_output.h
++++ b/include/wlr/types/wlr_output.h
+@@ -437,6 +437,39 @@
+  */
+ bool wlr_output_commit_state(struct wlr_output *output,
+ 	const struct wlr_output_state *state);
++
++#define WLR_AQUEOUS_CURSOR_PLANE_COMMIT_VERSION 1
++
++/**
++ * Result of a cursor-plane-only commit attempt. See
++ * wlr_output_commit_cursor_plane().
++ */
++enum wlr_output_cursor_commit_result {
++	// The cursor plane was programmed; no full frame is needed.
++	WLR_OUTPUT_CURSOR_COMMIT_OK,
++	// A cursor-only commit is in flight, or a full commit is imminent and will
++	// carry the stored position. Transient: no full frame is needed, and the
++	// backend converges the position when the in-flight work completes.
++	WLR_OUTPUT_CURSOR_COMMIT_BUSY,
++	// No usable fast path on this output. The caller must fall back to
++	// wlr_output_update_needs_frame().
++	WLR_OUTPUT_CURSOR_COMMIT_UNSUPPORTED,
++};
++
++/**
++ * Commit the hardware cursor plane position without flipping the primary
++ * plane, rebuilding the scene, or scheduling a frame. The position must have
++ * been stored by the backend's move_cursor hook beforehand.
++ *
++ * Returns true when the position is handled (OK or BUSY): the caller must not
++ * schedule a full frame. Returns false when no fast path is available
++ * (UNSUPPORTED): the caller must fall back to wlr_output_update_needs_frame().
++ *
++ * Cursor-only commits emit no commit/present/frame events. Buffer changes and
++ * visibility transitions the fast path cannot handle still go through the
++ * normal full-commit path.
++ */
++bool wlr_output_commit_cursor_plane(struct wlr_output *output);
+ /**
+  * Manually schedules a `frame` event. If a `frame` event is already pending,
+  * it is a no-op.
+--- a/include/wlr/interfaces/wlr_output.h
++++ b/include/wlr/interfaces/wlr_output.h
+@@ -54,6 +54,12 @@
+ 	 */
+ 	bool (*move_cursor)(struct wlr_output *output, int x, int y);
+ 	/**
++	 * Commit the cursor plane position stored by move_cursor without a full
++	 * output commit. Optional; when NULL, callers fall back to scheduling a
++	 * full frame. See wlr_output_commit_cursor_plane().
++	 */
++	enum wlr_output_cursor_commit_result (*commit_cursor_plane)(struct wlr_output *output);
++	/**
+ 	 * Cleanup backend-specific resources tied to the output.
+ 	 */
+ 	void (*destroy)(struct wlr_output *output);
+--- a/types/output/output.c
++++ b/types/output/output.c
+@@ -891,6 +891,20 @@
+ 	return true;
+ }
+ 
++bool wlr_output_commit_cursor_plane(struct wlr_output *output) {
++	if (output->impl->commit_cursor_plane == NULL) {
++		return false;
++	}
++	switch (output->impl->commit_cursor_plane(output)) {
++	case WLR_OUTPUT_CURSOR_COMMIT_OK:
++	case WLR_OUTPUT_CURSOR_COMMIT_BUSY:
++		return true;
++	case WLR_OUTPUT_CURSOR_COMMIT_UNSUPPORTED:
++		return false;
++	}
++	return false;
++}
++
+ void wlr_output_send_frame(struct wlr_output *output) {
+ 	output->frame_pending = false;
+ 	if (output->enabled) {
+--- a/types/output/cursor.c
++++ b/types/output/cursor.c
+@@ -47,6 +47,12 @@
+ 	if (!output->impl->move_cursor(output, x, y)) {
+ 		return false;
+ 	}
++	if (wlr_output_commit_cursor_plane(output)) {
++		// The cursor plane advanced (or an in-flight cursor commit will carry
++		// the stored position). No full frame is needed: scheduling one would
++		// clock the whole presentation pipeline to the pointer polling rate.
++		return true;
++	}
+ 	wlr_output_update_needs_frame(output);
+ 	return true;
+ }
+--- a/include/backend/drm/drm.h
++++ b/include/backend/drm/drm.h
+@@ -141,6 +141,9 @@
+ 	struct wlr_drm_format_set mgpu_formats;
+ 
+ 	bool supports_tearing_page_flips;
++
++	// Cursor-plane-only commit fast path (AQUEOUS_CURSOR_PLANE_COMMIT, default on)
++	bool cursor_plane_commit_enabled;
+ };
+ 
+ struct wlr_drm_mode {
+@@ -228,6 +231,16 @@
+ 	/* Buffer to be submitted to the kernel on the next page-flip */
+ 	struct wlr_drm_fb *cursor_pending_fb;
+ 
++	// Cursor-plane-only commit fast path (Aqueous #224). The out-fence tracks
++	// an in-flight cursor-only commit (no flip event); the committed snapshot
++	// lets completion paths converge moves that arrived while work was pending.
++	int cursor_fence_fd;
++	struct wl_event_source *cursor_fence_source;
++	int cursor_committed_x, cursor_committed_y;
++	bool cursor_committed_visible;
++	bool cursor_plane_commit_probed;
++	bool cursor_plane_commit_supported;
++
+ 	struct wl_list link; // wlr_drm_backend.connectors
+ 
+ 	// Last committed page-flip
+@@ -261,6 +274,8 @@
+ int handle_drm_event(int fd, uint32_t mask, void *data);
+ void destroy_drm_connector(struct wlr_drm_connector *conn);
+ bool drm_connector_is_cursor_visible(struct wlr_drm_connector *conn);
++bool drm_atomic_cursor_plane_commit(struct wlr_drm_connector *conn,
++	bool test_only, int *out_fence_fd);
+ size_t drm_crtc_get_gamma_lut_size(struct wlr_drm_backend *drm,
+ 	struct wlr_drm_crtc *crtc);
+ void drm_lease_destroy(struct wlr_drm_lease *lease);
+--- a/backend/drm/atomic.c
++++ b/backend/drm/atomic.c
+@@ -5,6 +5,7 @@
+ #include "backend/drm/util.h"
+ #include "render/color.h"
+ #include <drm_fourcc.h>
++#include <errno.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -576,6 +577,82 @@
+ 	}
+ }
+ 
++bool drm_atomic_cursor_plane_commit(struct wlr_drm_connector *conn,
++		bool test_only, int *out_fence_fd) {
++	struct wlr_drm_backend *drm = conn->backend;
++	struct wlr_drm_crtc *crtc = conn->crtc;
++	struct wlr_drm_plane *plane = crtc->cursor;
++
++	struct atomic atom;
++	atomic_begin(&atom);
++	if (atom.failed) {
++		atomic_finish(&atom);
++		errno = ENOMEM;
++		return false;
++	}
++
++	if (drm_connector_is_cursor_visible(conn)) {
++		// Same FB precedence as drm_connector_state_init(): the newest cursor
++		// buffer the next full commit would program. Borrowed refs are safe:
++		// single-threaded, nothing releases them during this call. Never mutate
++		// pending/queued/current bookkeeping here.
++		struct wlr_drm_fb *fb = conn->cursor_pending_fb;
++		if (fb == NULL) {
++			fb = plane->queued_fb;
++		}
++		if (fb == NULL) {
++			fb = plane->current_fb;
++		}
++		if (fb == NULL) {
++			atomic_finish(&atom);
++			errno = EINVAL;
++			return false;
++		}
++		struct wlr_fbox cursor_src = {
++			.width = fb->wlr_buf->width,
++			.height = fb->wlr_buf->height,
++		};
++		struct wlr_box cursor_dst = {
++			.x = conn->cursor_x,
++			.y = conn->cursor_y,
++			.width = fb->wlr_buf->width,
++			.height = fb->wlr_buf->height,
++		};
++		set_plane_props(&atom, drm, plane, fb, crtc->id, &cursor_dst, &cursor_src);
++		if (supports_cursor_hotspots(plane)) {
++			atomic_add(&atom, plane->id, plane->props.hotspot_x, conn->cursor_hotspot_x);
++			atomic_add(&atom, plane->id, plane->props.hotspot_y, conn->cursor_hotspot_y);
++		}
++	} else {
++		// Hide the plane on the output the pointer left; the full commit path
++		// does the same via drm_connector_is_cursor_visible().
++		plane_disable(&atom, plane);
++	}
++
++	uint32_t flags = test_only ? DRM_MODE_ATOMIC_TEST_ONLY : DRM_MODE_ATOMIC_NONBLOCK;
++	int fence_fd = -1;
++	if (!test_only) {
++		// No flip event: track completion with a CRTC out-fence instead. The
++		// kernel signals it when the commit's hardware programming completes.
++		atomic_add(&atom, crtc->id, crtc->props.out_fence_ptr,
++			(uint64_t)(uintptr_t)&fence_fd);
++	}
++
++	int ret = drmModeAtomicCommit(drm->fd, atom.req, flags, NULL);
++	int commit_errno = errno;
++	atomic_finish(&atom);
++	if (ret != 0) {
++		errno = commit_errno;
++		return false;
++	}
++	if (out_fence_fd != NULL) {
++		*out_fence_fd = fence_fd;
++	} else if (fence_fd >= 0) {
++		close(fence_fd);
++	}
++	return true;
++}
++
+ static bool atomic_device_commit(struct wlr_drm_backend *drm,
+ 		const struct wlr_drm_device_state *state,
+ 		struct wlr_drm_page_flip *page_flip, uint32_t flags, bool test_only) {
+--- a/backend/drm/drm.c
++++ b/backend/drm/drm.c
+@@ -10,14 +10,17 @@
+ #include <assert.h>
+ #include <drm_fourcc.h>
+ #include <drm_mode.h>
++#include <errno.h>
+ #include <fcntl.h>
+ #include <inttypes.h>
++#include <poll.h>
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <strings.h>
+ #include <time.h>
++#include <unistd.h>
+ #include <wayland-server-core.h>
+ #include <wayland-util.h>
+ #include <wlr/backend/interface.h>
+@@ -741,6 +744,13 @@
+ 			}
+ 		}
+ 	}
++
++	// Snapshot the cursor plane state this commit programmed, so the
++	// cursor-only fast path can converge moves that arrive while work is
++	// in flight (Aqueous #224).
++	conn->cursor_committed_x = conn->cursor_x;
++	conn->cursor_committed_y = conn->cursor_y;
++	conn->cursor_committed_visible = drm_connector_is_cursor_visible(conn);
+ }
+ 
+ static void drm_connector_rollback_commit(const struct wlr_drm_connector_state *state) {
+@@ -1122,6 +1132,8 @@
+ 	return true;
+ }
+ 
++static void drm_connector_cursor_fence_cleanup(struct wlr_drm_connector *conn);
++
+ static bool drm_connector_commit_state(struct wlr_drm_connector *conn,
+ 		const struct wlr_output_state *state, bool test_only) {
+ 	struct wlr_drm_backend *drm = conn->backend;
+@@ -1194,6 +1206,25 @@
+ 		goto out;
+ 	}
+ 
++	if (!test_only && pending_dev.nonblock && conn->cursor_fence_fd >= 0) {
++		// A cursor-only commit is in flight without a flip event. The kernel
++		// rejects a new nonblocking commit with EBUSY until it reaches hw-done;
++		// wait for its out-fence (bounded by ~one refresh) instead of failing.
++		struct pollfd pfd = { .fd = conn->cursor_fence_fd, .events = POLLIN };
++		int timeout_ms = conn->refresh > 0 ? 1000000 / conn->refresh + 5 : 50;
++		if (timeout_ms > 100) {
++			timeout_ms = 100;
++		}
++		int ret = poll(&pfd, 1, timeout_ms);
++		if (ret > 0 && (pfd.revents & POLLIN)) {
++			drm_connector_cursor_fence_cleanup(conn);
++		} else {
++			wlr_drm_conn_log(conn, WLR_DEBUG,
++				"Deferring page-flip: cursor-plane commit still in flight");
++			goto out;
++		}
++	}
++
+ 	uint32_t flags = 0;
+ 	if (!test_only && pending.active) {
+ 		flags |= DRM_MODE_PAGE_FLIP_EVENT;
+@@ -1432,6 +1463,136 @@
+ 		conn->cursor_y + conn->cursor_height >= 0;
+ }
+ 
++static void drm_connector_cursor_fence_cleanup(struct wlr_drm_connector *conn) {
++	if (conn->cursor_fence_source != NULL) {
++		wl_event_source_remove(conn->cursor_fence_source);
++		conn->cursor_fence_source = NULL;
++	}
++	if (conn->cursor_fence_fd >= 0) {
++		close(conn->cursor_fence_fd);
++		conn->cursor_fence_fd = -1;
++	}
++}
++
++static enum wlr_output_cursor_commit_result drm_connector_cursor_plane_commit(struct wlr_drm_connector *conn);
++
++// Pick up cursor moves that arrived while a full flip or a cursor-only commit
++// was in flight. Called from the flip handler and the cursor fence callback.
++static void drm_connector_cursor_plane_converge(struct wlr_drm_connector *conn) {
++	struct wlr_drm_backend *drm = conn->backend;
++	if (!drm->cursor_plane_commit_enabled || !drm->session->active ||
++			conn->crtc == NULL || !conn->cursor_enabled ||
++			conn->pending_page_flip != NULL || conn->output.needs_frame ||
++			conn->cursor_fence_fd >= 0) {
++		return;
++	}
++	bool visible = drm_connector_is_cursor_visible(conn);
++	if (conn->cursor_x == conn->cursor_committed_x &&
++			conn->cursor_y == conn->cursor_committed_y &&
++			visible == conn->cursor_committed_visible) {
++		return;
++	}
++	drm_connector_cursor_plane_commit(conn);
++}
++
++static int drm_connector_cursor_fence_handle(int fd, uint32_t mask, void *data) {
++	struct wlr_drm_connector *conn = data;
++	drm_connector_cursor_fence_cleanup(conn);
++	drm_connector_cursor_plane_converge(conn);
++	return 0;
++}
++
++static enum wlr_output_cursor_commit_result drm_connector_cursor_plane_commit(struct wlr_drm_connector *conn) {
++	struct wlr_drm_backend *drm = conn->backend;
++	struct wlr_output *output = &conn->output;
++
++	if (!drm->cursor_plane_commit_enabled || !drm->session->active ||
++			conn->crtc == NULL || conn->crtc->cursor == NULL ||
++			!conn->cursor_enabled) {
++		return WLR_OUTPUT_CURSOR_COMMIT_UNSUPPORTED;
++	}
++
++	if (output->needs_frame || conn->pending_page_flip != NULL) {
++		// A full commit is imminent or in flight; it programs the stored
++		// position. The flip handler converges anything newer.
++		return WLR_OUTPUT_CURSOR_COMMIT_OK;
++	}
++
++	if (drm->iface == &legacy_iface) {
++		// Legacy cursor ioctls apply immediately and don't serialize against
++		// page flips. Only fast-path position moves while the image is already
++		// shown; visibility transitions need drmModeSetCursor from the full
++		// commit path.
++		if (!drm_connector_is_cursor_visible(conn) || !conn->cursor_committed_visible) {
++			return WLR_OUTPUT_CURSOR_COMMIT_UNSUPPORTED;
++		}
++		if (drmModeMoveCursor(drm->fd, conn->crtc->id,
++				conn->cursor_x, conn->cursor_y) != 0) {
++			wlr_drm_conn_log_errno(conn, WLR_DEBUG, "Cursor fast path failed");
++			return WLR_OUTPUT_CURSOR_COMMIT_UNSUPPORTED;
++		}
++		conn->cursor_committed_x = conn->cursor_x;
++		conn->cursor_committed_y = conn->cursor_y;
++		return WLR_OUTPUT_CURSOR_COMMIT_OK;
++	}
++
++	if (conn->crtc->props.out_fence_ptr == 0) {
++		return WLR_OUTPUT_CURSOR_COMMIT_UNSUPPORTED;
++	}
++	if (!conn->cursor_plane_commit_probed) {
++		conn->cursor_plane_commit_probed = true;
++		conn->cursor_plane_commit_supported =
++			drm_atomic_cursor_plane_commit(conn, true, NULL);
++		if (!conn->cursor_plane_commit_supported) {
++			wlr_drm_conn_log_errno(conn, WLR_INFO,
++				"Cursor-plane-only commits unsupported on this output");
++		}
++	}
++	if (!conn->cursor_plane_commit_supported) {
++		return WLR_OUTPUT_CURSOR_COMMIT_UNSUPPORTED;
++	}
++	if (conn->cursor_fence_fd >= 0) {
++		// A cursor-only commit is in flight; the kernel would reject a new
++		// nonblocking commit with EBUSY. The fence callback converges the
++		// stored position when it completes. Do NOT fall back to a full frame.
++		return WLR_OUTPUT_CURSOR_COMMIT_BUSY;
++	}
++
++	int fence_fd = -1;
++	if (!drm_atomic_cursor_plane_commit(conn, false, &fence_fd)) {
++		if (errno == EBUSY) {
++			return WLR_OUTPUT_CURSOR_COMMIT_BUSY;
++		}
++		wlr_drm_conn_log_errno(conn, WLR_INFO,
++			"Disabling cursor-plane-only commits on this output");
++		conn->cursor_plane_commit_supported = false;
++		return WLR_OUTPUT_CURSOR_COMMIT_UNSUPPORTED;
++	}
++	conn->cursor_committed_x = conn->cursor_x;
++	conn->cursor_committed_y = conn->cursor_y;
++	conn->cursor_committed_visible = drm_connector_is_cursor_visible(conn);
++	if (fence_fd < 0) {
++		// Commit landed but completion is untrackable; treat as busy so the
++		// caller doesn't schedule a redundant full frame.
++		return WLR_OUTPUT_CURSOR_COMMIT_BUSY;
++	}
++	conn->cursor_fence_fd = fence_fd;
++	conn->cursor_fence_source = wl_event_loop_add_fd(drm->session->event_loop,
++		fence_fd, WL_EVENT_READABLE, drm_connector_cursor_fence_handle, conn);
++	if (conn->cursor_fence_source == NULL) {
++		// Keep the fd: the pre-commit wait still avoids EBUSY. Only
++		// convergence is lost; the next commit carries the position.
++		wlr_drm_conn_log(conn, WLR_ERROR, "Failed to create cursor fence event source");
++		conn->cursor_plane_commit_supported = false;
++	}
++	return WLR_OUTPUT_CURSOR_COMMIT_OK;
++}
++
++static enum wlr_output_cursor_commit_result drm_connector_commit_cursor_plane(struct wlr_output *output) {
++	struct wlr_drm_connector *conn = get_drm_connector_from_output(output);
++	return drm_connector_cursor_plane_commit(conn);
++}
++
+ static void dealloc_crtc(struct wlr_drm_connector *conn);
+ 
+ /**
+@@ -1510,6 +1671,7 @@
+ static const struct wlr_output_impl output_impl = {
+ 	.set_cursor = drm_connector_set_cursor,
+ 	.move_cursor = drm_connector_move_cursor,
++	.commit_cursor_plane = drm_connector_commit_cursor_plane,
+ 	.destroy = drm_connector_destroy_output,
+ 	.test = drm_connector_test,
+ 	.commit = drm_connector_commit,
+@@ -1569,6 +1731,7 @@
+ };
+ 
+ static void dealloc_crtc(struct wlr_drm_connector *conn) {
++	drm_connector_cursor_fence_cleanup(conn);
+ 	if (conn->crtc == NULL) {
+ 		return;
+ 	}
+@@ -1768,6 +1931,7 @@
+ 	wlr_conn->backend = drm;
+ 	wlr_conn->status = DRM_MODE_DISCONNECTED;
+ 	wlr_conn->id = drm_conn->connector_id;
++	wlr_conn->cursor_fence_fd = -1;
+ 
+ 	if (!get_drm_connector_props(drm->fd, wlr_conn->id, &wlr_conn->props)) {
+ 		free(wlr_conn);
+@@ -2288,6 +2452,16 @@
+ 			&conn->crtc->cursor->queued_fb);
+ 	}
+ 
++	// Aqueous #224: converge cursor moves that arrived during the flip, and
++	// reap a cursor out-fence that signaled before its event source ran.
++	if (conn->cursor_fence_fd >= 0) {
++		struct pollfd pfd = { .fd = conn->cursor_fence_fd, .events = POLLIN };
++		if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
++			drm_connector_cursor_fence_cleanup(conn);
++		}
++	}
++	drm_connector_cursor_plane_converge(conn);
++
+ 	struct wlr_drm_layer *layer;
+ 	wl_list_for_each(layer, &conn->crtc->layers, link) {
+ 		drm_fb_move(&layer->current_fb, &layer->queued_fb);
+@@ -2358,6 +2532,7 @@
+ }
+ 
+ void destroy_drm_connector(struct wlr_drm_connector *conn) {
++	drm_connector_cursor_fence_cleanup(conn);
+ 	if (conn->lease != NULL) {
+ 		wlr_drm_lease_terminate(conn->lease);
+ 	}
+--- a/backend/drm/backend.c
++++ b/backend/drm/backend.c
+@@ -249,6 +249,15 @@
+ 	drm->fd = dev->fd;
+ 	drm->name = name;
+ 
++	// Aqueous #224: cursor-plane-only commit fast path. Default on; set
++	// AQUEOUS_CURSOR_PLANE_COMMIT=0 to restore the full-frame-per-move behavior.
++	const char *cursor_plane_env = getenv("AQUEOUS_CURSOR_PLANE_COMMIT");
++	drm->cursor_plane_commit_enabled =
++		cursor_plane_env == NULL || strcmp(cursor_plane_env, "0") != 0;
++	wlr_log(WLR_INFO, "Cursor-plane-only commits: %s",
++		drm->cursor_plane_commit_enabled ? "enabled" :
++		"disabled (AQUEOUS_CURSOR_PLANE_COMMIT=0)");
++
+ 	if (parent != NULL) {
+ 		drm->parent = get_drm_backend_from_backend(parent);
+ 

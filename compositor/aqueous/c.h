@@ -21,6 +21,10 @@
 #if !defined(WLR_AQUEOUS_CURSOR_SCALE_VERSION) || WLR_AQUEOUS_CURSOR_SCALE_VERSION != 1
 #error "Aqueous requires the pinned wlroots cursor sprite scale API"
 #endif
+#include <wlr/types/wlr_output.h>
+#if !defined(WLR_AQUEOUS_CURSOR_PLANE_COMMIT_VERSION) || WLR_AQUEOUS_CURSOR_PLANE_COMMIT_VERSION != 1
+#error "Aqueous requires the pinned wlroots cursor-plane commit API"
+#endif
 #include <wlr/types/wlr_fifo_v1.h>
 #include <wlr/types/wlr_commit_timing_v1.h>
 #include <wlr/types/wlr_xdg_dialog_v1.h>
