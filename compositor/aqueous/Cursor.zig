@@ -937,6 +937,7 @@ pub fn processMotionAbsolute(cursor: *Cursor, event: *const Seat.Event.PointerMo
         .delta_y = dy,
         .unaccel_dx = dx,
         .unaccel_dy = dy,
+        .virtual = event.virtual,
     }, !cursor.hasActivePointerConstraint());
 }
 
@@ -1179,6 +1180,7 @@ fn handleTouchDown(
     const cursor: *Cursor = @fieldParentPtr("touch_down", listener);
 
     cursor.seat.handleActivity();
+    server.input_capture.noteLocalControl();
 
     var lx: f64 = undefined;
     var ly: f64 = undefined;
@@ -1287,6 +1289,7 @@ fn handleTabletToolProximity(
     const tablet: *Tablet = @fieldParentPtr("device", device);
 
     device.seat.handleActivity();
+    server.input_capture.noteLocalControl();
 
     const tool = TabletTool.get(device.seat.wlr_seat, event.tool) catch return;
 
@@ -1436,6 +1439,7 @@ fn queueMotionRelative(listener: *wl.Listener(*wlr.Pointer.event.Motion), event:
         .delta_y = event.delta_y,
         .unaccel_dx = event.unaccel_dx,
         .unaccel_dy = event.unaccel_dy,
+        .virtual = device.virtual,
     } }) catch {};
 }
 
@@ -1448,6 +1452,7 @@ fn queueMotionAbsolute(listener: *wl.Listener(*wlr.Pointer.event.MotionAbsolute)
         .time_msec = event.time_msec,
         .x = event.x,
         .y = event.y,
+        .virtual = device.virtual,
     } }) catch {};
 }
 
@@ -1462,6 +1467,7 @@ fn queueButton(listener: *wl.Listener(*wlr.Pointer.event.Button), event: *wlr.Po
         .time_msec = event.time_msec,
         .button = event.button,
         .state = event.state,
+        .virtual = if (event.device.data) |data| @as(*InputDevice, @ptrCast(@alignCast(data))).virtual else false,
     } }) catch {};
 }
 
@@ -1476,6 +1482,7 @@ fn queueAxis(listener: *wl.Listener(*wlr.Pointer.event.Axis), event: *wlr.Pointe
         .delta = event.delta * device.config.scroll_factor,
         .delta_discrete = math.lossyCast(i32, @as(f64, @floatFromInt(event.delta_discrete)) * device.config.scroll_factor),
         .delta_discrete_raw = event.delta_discrete,
+        .virtual = device.virtual,
     } }) catch {};
 }
 

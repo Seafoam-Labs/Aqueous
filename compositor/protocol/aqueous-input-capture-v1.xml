@@ -1,0 +1,299 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="aqueous_input_capture_v1">
+  <copyright>
+    SPDX-FileCopyrightText: © 2026 Seafoam Labs
+    SPDX-License-Identifier: GPL-3.0-only
+
+    Private bridge between the Aqueous compositor and the Pearl desktop
+    portal backend for org.freedesktop.impl.portal.InputCapture. This XML
+    must stay byte-identical with pearl/bindings/protocols/aqueous-input-capture-v1.xml.
+    The bridge version is independent of the public D-Bus portal version.
+    Input events never travel over this protocol; they use the EIS connection
+    whose fd is handed out by connect_eis.
+  </copyright>
+
+  <interface name="aqueous_input_capture_manager_v1" version="1">
+    <description summary="input capture bridge manager">
+      The manager is visible only to authorized local clients. Binding alone
+      grants nothing: authorize must consume a single-use capability obtained
+      from the compositor's input-capture.sock endpoint before sessions become
+      live. Sessions created before authorization are inert.
+
+      At most one session may be enabled at a time across the whole bridge.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="unbind the manager">
+        Destroy the manager resource. Live sessions keep their own resources
+        until destroyed individually.
+      </description>
+    </request>
+
+    <enum name="authorization">
+      <entry name="available" value="0"/>
+      <entry name="permission_denied" value="1"/>
+      <entry name="unsupported" value="2"/>
+    </enum>
+
+    <request name="authorize">
+      <description summary="consume a bootstrap capability">
+        The fd must be the sealed memfd capability delivered over
+        input-capture.sock for this exact process. It is consumed once.
+        The fd is always closed by the compositor, including on failure.
+      </description>
+      <arg name="capability" type="fd"/>
+    </request>
+
+    <event name="authorization">
+      <arg name="status" type="uint" enum="authorization"/>
+    </event>
+
+    <request name="get_session">
+      <description summary="create a capture session">
+        Creates an inert session until the binding is authorized. The session
+        grants no input access by itself.
+      </description>
+      <arg name="id" type="new_id" interface="aqueous_input_capture_session_v1"/>
+    </request>
+
+    <request name="list_grants">
+      <description summary="enumerate remembered grants">
+        Replies with one grant event per stored grant, then grants_done.
+        Credentials are never exported.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <event name="grant">
+      <arg name="serial" type="uint"/>
+      <arg name="grant_id" type="uint"/>
+      <arg name="app_id" type="string"/>
+      <arg name="capabilities" type="uint"/>
+      <arg name="persist_mode" type="uint"/>
+    </event>
+
+    <event name="grants_done">
+      <arg name="serial" type="uint"/>
+    </event>
+
+    <request name="revoke_grant">
+      <description summary="revoke a remembered grant">
+        Stops live sessions created from this grant and removes it from the
+        durable store. Unknown ids are ignored.
+      </description>
+      <arg name="grant_id" type="uint"/>
+    </request>
+
+    <event name="grant_revoked">
+      <arg name="grant_id" type="uint"/>
+    </event>
+  </interface>
+
+  <interface name="aqueous_input_capture_session_v1" version="1">
+    <description summary="one input capture session">
+      Session lifecycle mirrors org.freedesktop.impl.portal.InputCapture v2.
+      Serials are client-chosen per-session request identifiers echoed by
+      replies. Response codes match the portal: 0 success, 1 cancelled,
+      2 error.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="close the session">
+        Releases any active capture, tears down the EIS connection and
+        expires transient grants belonging to this session.
+      </description>
+    </request>
+
+    <enum name="response">
+      <entry name="success" value="0"/>
+      <entry name="cancelled" value="1"/>
+      <entry name="error" value="2"/>
+    </enum>
+
+    <request name="start">
+      <description summary="request approval for capture capabilities">
+        capabilities is a bitmask: 1 keyboard, 2 pointer. restore_vendor,
+        restore_version and restore_credential carry the opaque (suv)
+        restore data private part; empty vendor means no restore attempt.
+        persist_mode: 0 allow once, 1 application instance, 2 durable.
+
+        With a valid restore grant the started event follows immediately.
+        Otherwise approval_pending is emitted and the compositor waits for a
+        physical key decision: Enter allows once, R remembers when
+        persist_mode is nonzero, Escape cancels. Virtual and EI-emulated
+        input can never approve.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="app_id" type="string"/>
+      <arg name="capabilities" type="uint"/>
+      <arg name="restore_vendor" type="string"/>
+      <arg name="restore_version" type="uint"/>
+      <arg name="restore_credential" type="string"/>
+      <arg name="persist_mode" type="uint"/>
+    </request>
+
+    <request name="cancel_start">
+      <description summary="cancel a pending approval">
+        Resolves a pending approval as cancelled. No effect otherwise.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <event name="started">
+      <arg name="serial" type="uint"/>
+      <arg name="response" type="uint" enum="response"/>
+      <arg name="capabilities" type="uint"/>
+      <arg name="restore_vendor" type="string"/>
+      <arg name="restore_version" type="uint"/>
+      <arg name="restore_credential" type="string"/>
+    </event>
+
+    <event name="approval_pending">
+      <arg name="serial" type="uint"/>
+      <arg name="capabilities" type="uint"/>
+    </event>
+
+    <request name="get_zones">
+      <description summary="query the logical output layout">
+        Replies with the zones event. Zones are logical desktop-layout
+        rectangles, including negative offsets.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <event name="zones">
+      <description summary="logical zones">
+        zones is an array of 16-byte records: u32 width, u32 height,
+        i32 x, i32 y, little-endian.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="zone_set" type="uint"/>
+      <arg name="zones" type="array"/>
+    </event>
+
+    <request name="set_pointer_barriers">
+      <description summary="replace the session barrier set">
+        barriers is an array of 20-byte records: u32 barrier_id, i32 x1,
+        i32 y1, i32 x2, i32 y2, little-endian. Segments must be
+        horizontal or vertical, lie on an exposed zone edge of the given
+        zone_set and carry nonzero unique ids. Invalid barriers are reported
+        in barriers_result and not installed.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="zone_set" type="uint"/>
+      <arg name="barriers" type="array"/>
+    </request>
+
+    <event name="barriers_result">
+      <description summary="barrier validation result">
+        failed is an array of u32 barrier ids that were denied.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="failed" type="array"/>
+    </event>
+
+    <request name="enable">
+      <description summary="arm barriers">
+        Requires a prior connect_eis. Only one session may be enabled at a
+        time. Replies with the result event.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <request name="disable">
+      <description summary="disarm barriers">
+        Releases an ongoing activation first. Explicit disable does not emit
+        the unsolicited deactivated/disabled events. Replies with result.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <request name="release">
+      <description summary="release an ongoing activation">
+        activation_id must match the current activation; stale ids are
+        rejected without terminating a later activation. cursor_x/cursor_y
+        are a suggested warp destination when have_position is nonzero.
+        Replies with result.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="activation_id" type="uint"/>
+      <arg name="cursor_x" type="fixed"/>
+      <arg name="cursor_y" type="fixed"/>
+      <arg name="have_position" type="uint"/>
+    </request>
+
+    <event name="result">
+      <arg name="serial" type="uint"/>
+      <arg name="response" type="uint" enum="response"/>
+    </event>
+
+    <request name="connect_eis">
+      <description summary="obtain the EIS connection fd">
+        Creates the compositor-side EIS endpoint and replies with eis_fd.
+        May be called once per session, before enable. The same connection
+        survives release and enable/disable cycles.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <event name="eis_fd">
+      <arg name="serial" type="uint"/>
+      <arg name="connection" type="fd"/>
+    </event>
+
+    <event name="activated">
+      <description summary="capture started">
+        cursor_x/cursor_y report the unclipped motion target, which may
+        overshoot the zones. barrier_id is the triggering barrier or zero.
+        The EIS start_emulating sequence equals activation_id.
+      </description>
+      <arg name="activation_id" type="uint"/>
+      <arg name="cursor_x" type="fixed"/>
+      <arg name="cursor_y" type="fixed"/>
+      <arg name="barrier_id" type="uint"/>
+    </event>
+
+    <event name="deactivated">
+      <arg name="activation_id" type="uint"/>
+      <arg name="cursor_x" type="fixed"/>
+      <arg name="cursor_y" type="fixed"/>
+    </event>
+
+    <event name="zones_changed">
+      <description summary="the logical layout changed">
+        Carries the previous zone_set id. Barriers are invalidated; the
+        client must query zones again and re-set barriers. An ongoing
+        activation is released first.
+      </description>
+      <arg name="previous_zone_set" type="uint"/>
+    </event>
+
+    <enum name="disabled_reason">
+      <entry name="lock" value="1"/>
+      <entry name="session_inactive" value="2"/>
+      <entry name="emergency" value="3"/>
+      <entry name="outputs_changed" value="4"/>
+      <entry name="grant_revoked" value="5"/>
+      <entry name="transport" value="6"/>
+      <entry name="keymap" value="7"/>
+      <entry name="device" value="8"/>
+      <entry name="internal" value="9"/>
+    </enum>
+
+    <event name="disabled">
+      <description summary="capture is no longer possible">
+        Unsolicited suspension only; explicit disable/release never emit it.
+        An ongoing activation emits deactivated first. The client must
+        enable again after suspension.
+      </description>
+      <arg name="reason" type="uint" enum="disabled_reason"/>
+    </event>
+
+    <event name="closed">
+      <description summary="compositor-initiated teardown">
+        The session is gone (for example after grant revocation). The portal
+        must unregister the D-Bus session; no further events follow.
+      </description>
+    </event>
+  </interface>
+</protocol>

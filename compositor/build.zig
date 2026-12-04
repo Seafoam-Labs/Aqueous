@@ -117,12 +117,19 @@ pub fn build(b: *Build) !void {
     options.addOption([]const u8, "version", full_version);
     const input_activity_testing = b.option(bool, "input-activity-testing", "Compile isolated input activity fixture support (never ship)") orelse false;
     options.addOption(bool, "input_activity_testing", input_activity_testing);
+    const input_capture = b.option(bool, "input-capture", "Enable the InputCapture portal bridge (requires libeis)") orelse true;
+    options.addOption(bool, "input_capture", input_capture);
+    const input_capture_testing = b.option(bool, "input-capture-testing", "Compile isolated input capture fixture support (never ship)") orelse false;
+    options.addOption(bool, "input_capture_testing", input_capture_testing);
+    const portal_component = if (std.mem.endsWith(u8, instance_name, "-git")) "pearl-git" else "pearl";
+    options.addOption([]const u8, "input_capture_portal_unit", b.fmt("xdg-desktop-portal-{s}.service", .{portal_component}));
+    options.addOption([]const u8, "input_capture_portal_exe", b.fmt("/usr/lib/{s}/xdg-desktop-portal-pearl", .{portal_component}));
     const teardown_stall_testing = b.option(bool, "teardown-stall-testing", "Enable private teardown stall injection (tests only)") orelse false;
     options.addOption(bool, "teardown_stall_testing", teardown_stall_testing);
     // Generated from the actual build options, never supplied by a packaging caller.
     const policy = b.addWriteFiles().add("build-policy.json", b.fmt(
-        "{{\"schema\":1,\"output_retry_testing\":{},\"display_preview_acceptance\":{},\"input_activity_testing\":{}}}\n",
-        .{ output_retry_testing, display_preview_acceptance, input_activity_testing },
+        "{{\"schema\":1,\"output_retry_testing\":{},\"display_preview_acceptance\":{},\"input_activity_testing\":{},\"input_capture_testing\":{}}}\n",
+        .{ output_retry_testing, display_preview_acceptance, input_activity_testing, input_capture_testing },
     ));
     b.getInstallStep().dependOn(&b.addInstallFile(policy, "share/aqueous/build-policy.json").step);
 
@@ -148,9 +155,11 @@ pub fn build(b: *Build) !void {
     scanner.addCustomProtocol(b.path("protocol/aqueous-window-info-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/aqueous-shell-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/aqueous-input-activity-v1.xml"));
+    scanner.addCustomProtocol(b.path("protocol/aqueous-input-capture-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/aqueous-output-warming-v1.xml"));
     scanner.generate("aqueous_output_warming_manager_v1", 1);
     scanner.generate("aqueous_input_activity_manager_v1", 1);
+    scanner.generate("aqueous_input_capture_manager_v1", 1);
     scanner.addCustomProtocol(b.path("protocol/aqueous-xkb-bindings-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/aqueous-layer-shell-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/aqueous-input-management-v1.xml"));
@@ -349,6 +358,7 @@ pub fn build(b: *Build) !void {
         river.root_module.linkSystemLibrary("libpng", .{});
         river.root_module.linkSystemLibrary("pthread", .{});
         river.root_module.linkSystemLibrary("libsystemd", .{});
+        if (input_capture) river.root_module.linkSystemLibrary("libeis-1.0", .{});
         river.root_module.addCSourceFile(.{ .file = b.path("aqueous/activity_bootstrap.c"), .flags = if (input_activity_testing) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DAQUEOUS_ACTIVITY_TESTING" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
         river.root_module.addCSourceFile(.{ .file = b.path("aqueous/icon_png.c"), .flags = &.{ "-std=c11", "-O2", "-Wall", "-Wextra" } });
 
@@ -810,6 +820,7 @@ pub fn build(b: *Build) !void {
         keyboard_test.root_module.linkSystemLibrary("libpng", .{});
         keyboard_test.root_module.linkSystemLibrary("pthread", .{});
         keyboard_test.root_module.linkSystemLibrary("libsystemd", .{});
+        if (input_capture) keyboard_test.root_module.linkSystemLibrary("libeis-1.0", .{});
         keyboard_test.root_module.addCSourceFile(.{ .file = b.path("aqueous/activity_bootstrap.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
         keyboard_test.root_module.addCSourceFile(.{ .file = b.path("aqueous/bell_audio.c"), .flags = &.{ "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror" } });
         if (xwayland) {
@@ -1018,6 +1029,8 @@ pub fn build(b: *Build) !void {
         test_step.dependOn(&b.addRunArtifact(adaptive_sync_test).step);
         const activity_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/input_activity.zig"), .target = target, .optimize = optimize }) });
         test_step.dependOn(&b.addRunArtifact(activity_test).step);
+        const input_capture_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/input_capture.zig"), .target = target, .optimize = optimize }) });
+        test_step.dependOn(&b.addRunArtifact(input_capture_test).step);
         test_step.dependOn(&run_preview_policy_test.step);
         test_step.dependOn(&run_output_search_policy_test.step);
         const panel_orientation_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/panel_orientation.zig"), .target = target, .optimize = optimize }) });

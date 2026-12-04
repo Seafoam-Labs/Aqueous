@@ -74,6 +74,7 @@ sigint_source: *wl.EventSource,
 sigterm_source: *wl.EventSource,
 child_processes: @import("ChildProcesses.zig") = .{},
 input_activity: @import("InputActivityManager.zig") = .{},
+input_capture: @import("InputCaptureManager.zig") = .{},
 
 fixes: *wlr.Fixes,
 
@@ -408,6 +409,7 @@ pub fn init(
     try server.lock_manager.init();
     try server.shell_manager.init();
     try server.input_activity.init();
+    try server.input_capture.init();
     try server.shortcuts.init();
     try server.background_effect_manager.init();
 
@@ -482,7 +484,9 @@ pub fn deinit(server: *Server) void {
     server.child_processes.deinit();
     if (comptime build_options.xwayland) @import("XwaylandDecoration.zig").deinit();
     if (comptime build_options.input_activity_testing) @import("InputActivityTest.zig").finish();
+    if (comptime build_options.input_capture_testing) @import("InputCaptureTest.zig").finish();
     server.input_activity.stop();
+    server.input_capture.stop();
     server.drm_lease.stop();
     process.noteStage("ipc");
     server.ipc_server.deinit();
@@ -713,6 +717,7 @@ fn allowlist(server: *Server, global: *const wl.Global) bool {
 /// Returns true if the global is blocked for security contexts
 fn blocklist(server: *Server, global: *const wl.Global) bool {
     return global_filter.dynamicallyBlocklistedInterface(global.getInterface().name) or
+        global == server.input_capture.global or
         global == server.security_context_manager.global or
         global == server.wm.global or
         global == server.layer_shell.global or

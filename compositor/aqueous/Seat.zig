@@ -40,11 +40,13 @@ const XwaylandOverrideRedirect = @import("XwaylandOverrideRedirect.zig");
 
 const log = std.log.scoped(.input);
 
+pub const KeyboardKey = struct {
+    keyboard: *Keyboard,
+    key: wlr.Keyboard.event.Key,
+};
+
 pub const Event = union(enum) {
-    keyboard_key: struct {
-        keyboard: *Keyboard,
-        key: wlr.Keyboard.event.Key,
-    },
+    keyboard_key: KeyboardKey,
     keyboard_modifiers: struct {
         keyboard: *Keyboard,
         modifiers: wlr.Keyboard.Modifiers,
@@ -80,6 +82,7 @@ pub const Event = union(enum) {
         delta_y: f64,
         unaccel_dx: f64,
         unaccel_dy: f64,
+        virtual: bool,
     };
     pub const PointerMotionAbsolute = struct {
         mapping: wlr.Box,
@@ -87,11 +90,13 @@ pub const Event = union(enum) {
         time_msec: u32,
         x: f64,
         y: f64,
+        virtual: bool,
     };
     pub const PointerButton = struct {
         time_msec: u32,
         button: u32,
         state: wl.Pointer.ButtonState,
+        virtual: bool,
     };
     pub const PointerAxis = struct {
         time_msec: u32,
@@ -101,6 +106,7 @@ pub const Event = union(enum) {
         delta: f64,
         delta_discrete: i32,
         delta_discrete_raw: i32,
+        virtual: bool,
     };
 
     pub const PointerSwipeBegin = struct {
@@ -527,6 +533,10 @@ pub fn processEvents(seat: *Seat) void {
         assert(server.wm.state == .idle);
 
         const event = seat.event_queue.popFront() orelse break;
+
+        // Input capture intercepts at ingress dispatch, before relative-pointer
+        // broadcasts, pointer constraints, output clamping and bindings.
+        if (server.input_capture.intercept(seat, event)) continue;
 
         if (server.aqueous.interactiveDragActive()) switch (event) {
             .pointer_motion_relative, .pointer_motion_absolute => {

@@ -74,6 +74,7 @@ pub fn main(init: std.process.Init.Minimal) anyerror!void {
         .{ .name = "version", .kind = .boolean },
         .{ .name = "c", .kind = .arg },
         .{ .name = "input-activity-test-fd", .kind = .arg },
+        .{ .name = "input-capture-test-fd", .kind = .arg },
         .{ .name = "log-level", .kind = .arg },
         .{ .name = "policy", .kind = .arg },
         .{ .name = "log-scopes", .kind = .arg },
@@ -287,10 +288,16 @@ pub fn main(init: std.process.Init.Minimal) anyerror!void {
     if (server.ipc_server.path) |path| {
         if (setenv("AQUEOUS_SOCKET", path.ptr, 1) != 0) return error.SetEnvironmentFailed;
         server.input_activity.start(path);
+        server.input_capture.start(path);
     }
     if (result.flags.@"input-activity-test-fd") |value| {
         if (comptime build_options.input_activity_testing) {
             try @import("InputActivityTest.zig").start(try std.fmt.parseInt(c_int, value, 10));
+        } else return error.TestSupportDisabled;
+    }
+    if (result.flags.@"input-capture-test-fd") |value| {
+        if (comptime build_options.input_capture_testing) {
+            try @import("InputCaptureTest.zig").start(try std.fmt.parseInt(c_int, value, 10));
         } else return error.TestSupportDisabled;
     }
     // Finish every canonical startup reader before releasing the generation
@@ -502,6 +509,7 @@ const LogScope = enum {
     workspace,
     xdg,
     xwayland,
+    input_capture,
 };
 
 var log_scopes: std.EnumSet(LogScope) = .full;
