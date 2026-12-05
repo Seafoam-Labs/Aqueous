@@ -1031,12 +1031,18 @@ pub fn commitOutputState(om: *OutputManager) void {
             {
                 if (output.scene_output) |scene_output| scene_output.damage_ring.addWhole();
             }
-            if (!std.meta.eql(output.current, output.sent)) om.display_revision += 1;
+            const state_changed = !std.meta.eql(output.current, output.sent);
+            if (state_changed) om.display_revision += 1;
             output.current = output.sent;
-            output.modeset_failure = null;
-            // A successful modeset supersedes the old buffer-retry episode.
-            // Ordinary window-management cycles must not reset its backoff.
-            if (need_modeset) output.cancelRetry();
+            // A successful modeset supersedes the old buffer-retry episode and
+            // any recorded rejection. Ordinary window-management cycles —
+            // including the no-op cycle that follows a failed transaction's
+            // rollback — must not reset either, or a retained fallback would
+            // report no modeset_error (issue #225).
+            if (need_modeset) {
+                if (state_changed) output.modeset_failure = null;
+                output.cancelRetry();
+            }
             output.syncBlur(false);
             switch (output.sent.state) {
                 .enabled => {

@@ -63,6 +63,7 @@ patch_files=(
     "$here/patches/wlroots/0056-flip-fence-color-trace.patch"
     "$here/patches/wlroots/0057-cursor-sprite-scale.patch"
     "$here/patches/wlroots/0058-cursor-plane-only-commit.patch"
+    "$here/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}

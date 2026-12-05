@@ -1,0 +1,24 @@
+diff --git a/backend/drm/libliftoff.c b/backend/drm/libliftoff.c
+index 37fcdfa0..416af883 100644
+--- a/backend/drm/libliftoff.c
++++ b/backend/drm/libliftoff.c
+@@ -564,7 +564,18 @@ static bool commit(struct wlr_drm_backend *drm,
+ 		struct wlr_drm_crtc *crtc = conn->crtc;
+ 
+ #if HAVE_LIBLIFTOFF_0_5
+-		int ret = liftoff_output_apply(crtc->liftoff, req, flags, NULL);
++		// Each allocation step is a full TEST_ONLY commit. With
++		// ALLOW_MODESET the kernel revalidates link/DSC state it has not
++		// cached yet (e.g. the first HDR modeset probe after a cold boot),
++		// which can take longer than libliftoff's default 1ms allocation
++		// budget. The search then ends without a valid plane allocation
++		// and the whole probe silently fails. Give modeset allocations a
++		// generous budget; ordinary page-flips keep the default.
++		const struct liftoff_output_apply_options modeset_options = {
++			.timeout_ns = 50 * 1000 * 1000,
++		};
++		int ret = liftoff_output_apply(crtc->liftoff, req, flags,
++			state->modeset ? &modeset_options : NULL);
+ #else
+ 		int ret = liftoff_output_apply(crtc->liftoff, req, flags);
+ #endif

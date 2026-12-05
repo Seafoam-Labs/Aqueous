@@ -235,8 +235,9 @@ wlr_output: ?*wlr.Output,
 scene_output: ?*wlr.SceneOutput,
 mirror: Mirror = .{},
 /// Phase of the last modeset transaction this output participated in that the
-/// backend rejected; cleared by the next successful commit. The requested and
-/// retained configurations are written to the compositor log.
+/// backend rejected; cleared only when a later modeset successfully applies a
+/// new state for this output, so a retained fallback stays queryable. The
+/// requested and retained configurations are written to the compositor log.
 modeset_failure: ?[]const u8 = null,
 mirror_source_locked: bool = false,
 mirror_scene: ?*wlr.Scene = null,
