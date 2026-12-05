@@ -760,11 +760,74 @@ fn logTransactionFailure(comptime phase: []const u8, states: []const wlr.Backend
     }
 }
 
+/// A cold-boot DRM atomic check can reject a combined mode+HDR delta that it
+/// accepts when the two are applied separately (#225). This identifies outputs
+/// whose pending transaction both changes the mode and enables HDR.
+fn outputSplitCandidate(output: *Output) bool {
+    if (!output.sent.hdr_enabled or output.current.hdr_enabled) return false;
+    if (output.sent.state != .enabled) return false;
+    const wlr_output = output.wlr_output orelse return false;
+    switch (output.sent.mode) {
+        .standard => |mode| return mode != wlr_output.current_mode,
+        .custom => |mode| return mode.width != wlr_output.width or
+            mode.height != wlr_output.height or mode.refresh != wlr_output.refresh,
+        .none => return false,
+    }
+}
+
+fn splitEligible(states: []const wlr.Backend.OutputState) bool {
+    for (states) |state| {
+        const output: *Output = @ptrCast(@alignCast(state.output.data));
+        if (outputSplitCandidate(output)) return true;
+    }
+    return false;
+}
+
+/// Retry a rejected post-start modeset as two ordinary transactions: the
+/// requested mode in SDR first, then HDR on the newly committed link. Each phase
+/// runs the normal commit/rollback path, so if HDR is still rejected the output
+/// retains the freshly committed SDR mode (with modeset_error) rather than the
+/// old fallback. Returns true when the split was attempted and handled, so the
+/// caller must not run modesetFailed again.
+fn trySplitModeset(om: *OutputManager, states: []const wlr.Backend.OutputState) bool {
+    if (om.first_modeset or @import("DisplayPreview.zig").active()) return false;
+    if (!splitEligible(states)) return false;
+    if (states.len > OutputConfig.max_outputs) return false;
+
+    var original_hdr: [OutputConfig.max_outputs]bool = undefined;
+    for (states, 0..) |state, i| {
+        const output: *Output = @ptrCast(@alignCast(state.output.data));
+        original_hdr[i] = output.sent.hdr_enabled;
+        if (outputSplitCandidate(output)) output.sent.hdr_enabled = false;
+    }
+    log.info("output config: modeset rejected; retrying as split SDR-then-HDR transactions", .{});
+
+    const sdr_ok = om.commitOutputStateInternal(false);
+    om.committing_outputs = true;
+    if (sdr_ok) {
+        for (states, 0..) |state, i| {
+            const output: *Output = @ptrCast(@alignCast(state.output.data));
+            output.sent.hdr_enabled = original_hdr[i];
+        }
+        _ = om.commitOutputStateInternal(false);
+        om.committing_outputs = true;
+    }
+    return true;
+}
+
 pub fn commitOutputState(om: *OutputManager) void {
+    _ = om.commitOutputStateInternal(true);
+}
+
+/// Commit the requested output configuration. Returns true when it was applied
+/// (or a split SDR-then-HDR fallback handled the transaction), false when it was
+/// rolled back by modesetFailed. `allow_split` bounds the #225 fallback to one
+/// level so the inner SDR/HDR phases never split again.
+fn commitOutputStateInternal(om: *OutputManager, allow_split: bool) bool {
     // A suspended startup session cannot prove scanout. Keep the candidate and
     // let the session-active listener schedule this transaction on resume.
     if (server.selection_pending) {
-        if (server.session) |session| if (!session.active) return;
+        if (server.session) |session| if (!session.active) return false;
     }
     // Revoke before constructing any conflicting modeset/preview/mirror state.
     var warming_outputs = om.outputs.iterator(.forward);
@@ -801,7 +864,7 @@ pub fn commitOutputState(om: *OutputManager) void {
             const wlr_output = output.wlr_output orelse continue;
             if (!output.selectScene(!output.sent.mirror_of.empty())) {
                 om.modesetFailed("scene setup");
-                return;
+                return false;
             }
             switch (output.sent.state) {
                 .enabled, .disabled_soft => {
@@ -869,7 +932,7 @@ pub fn commitOutputState(om: *OutputManager) void {
         if (comptime build_options.vulkan_effects) {
             _ = server.vulkan_context.invalidateBlurRenderTargets() catch {
                 om.modesetFailed("blur invalidation");
-                return;
+                return false;
             };
         }
 
@@ -889,7 +952,7 @@ pub fn commitOutputState(om: *OutputManager) void {
                 const wlr_output = output.wlr_output orelse continue;
                 const state = states.addOne(util.gpa) catch {
                     log.err("out of memory", .{});
-                    return;
+                    return false;
                 };
 
                 state.output = wlr_output;
@@ -898,7 +961,7 @@ pub fn commitOutputState(om: *OutputManager) void {
                 if (!output.sent.applyModeset(wlr_output, &state.base, if (build_options.output_retry_testing and output.adaptive_sync_test.enabled) false else output.adaptive_sync_commit_target)) {
                     log.err("failed to prepare HDR/color state for output {s}", .{wlr_output.name});
                     om.modesetFailed("HDR/color prepare");
-                    return;
+                    return false;
                 }
             }
         }
@@ -929,8 +992,9 @@ pub fn commitOutputState(om: *OutputManager) void {
                     }
                 }
                 logTransactionFailure("prepare", states.items);
+                if (allow_split and om.trySplitModeset(states.items)) return true;
                 om.modesetFailed("prepare");
-                return;
+                return false;
             }
             for (states.items) |*state| {
                 const output: *Output = @ptrCast(@alignCast(state.output.data));
@@ -939,7 +1003,7 @@ pub fn commitOutputState(om: *OutputManager) void {
                         continue :build_group;
                     log.err("failed to render scene for {s}", .{state.output.name});
                     om.modesetFailed("scene render");
-                    return;
+                    return false;
                 }
             }
 
@@ -977,8 +1041,9 @@ pub fn commitOutputState(om: *OutputManager) void {
                     }
                 }
                 logTransactionFailure("commit", states.items);
+                if (allow_split and om.trySplitModeset(states.items)) return true;
                 om.modesetFailed("commit");
-                return;
+                return false;
             }
             break;
         }
@@ -998,7 +1063,7 @@ pub fn commitOutputState(om: *OutputManager) void {
             // This path also updates the virtual backend used by diagnostic tests.
             if (!output.commitAdaptiveSync() and @import("DisplayPreview.zig").active()) {
                 om.modesetFailed("adaptive sync");
-                return;
+                return false;
             }
         }
     }
@@ -1091,6 +1156,7 @@ pub fn commitOutputState(om: *OutputManager) void {
     @import("DisplayPreview.zig").applied();
     server.xwayland_dpi.refresh();
     server.aqueous.output_service.outputsChanged(false);
+    return true;
 }
 
 extern fn wlr_xdg_output_manager_v1_update(manager: *wlr.XdgOutputManagerV1) void;
