@@ -76,7 +76,7 @@
         ])
       );
   },
-  version ? "1.4.0",
+  version ? "1.4.1",
 }:
 
 assert lib.assertMsg (lib.versionAtLeast wayland-protocols.version "1.49")
@@ -161,6 +161,12 @@ let
       "${src}/compositor/patches/wlroots/0049-cursor-linear-gpu-copy.patch"
       "${src}/compositor/patches/wlroots/0050-drm-color-pipeline-opt-in.patch"
       "${src}/compositor/patches/wlroots/0051-drm-amd-matrix-clamp.patch"
+      "${src}/compositor/patches/wlroots/0052-scene-frame-pacing-fallback.patch"
+      "${src}/compositor/patches/wlroots/0054-fifo-barrier-output-fallback.patch"
+      "${src}/compositor/patches/wlroots/0056-flip-fence-color-trace.patch"
+      "${src}/compositor/patches/wlroots/0057-cursor-sprite-scale.patch"
+      "${src}/compositor/patches/wlroots/0058-cursor-plane-only-commit.patch"
+      "${src}/compositor/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
     ];
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending
