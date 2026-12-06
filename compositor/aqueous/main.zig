@@ -366,6 +366,8 @@ pub fn main(init: std.process.Init.Minimal) anyerror!void {
             if (mem.eql(u8, name, "DISPLAY")) continue;
             if (mem.eql(u8, name, "AQUEOUS_SOCKET")) continue;
             if (mem.eql(u8, name, "AQUEOUS_INSTANCE")) continue;
+            if (mem.eql(u8, name, "XCURSOR_THEME")) continue;
+            if (mem.eql(u8, name, "XCURSOR_SIZE")) continue;
             if (server.gpu_pin.state != .inherited and Server.GpuPin.managed(name)) continue;
             try env_list.append(util.gpa, entry);
         }
@@ -373,6 +375,12 @@ pub fn main(init: std.process.Init.Minimal) anyerror!void {
         try env_list.append(util.gpa, "AQUEOUS_INSTANCE=" ++ instance.name);
         if (ipc_env) |value| try env_list.append(util.gpa, value.ptr);
         if (display_buf) |d| try env_list.append(util.gpa, d.ptr);
+        // Export the resolved cursor theme/size so the shell and the clients it
+        // launches inherit libXcursor's env channel, matching the compositor.
+        const cursor_theme_env = try std.fmt.allocPrintSentinel(arena, "XCURSOR_THEME={s}", .{server.input_manager.cursor_config.theme()}, 0);
+        try env_list.append(util.gpa, cursor_theme_env.ptr);
+        const cursor_size_env = try std.fmt.allocPrintSentinel(arena, "XCURSOR_SIZE={d}", .{server.input_manager.cursor_config.size}, 0);
+        try env_list.append(util.gpa, cursor_size_env.ptr);
         if (server.gpu_pin.state != .inherited) {
             for (Server.GpuPin.keys, server.gpu_pin.values) |key, value| {
                 if (value) |v| {

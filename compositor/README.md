@@ -657,14 +657,20 @@ with no usable outputs it uses 96 DPI. Focus and window movement do not change
 this global setting. No additional configuration is needed. Legacy mode leaves
 application DPI settings alone to avoid scaling twice.
 
-A supervised worker publishes `Xft.dpi` and XSettings before normal session
-autostart, with a bounded startup wait. It follows committed scale changes,
-display preview/revert, primary changes and hotplug, and recovers after worker
-or XWayland restarts. An existing XSettings manager retains ownership; the
-worker reports `external` and leaves its settings alone. Unrelated X resources
-are preserved, and shutdown restores the original DPI unless another client
-has replaced it. Malformed, oversized or continued resource databases are
-reported as publication failures rather than rewritten.
+A supervised worker publishes the cursor theme and size to X11 clients in every
+Xwayland scaling mode: `Xcursor.theme`/`Xcursor.size` X resources (read by
+libXcursor) and `Gtk/CursorThemeName`/`Gtk/CursorThemeSize` XSettings (read by
+GTK 3 on X11). This makes non-game X11 clients render the same cursor as Wayland
+clients regardless of how they were launched, and it follows live cursor changes
+from `aqueousctl cursor set`. In native mode the worker additionally publishes
+`Xft.dpi` and the Gdk scaling XSettings before normal session autostart, with a
+bounded startup wait, and follows committed scale changes, display
+preview/revert, primary changes and hotplug. It recovers after worker or
+XWayland restarts. An existing XSettings manager retains ownership; the worker
+reports `external` and leaves its settings alone. Unrelated X resources are
+preserved, and shutdown restores the original managed entries unless another
+client has replaced them. Malformed, oversized or continued resource databases
+are reported as publication failures rather than rewritten.
 
 X11 application DPI is global: native mode cannot guarantee identical UI sizes
 across differently scaled monitors or in applications that ignore DPI. GTK 3

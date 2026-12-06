@@ -18,11 +18,14 @@ ready: wl.Listener(void) = .init(handleReady),
 listening: bool = false,
 status: Status = .{},
 target_dpi: u32 = policy.base_dpi,
+cursor_size: u32 = 0,
+cursor_theme_len: u32 = 0,
+cursor_theme: [256]u8 = @as([256]u8, @splat(0)),
 source: [256]u8 = undefined,
 source_len: usize = 0,
 
 pub fn init(adapter: *Adapter, xwayland: *wlr.Xwayland) void {
-    if (!build_options.xwayland or server.xwayland_scaling != .native) return;
+    if (!build_options.xwayland) return;
     adapter.timer = server.wl_server.getEventLoop().addTimer(*Adapter, tick, adapter) catch {
         adapter.status.state = .failed;
         log.warn("unable to initialize Xwayland DPI adapter", .{});
@@ -56,7 +59,17 @@ fn usable(output: *Output) bool {
 /// Primary declarations can also change without a geometry transaction, so the
 /// timer reconciles those against the same current output state.
 pub fn refresh(adapter: *Adapter) void {
-    if (!build_options.xwayland or server.xwayland_scaling != .native) return;
+    if (!build_options.xwayland) return;
+    // Cursor theme/size is published in every Xwayland scaling mode so X11
+    // clients resolve the same cursor as Wayland clients, regardless of how
+    // they were launched. Application DPI stays native-only.
+    const cfg = &server.input_manager.cursor_config;
+    const theme = cfg.theme();
+    adapter.cursor_theme_len = @intCast(theme.len);
+    @memset(adapter.cursor_theme[0..], 0);
+    @memcpy(adapter.cursor_theme[0..theme.len], theme);
+    adapter.cursor_size = cfg.size;
+    if (server.xwayland_scaling != .native) return;
     // Preview policy is staged before hardware commits. Preserve the previous
     // DPI/source until the complete output transaction has settled, including
     // rollback after a failed commit.
@@ -86,7 +99,12 @@ fn tick(adapter: *Adapter) c_int {
     adapter.refresh();
     if (adapter.worker) |worker| {
         const previous = adapter.status;
-        adapter.status = worker.tick(adapter.target_dpi);
+        adapter.status = worker.tick(.{
+            .dpi = if (server.xwayland_scaling == .native) adapter.target_dpi else 0,
+            .cursor_size = adapter.cursor_size,
+            .cursor_theme_len = adapter.cursor_theme_len,
+            .cursor_theme = adapter.cursor_theme,
+        });
         if (previous.state != adapter.status.state or previous.dpi != adapter.status.dpi) {
             switch (adapter.status.state) {
                 .applied => log.info("Xwayland application DPI={d} source={s}", .{ @as(f64, @floatFromInt(adapter.status.dpi)) / 1024, adapter.source[0..adapter.source_len] }),
