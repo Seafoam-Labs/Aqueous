@@ -8,6 +8,22 @@ pub const State = enum(u32) { starting, applied, external, failed };
 pub const Status = struct { state: State = .starting, dpi: u32 = 0, pid: std.c.pid_t = 0 };
 const Reply = extern struct { state: u32, dpi: u32 };
 
+/// Compositor -> worker request. A fixed-size struct keeps SOCK_SEQPACKET
+/// framing simple. dpi == 0 means "publish cursor only", used in legacy
+/// Xwayland scaling mode where application DPI is deliberately unmanaged.
+pub const Request = extern struct {
+    dpi: u32 = 0,
+    cursor_size: u32 = 0,
+    cursor_theme_len: u32 = 0,
+    cursor_theme: [256]u8 = @as([256]u8, @splat(0)),
+};
+
+fn sameRequest(a: Request, b: Request) bool {
+    return a.dpi == b.dpi and a.cursor_size == b.cursor_size and
+        a.cursor_theme_len == b.cursor_theme_len and
+        std.mem.eql(u8, a.cursor_theme[0..a.cursor_theme_len], b.cursor_theme[0..b.cursor_theme_len]);
+}
+
 pub fn nowMs() i64 {
     var t: c.timespec = undefined;
     _ = c.clock_gettime(c.CLOCK_MONOTONIC, &t);
@@ -32,6 +48,7 @@ pub const Supervisor = struct {
     next_send: i64 = 0,
     pending: bool = false,
     status: Status = .{},
+    sent: Request = .{},
 
     pub fn create(display: [*:0]const u8) !*Supervisor {
         const self = try allocator.create(Supervisor);
@@ -68,6 +85,7 @@ pub const Supervisor = struct {
         self.status = .{ .pid = self.pid };
         self.pending = false;
         self.next_send = 0;
+        self.sent = .{};
     }
 
     fn failed(self: *Supervisor, now: i64) void {
@@ -84,7 +102,7 @@ pub const Supervisor = struct {
         self.retry = 0;
     }
 
-    pub fn tick(self: *Supervisor, dpi: u32) Status {
+    pub fn tick(self: *Supervisor, request: Request) Status {
         const now = nowMs();
         if (self.pid > 0) {
             const result = c.waitpid(self.pid, null, c.WNOHANG);
@@ -109,10 +127,11 @@ pub const Supervisor = struct {
         }
         if (self.pending and now >= self.deadline) {
             self.failed(now);
-        } else if (!self.pending and (now >= self.next_send or (self.status.state == .applied and self.status.dpi != dpi))) {
-            if (c.send(self.fd, &dpi, @sizeOf(u32), c.MSG_DONTWAIT | c.MSG_NOSIGNAL) == @sizeOf(u32)) {
+        } else if (!self.pending and (now >= self.next_send or !sameRequest(self.sent, request))) {
+            if (c.send(self.fd, &request, @sizeOf(Request), c.MSG_DONTWAIT | c.MSG_NOSIGNAL) == @sizeOf(Request)) {
                 self.pending = true;
                 self.deadline = now + 3000;
+                self.sent = request;
             } else if (!transientError()) self.failed(now);
         }
         return self.status;
@@ -152,6 +171,9 @@ pub const Worker = struct {
     backup: c.xcb_atom_t = 0,
     last: c.xcb_atom_t = 0,
     dpi: u32 = 0,
+    cursor_size: u32 = 0,
+    cursor_theme_len: u32 = 0,
+    cursor_theme: [256]u8 = @as([256]u8, @splat(0)),
     serial: u32 = 0,
     timestamp: u32 = 0,
     owned: bool = false,
@@ -232,36 +254,74 @@ pub const Worker = struct {
         _ = c.xcb_delete_property(self.connection, self.root, self.backup);
         _ = c.xcb_delete_property(self.connection, self.root, self.last);
     }
-    fn publish(self: *Worker, dpi: u32) !void {
+    fn publish(self: *Worker, request: Request) !void {
         const current = try self.property(self.resource);
         defer allocator.free(current);
-        var buffer: [64]u8 = undefined;
-        const text = dpiText(&buffer, dpi);
-        const updated = try resources(allocator, current, text, false);
+        const theme = request.cursor_theme[0..request.cursor_theme_len];
+
+        // Managed RESOURCE_MANAGER entries: application DPI (native mode only)
+        // plus the cursor theme/size that X11 clients resolve via libXcursor.
+        var managed_buf: [512]u8 = undefined;
+        var managed_len: usize = 0;
+        if (request.dpi != 0) {
+            var dpi_buf: [64]u8 = undefined;
+            const line = dpiText(&dpi_buf, request.dpi);
+            @memcpy(managed_buf[managed_len..][0..line.len], line);
+            managed_len += line.len;
+        }
+        {
+            const prefix = "Xcursor.theme: ";
+            @memcpy(managed_buf[managed_len..][0..prefix.len], prefix);
+            managed_len += prefix.len;
+            @memcpy(managed_buf[managed_len..][0..theme.len], theme);
+            managed_len += theme.len;
+            managed_buf[managed_len] = '\n';
+            managed_len += 1;
+        }
+        {
+            var size_buf: [48]u8 = undefined;
+            const line = std.fmt.bufPrint(&size_buf, "Xcursor.size: {d}\n", .{request.cursor_size}) catch unreachable;
+            @memcpy(managed_buf[managed_len..][0..line.len], line);
+            managed_len += line.len;
+        }
+        const managed = managed_buf[0..managed_len];
+
+        const updated = try resources(allocator, current, managed, false);
         defer allocator.free(updated);
         if (updated.len > resource_limit) return error.ResourceTooLarge;
-        if (self.dpi == 0) {
+        if (self.dpi == 0 and self.cursor_theme_len == 0) {
             const saved = try resources(allocator, current, "", true);
             defer allocator.free(saved);
             try self.put(self.root, self.backup, c.XCB_ATOM_STRING, saved);
         }
-        try self.put(self.root, self.last, c.XCB_ATOM_STRING, text);
+        try self.put(self.root, self.last, c.XCB_ATOM_STRING, managed);
         try self.put(self.root, self.resource, c.XCB_ATOM_STRING, updated);
-        var data = @as([160]u8, @splat(0)); // XSettings LSBFirst
+
+        var data = @as([1024]u8, @splat(0)); // XSettings LSBFirst
         self.serial +%= 1;
         std.mem.writeInt(u32, data[4..8], self.serial, .little);
-        std.mem.writeInt(u32, data[8..12], 3, .little);
-        const integer_scale = @max(1, (dpi + base_dpi - 1) / base_dpi);
         var n: usize = 12;
-        n += setting(data[n..], "Xft/DPI", dpi, self.serial);
-        n += setting(data[n..], "Gdk/WindowScalingFactor", integer_scale, self.serial);
-        n += setting(data[n..], "Gdk/UnscaledDPI", dpi / integer_scale, self.serial);
+        var count: u32 = 0;
+        if (request.dpi != 0) {
+            const integer_scale = @max(1, (request.dpi + base_dpi - 1) / base_dpi);
+            n += setting(data[n..], "Xft/DPI", request.dpi, self.serial);
+            n += setting(data[n..], "Gdk/WindowScalingFactor", integer_scale, self.serial);
+            n += setting(data[n..], "Gdk/UnscaledDPI", request.dpi / integer_scale, self.serial);
+            count += 3;
+        }
+        n += settingString(data[n..], "Gtk/CursorThemeName", theme, self.serial);
+        n += setting(data[n..], "Gtk/CursorThemeSize", request.cursor_size, self.serial);
+        count += 2;
+        std.mem.writeInt(u32, data[8..12], count, .little);
         try self.put(self.window, self.settings, self.settings, data[0..n]);
-        self.dpi = dpi;
+
+        self.dpi = request.dpi;
+        self.cursor_size = request.cursor_size;
+        self.cursor_theme_len = request.cursor_theme_len;
+        @memset(self.cursor_theme[0..], 0);
+        @memcpy(self.cursor_theme[0..theme.len], theme);
     }
-    fn update(self: *Worker, dpi: u32) !State {
-        // Atomic with other X clients. Blocking roundtrips only run in this
-        // process and are covered by the worker watchdog.
+    fn update(self: *Worker, request: Request) !State {
         _ = c.xcb_grab_server(self.connection);
         defer {
             _ = c.xcb_ungrab_server(self.connection);
@@ -277,9 +337,12 @@ pub const Worker = struct {
             }
             self.owned = false;
             self.dpi = 0;
+            self.cursor_theme_len = 0;
+            self.cursor_size = 0;
             return .external;
         }
-        if (!self.owned) {
+        const became_owner = !self.owned;
+        if (became_owner) {
             try self.restore();
             if (self.window == 0) try self.createWindow();
             self.timestamp = try self.serverTimestamp();
@@ -288,10 +351,16 @@ pub const Worker = struct {
             if (try self.owner() != self.window) return error.X11;
             self.owned = true;
             self.dpi = 0;
+            self.cursor_theme_len = 0;
+            self.cursor_size = 0;
         }
-        const first = self.dpi == 0;
-        if (self.dpi != dpi) try self.publish(dpi);
-        if (first) {
+        const theme = request.cursor_theme[0..request.cursor_theme_len];
+        const changed = became_owner or self.dpi != request.dpi or
+            self.cursor_size != request.cursor_size or
+            self.cursor_theme_len != request.cursor_theme_len or
+            !std.mem.eql(u8, self.cursor_theme[0..self.cursor_theme_len], theme);
+        if (changed) try self.publish(request);
+        if (became_owner) {
             var event = std.mem.zeroes(c.xcb_client_message_event_t);
             event.response_type = c.XCB_CLIENT_MESSAGE;
             event.format = 32;
@@ -306,24 +375,28 @@ pub const Worker = struct {
     }
 };
 
-fn dpiLine(line: []const u8) bool {
+/// RESOURCE_MANAGER entries Aqueous manages and restores on shutdown.
+fn managedLine(line: []const u8) bool {
     const trimmed = std.mem.trimStart(u8, line, " \t");
-    if (!std.mem.startsWith(u8, trimmed, "Xft.dpi")) return false;
-    return std.mem.startsWith(u8, std.mem.trimStart(u8, trimmed[7..], " \t"), ":");
+    for ([_][]const u8{ "Xft.dpi", "Xcursor.theme", "Xcursor.size" }) |key| {
+        if (std.mem.startsWith(u8, trimmed, key) and
+            std.mem.startsWith(u8, std.mem.trimStart(u8, trimmed[key.len..], " \t"), ":")) return true;
+    }
+    return false;
 }
 
 /// Preserve unrelated resource bytes. Refuse continuation syntax rather than
 /// treating a physical line inside a multiline resource as an independent entry.
-pub fn resources(gpa: std.mem.Allocator, source: []const u8, dpi_source: []const u8, only_dpi: bool) ![]u8 {
-    if (std.mem.indexOf(u8, source, "\\\n") != null or std.mem.indexOf(u8, dpi_source, "\\\n") != null) return error.ContinuedResource;
+pub fn resources(gpa: std.mem.Allocator, source: []const u8, managed_source: []const u8, only_managed: bool) ![]u8 {
+    if (std.mem.indexOf(u8, source, "\\\n") != null or std.mem.indexOf(u8, managed_source, "\\\n") != null) return error.ContinuedResource;
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
-    for ([_][]const u8{ source, dpi_source }, 0..) |input, i| {
+    for ([_][]const u8{ source, managed_source }, 0..) |input, i| {
         var remaining = input;
         while (remaining.len > 0) {
             const n = if (std.mem.indexOfScalar(u8, remaining, '\n')) |end| end + 1 else remaining.len;
             const line = remaining[0..n];
-            if (dpiLine(line) == (i == 1 or only_dpi)) {
+            if (managedLine(line) == (i == 1 or only_managed)) {
                 if (out.items.len > 0 and out.items[out.items.len - 1] != '\n') try out.append(gpa, '\n');
                 try out.appendSlice(gpa, line);
             }
@@ -344,6 +417,22 @@ pub fn setting(data: []u8, name: []const u8, value: u32, serial: u32) usize {
     std.mem.writeInt(u32, data[4 + padded ..][0..4], serial, .little);
     std.mem.writeInt(u32, data[8 + padded ..][0..4], value, .little);
     return 12 + padded;
+}
+
+/// XSettings string setting (type 1): CARD32 value length followed by the
+/// value bytes, both the name and value padded to a 4-byte boundary.
+pub fn settingString(data: []u8, name: []const u8, value: []const u8, serial: u32) usize {
+    const padded_name = std.mem.alignForward(usize, name.len, 4);
+    const padded_value = std.mem.alignForward(usize, value.len, 4);
+    const total = 12 + padded_name + 4 + padded_value;
+    @memset(data[0..total], 0);
+    std.mem.writeInt(u16, data[0..2], 1, .little);
+    std.mem.writeInt(u16, data[2..4], @intCast(name.len), .little);
+    @memcpy(data[4..][0..name.len], name);
+    std.mem.writeInt(u32, data[4 + padded_name ..][0..4], serial, .little);
+    std.mem.writeInt(u32, data[8 + padded_name ..][0..4], @intCast(value.len), .little);
+    @memcpy(data[12 + padded_name ..][0..value.len], value);
+    return total;
 }
 
 pub fn run(display: [*:0]const u8) u8 {
@@ -372,12 +461,18 @@ pub fn run(display: [*:0]const u8) u8 {
     w.last = w.atom("_AQUEOUS_XWAYLAND_DPI_LAST") catch return 1;
     _ = c.alarm(0);
     while (true) {
-        var dpi: u32 = undefined;
-        const n = c.recv(c.STDIN_FILENO, &dpi, @sizeOf(u32), 0);
+        var request: Request = undefined;
+        const n = c.recv(c.STDIN_FILENO, &request, @sizeOf(Request), 0);
         if (n < 0 and errno() == c.EINTR) continue;
-        if (n != @sizeOf(u32) or dpi < 24 * 1024 or dpi > 1536 * 1024) break;
+        if (n != @sizeOf(Request)) break;
+        if (request.cursor_theme_len == 0 or request.cursor_theme_len > 255 or request.cursor_size == 0 or request.cursor_size > 512) break;
+        const theme = request.cursor_theme[0..request.cursor_theme_len];
+        if (std.mem.indexOfScalar(u8, theme, 0) != null or
+            std.mem.indexOfScalar(u8, theme, '\n') != null or
+            std.mem.indexOfScalar(u8, theme, '\r') != null) break;
+        if (request.dpi != 0 and (request.dpi < 24 * 1024 or request.dpi > 1536 * 1024)) break;
         _ = c.alarm(2);
-        const state = w.update(dpi) catch State.failed;
+        const state = w.update(request) catch State.failed;
         const reply: Reply = .{ .state = @backingInt(state), .dpi = if (state == .applied) w.dpi else 0 };
         _ = c.alarm(0);
         if (c.send(c.STDIN_FILENO, &reply, @sizeOf(Reply), c.MSG_NOSIGNAL) != @sizeOf(Reply)) break;

@@ -143,6 +143,11 @@ pub fn setCursorConfig(input_manager: *InputManager, theme: []const u8, size: u3
 
     input_manager.cursor_config = replacement;
 
+    // Publish the new theme/size to X11 clients through the Xwayland settings
+    // worker (Xcursor.* resources + Gtk/CursorTheme* XSettings). The worker's
+    // timer resends promptly because the request changed.
+    if (build_options.xwayland) server.xwayland_dpi.refresh();
+
     var size_buffer: [16]u8 = undefined;
     const size_z = std.mem.printSentinel(&size_buffer, "{d}", .{replacement.size}, 0) catch unreachable;
     if (setenv("XCURSOR_THEME", replacement.themeZ().ptr, 1) != 0 or
