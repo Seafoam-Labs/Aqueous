@@ -808,7 +808,7 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
             if (placement.visible) visible_handles.appendAssumeCapacity(placement.handle);
         }
         try workspace_stack.sync(util.gpa, visible_handles.items);
-        raiseFocusedPlacement(workspace_stack, requested.items, aqueous.requested_stack_focus);
+        raiseFocusedPlacement(workspace_stack, output.windows, requested.items, aqueous.requested_stack_focus);
         // New freeform presentations open above existing peers even when the
         // same transaction also raises a previously focused window.
         for (new_floats.items) |handle| {
@@ -818,7 +818,7 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
             placement.stack_order = workspace_stack.rank(placement.handle);
         }
         std.mem.sort(layout_types.Placement, requested.items, {}, stacking.lessThan);
-        try stacking.orderDialogs(util.gpa, output.windows, requested.items);
+        try stacking.orderTransients(util.gpa, output.windows, requested.items);
         for (requested.items) |*placement| {
             placement.output_scale = output.scale;
             placement.output_origin_x = output.area.x;
@@ -4397,11 +4397,14 @@ fn applyGlobalConfig(aqueous: *Aqueous) void {
     );
 }
 
-fn raiseFocusedPlacement(stack: *WorkspaceStack, placements: []const layout_types.Placement, focused: ?layout_types.Handle) void {
+fn raiseFocusedPlacement(stack: *WorkspaceStack, windows: []const layout_types.Window, placements: []const layout_types.Placement, focused: ?layout_types.Handle) void {
     const handle = focused orelse return;
     for (placements) |placement| {
         if (placement.handle != handle or placement.tiling == .tiled or !placement.visible) continue;
-        _ = stack.raise(handle);
+        // A grouped transient lifts its whole chain: raise the chain root so the
+        // grouping pass carries its dialogs above unrelated floating peers.
+        const target = stacking.raisedGroupRoot(windows, placements, handle) orelse handle;
+        _ = stack.raise(target);
         return;
     }
 }
