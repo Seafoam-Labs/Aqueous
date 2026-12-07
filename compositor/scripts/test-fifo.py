@@ -184,16 +184,18 @@ focus_follows_mouse = false
         cover = launch([work / 'client', 'aqueous.fifo-cover', names[0], '8'], 'cover')
         wait(lambda: any(e['event'] == 'presented' for e in events('cover')), 'cover did not present')
         time.sleep(.2)
+        output_seq = request(op='test_output_retry', name=names[0])['commit_seq']
         previous = max(e['frame'] for e in events() if e['event'] == 'submitted')
         client.stdin.write(b'b'); client.stdin.flush()
         wait(lambda: len([e for e in events() if e['event'] == 'discarded' and previous < e['frame'] <= previous + 8]) >= 7,
              'occluded FIFO queue did not drain while covered')
         hidden = [e for e in events() if e['event'] == 'discarded'
                   and previous < e['frame'] <= previous + 8]
-        # Seven discards cover six paced intervals. Allow timestamp/dispatch
-        # noise; exact early-release boundaries are checked by the unit fixture.
-        assert hidden[-1]['ms'] - hidden[0]['ms'] >= 140, hidden
-        record('hidden-fifo-40hz', samples=hidden)
+        # The covered surface stays on the 60 Hz output. Allow one interval
+        # of dispatch jitter when checking that its queue drained at output pace.
+        assert hidden[-1]['ms'] - hidden[0]['ms'] >= (len(hidden) - 2) * 1000 / 60, hidden
+        assert request(op='test_output_retry', name=names[0])['commit_seq'] - output_seq >= len(hidden) - 1
+        record('occluded-fifo-output-paced', samples=hidden)
         cover.stdin.write(b'q'); cover.stdin.flush(); cover.wait(timeout=3)
         wait(lambda: any(e['event'] == 'presented' and e['frame'] >= previous + 8 for e in events()),
              'uncovered FIFO surface did not resume')
@@ -211,6 +213,7 @@ focus_follows_mouse = false
 
         def hidden_burst(label):
             time.sleep(.2)
+            output_seq = request(op='test_output_retry', name=names[0])['commit_seq']
             previous = max(e['frame'] for e in events() if e['event'] == 'submitted')
             client.stdin.write(b'b'); client.stdin.flush()
             wait(lambda: len([e for e in events() if e['event'] == 'discarded'
@@ -218,7 +221,12 @@ focus_follows_mouse = false
                  f'{label}: hidden FIFO stopped making progress')
             samples = [e for e in events() if e['event'] == 'discarded'
                        and previous < e['frame'] <= previous + 8]
-            assert samples[-1]['ms'] - samples[0]['ms'] >= 140, samples
+            # A hidden view can retain an entered output. Only an unpaced
+            # output leaves the queue on the 40 Hz hidden timer.
+            intervals = len(samples) - 1
+            commits = request(op='test_output_retry', name=names[0])['commit_seq'] - output_seq
+            minimum_ms = (intervals - 1) * 1000 / 60 if commits >= intervals else intervals * 25 - 10
+            assert samples[-1]['ms'] - samples[0]['ms'] >= minimum_ms, samples
             record(label, samples=samples)
             return previous + 8
 

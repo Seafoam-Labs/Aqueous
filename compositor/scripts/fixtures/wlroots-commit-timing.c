@@ -281,14 +281,20 @@ static void test_hidden(const char *mode, struct tracked *s, struct tracked *tic
         wlr_fifo_v1_surface_changed(s->surface); assert(sync_client());
         assert(wlr_fifo_manager_v1_output_pending(fifo_server, output));
         hidden_tick(start + 2 * interval); assert(s->count == 2);
-        // With the other output suspended, disabling the remaining one hides it.
+        // A suspended but enabled output still paces its FIFO barrier.
         output->enabled = false;
         struct wlr_output_state state = {.committed = WLR_OUTPUT_STATE_ENABLED};
         struct wlr_output_event_commit event = {.state = &state};
         wl_signal_emit_mutable(&output->events.commit, &event); assert(sync_client());
+        assert(wlr_fifo_manager_v1_output_pending(fifo_server, other));
+        assert(fifo_timer_delay == 0);
+        // The hidden timer takes over when both outputs are disabled.
+        other->enabled = false;
+        wl_signal_emit_mutable(&other->events.commit, &event); assert(sync_client());
         hidden_tick(start + 3 * interval - 1); assert(s->count == 2);
         hidden_tick(start + 3 * interval); assert(s->count == 3);
         // Revealing on a 240 Hz output cancels the new hidden generation.
+        other->enabled = true;
         other->refresh = 240000;
         wl_list_for_each(entered, &s->surface->current_outputs, link) entered->WLR_PRIVATE.suspended = false;
         wlr_fifo_v1_surface_changed(s->surface); assert(sync_client());
