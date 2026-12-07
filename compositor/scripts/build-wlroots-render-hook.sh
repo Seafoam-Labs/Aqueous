@@ -69,6 +69,7 @@ patch_files=(
     "$here/patches/wlroots/0057-cursor-sprite-scale.patch"
     "$here/patches/wlroots/0058-cursor-plane-only-commit.patch"
     "$here/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
+    "$here/patches/wlroots/0060-presentation-feedback.patch"
     "$here/patches/wlroots/0061-scene-color-filter.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}

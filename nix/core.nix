@@ -169,6 +169,7 @@ let
       "${src}/compositor/patches/wlroots/0057-cursor-sprite-scale.patch"
       "${src}/compositor/patches/wlroots/0058-cursor-plane-only-commit.patch"
       "${src}/compositor/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
+      "${src}/compositor/patches/wlroots/0060-presentation-feedback.patch"
       "${src}/compositor/patches/wlroots/0061-scene-color-filter.patch"
     ];
 
