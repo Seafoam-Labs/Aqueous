@@ -70,6 +70,7 @@ patch_files=(
     "$here/patches/wlroots/0058-cursor-plane-only-commit.patch"
     "$here/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
     "$here/patches/wlroots/0060-presentation-feedback.patch"
+    "$here/patches/wlroots/0061-presentation-time-v3.patch"
     "$here/patches/wlroots/0061-scene-color-filter.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
@@ -80,8 +81,8 @@ die() { echo "FAIL: $*" >&2; exit 1; }
 for tool in cc curl meson ninja patch pkg-config python3 sha256sum tar; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
 done
-pkg-config --atleast-version=1.49 wayland-protocols ||
-    die "wayland-protocols 1.49 or newer is required"
+pkg-config --atleast-version=1.50 wayland-protocols ||
+    die "wayland-protocols 1.50 or newer is required"
 for patch_file in "${patch_files[@]}"; do
     [ -r "$patch_file" ] || die "missing wlroots patch: $patch_file"
 done

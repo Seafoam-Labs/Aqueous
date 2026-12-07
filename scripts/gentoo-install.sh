@@ -167,8 +167,8 @@ cmd_build() {
         command -v "$tool" >/dev/null 2>&1 ||
             die "$tool not found (on Gentoo: sudo $0 deps)"
     done
-    pkg-config --atleast-version=1.49 wayland-protocols ||
-        die "wayland-protocols >= 1.49 not found"
+    pkg-config --atleast-version=1.50 wayland-protocols ||
+        die "wayland-protocols >= 1.50 not found"
     zig_ok || die "zig >= $zig_required not found (on Gentoo: sudo $0 deps)"
     say "using zig $(zig version)"
 

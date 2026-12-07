@@ -12,6 +12,7 @@
 #include <libudev.h>
 #include <wlr/types/wlr_output_layer.h>
 #include <wlr/types/wlr_output_presentation.h>
+#include <wlr/types/wlr_presentation_time.h>
 #if !defined(WLR_AQUEOUS_PRESENTATION_VERSION) || WLR_AQUEOUS_PRESENTATION_VERSION != 1
 #error "Aqueous requires the pinned wlroots presentation API"
 #endif

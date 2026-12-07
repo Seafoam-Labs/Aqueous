@@ -65,7 +65,7 @@ fedora_dependencies() {
         git curl patch tar gzip xz gcc gcc-c++ clang llvm lld binutils \
         rpm-build redhat-rpm-config meson ninja-build pkgconf-pkg-config \
         scdoc glslang glslc hwdata python3 jq ripgrep desktop-file-utils \
-        'zig >= 0.17.1' 'pkgconfig(wayland-protocols) >= 1.49' \
+        'zig >= 0.17.1' 'pkgconfig(wayland-protocols) >= 1.50' \
         'pkgconfig(wayland-server)' 'pkgconfig(wayland-client)' \
         'pkgconfig(wayland-scanner)' 'pkgconfig(xkbcommon)' \
         'pkgconfig(libinput)' 'pkgconfig(libevdev)' 'pkgconfig(pixman-1)' \
@@ -98,8 +98,8 @@ fedora_tools_check() {
     version=$(zig version)
     printf '0.17.1\n%s\n' "${version%%-*}" | sort -V -C ||
         fedora_die "Zig >= 0.17.1 is required; found $version."
-    pkg-config --atleast-version=1.49 wayland-protocols ||
-        fedora_die 'wayland-protocols >= 1.49 is required. Update Fedora packages before retrying.'
+    pkg-config --atleast-version=1.50 wayland-protocols ||
+        fedora_die 'wayland-protocols >= 1.50 is required. Update Fedora packages before retrying.'
     [[ $fedora_component == core ]] && return 0
     # Fedora exposes Qt tools with a -qt6 suffix, unlike the Arch recipe.
     export QMLTESTRUNNER=${QMLTESTRUNNER:-$(command -v qmltestrunner-qt6 || true)}

@@ -45,4 +45,4 @@ with tempfile.TemporaryDirectory(prefix='aqueous-version-handlers-') as temporar
                     work / 'presentation.c', *flags, '-lwayland-client', '-o', work / 'presentation'],
                    check=True, env=env)
     subprocess.run([work / 'presentation'], check=True, env=env, timeout=15)
-    print("PASS presentation-time v1/v2: rejection, retries, overlay promotion and lifetime")
+    print("PASS presentation-time v1/v2/v3: refresh flags, frame attribution, retries, overlay promotion and lifetime")

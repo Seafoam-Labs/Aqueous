@@ -20,7 +20,7 @@ pkgbase = aqueous-git
 	makedepends = clang
 	makedepends = lld
 	makedepends = llvm
-	makedepends = wayland-protocols>=1.49
+	makedepends = wayland-protocols>=1.50
 	makedepends = pkgconf
 	makedepends = meson
 	makedepends = ninja

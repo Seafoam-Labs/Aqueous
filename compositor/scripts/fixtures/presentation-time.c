@@ -11,13 +11,16 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_scene.h>
+#include "backend/drm/drm.h"
 #include "presentation-client.h"
 
+/* Exercise real surface commits, version negotiation and feedback resources.
+ * Supply the KMS page flip result so all refresh modes can run headlessly. */
 static struct wl_display *server, *client;
 static struct wl_event_loop *loop;
 static struct wlr_output *output;
 static struct wl_compositor *compositor;
-enum { presentation_version = 2 };
+enum { presentation_version = 3 };
 static struct wp_presentation *versions[presentation_version];
 static struct wl_surface *windows[2];
 static struct wlr_buffer buffers[2];
@@ -29,6 +32,9 @@ struct test_surface {
 };
 static struct test_surface surfaces[2];
 static size_t surface_count;
+static bool unlock_child;
+static uint32_t child_seq;
+static bool child_schedules = true;
 static const uint32_t interval = 8333333;
 
 struct result {
@@ -70,7 +76,14 @@ static void global_remove(void *data, struct wl_registry *registry, uint32_t id)
 static const struct wl_registry_listener registry_listener = { global, global_remove };
 
 static void record_commit(struct wl_listener *listener, void *data) {
-	wlr_output_schedule_frame(output);
+	struct test_surface *s = wl_container_of(listener, s, commit);
+	if (s == &surfaces[0] && unlock_child) {
+		unlock_child = false;
+		wlr_surface_unlock_cached(surfaces[1].surface, child_seq);
+	}
+	if (s != &surfaces[1] || child_schedules) {
+		wlr_output_schedule_frame(output);
+	}
 }
 
 static void new_surface(struct wl_listener *listener, void *data) {
@@ -130,15 +143,22 @@ static void reject(struct wlr_output_state *state, struct wlr_buffer *buffer) {
 	assert(output->commit_seq == seq);
 }
 
-static void present(void) {
+static void present(bool async, uint32_t refresh) {
 	struct wlr_output_event_present present = {
 		.output = output, .commit_seq = output->commit_seq, .presented = true,
-		.when = { .tv_sec = 1 }, .refresh = interval,
-		.flags = WLR_OUTPUT_PRESENT_VSYNC | WLR_OUTPUT_PRESENT_HW_CLOCK |
-			WLR_OUTPUT_PRESENT_HW_COMPLETION | WLR_OUTPUT_PRESENT_ZERO_COPY,
+		.when = { .tv_sec = 1 }, .refresh = refresh,
+		.flags = drm_presentation_flags(async, output->adaptive_sync_status) | WLR_OUTPUT_PRESENT_ZERO_COPY,
 	};
 	wlr_output_send_present(output, &present);
 	roundtrip();
+}
+
+static void flip(bool vrr, bool async, uint32_t refresh) {
+	output->adaptive_sync_status = vrr ? WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED : WLR_OUTPUT_ADAPTIVE_SYNC_DISABLED;
+	wlr_presentation_surface_scanned_out_on_output(surfaces[0].surface, output);
+	wlr_presentation_surface_textured_on_output(surfaces[1].surface, output);
+	submit();
+	present(async, refresh);
 }
 
 static void check(const struct result *r, uint32_t refresh, uint32_t flags) {
@@ -184,23 +204,80 @@ int main(void) {
 	assert(surface_count == 2);
 
 	const uint32_t sync = WP_PRESENTATION_FEEDBACK_KIND_VSYNC, direct = WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY;
-	struct result r[2];
-	/* A v1 binding omits the VRR interval independently of a v2 binding
-	 * requesting feedback for the same surface commit. */
-	output->adaptive_sync_status = WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+	const uint32_t variable = WP_PRESENTATION_FEEDBACK_KIND_VARIABLE_RATE, fixed = WP_PRESENTATION_FEEDBACK_KIND_FIXED_RATE;
+	struct result r[4];
 	for (unsigned reverse = 0; reverse < 2; reverse++) {
-		for (unsigned i = 0; i < 2; i++) {
-			unsigned v = reverse ? 2 - i : i + 1;
+		for (unsigned i = 0; i < 3; i++) {
+			unsigned v = reverse ? 3 - i : i + 1;
 			request(0, v, &r[v - 1]);
 		}
+		request(1, 3, &r[3]);
 		wl_surface_commit(windows[0]);
+		wl_surface_commit(windows[1]);
 		roundtrip();
-		wlr_presentation_surface_scanned_out_on_output(surfaces[0].surface, output);
-		submit();
-		present();
+		flip(true, false, interval);
 		check(&r[0], 0, sync | direct);
 		check(&r[1], interval, sync | direct);
+		check(&r[2], interval, sync | direct | variable);
+		check(&r[3], interval, sync);
 	}
+
+	/* A compositor repaint already pending cannot be claimed by either surface. */
+	wlr_output_schedule_frame(output);
+	request(0, 3, r);
+	wl_surface_commit(windows[0]);
+	roundtrip();
+	flip(true, false, interval);
+	check(r, interval, sync | direct);
+
+	for (unsigned vrr = 0; vrr < 2; vrr++) {
+		for (unsigned async = 0; async < 2; async++) {
+			request(1, 3, r);
+			wl_surface_commit(windows[1]);
+			roundtrip();
+			flip(vrr, async, interval);
+			check(r, interval, async ? 0 : sync | (vrr ? variable : fixed));
+		}
+		request(1, 3, r);
+		wl_surface_commit(windows[1]);
+		roundtrip();
+		flip(vrr, false, 0);
+		check(r, 0, sync);
+	}
+
+	/* A cached commit becomes the driver when it is applied. Restore the
+	 * parent's attribution after applying a nested commit that schedules nothing. */
+	for (unsigned nested = 0; nested < 2; nested++) {
+		child_seq = wlr_surface_lock_pending(surfaces[1].surface);
+		request(1, 3, &r[1]);
+		wl_surface_commit(windows[1]);
+		roundtrip();
+		assert(!output->needs_frame);
+		if (nested) {
+			child_schedules = false;
+			unlock_child = true;
+			request(0, 3, r);
+			wl_surface_commit(windows[0]);
+			roundtrip();
+		} else {
+			wlr_surface_unlock_cached(surfaces[1].surface, child_seq);
+		}
+		flip(true, false, interval);
+		check(&r[1], interval, nested ? sync : sync | variable);
+		if (nested) {
+			check(r, interval, sync | direct | variable);
+		}
+	}
+
+	/* A replacement commit must not inherit the superseded commit's timing. */
+	request(0, 3, r);
+	wl_surface_commit(windows[0]);
+	request(0, 3, &r[1]);
+	wl_surface_commit(windows[0]);
+	roundtrip();
+	flip(true, false, interval);
+	assert(r[0].discarded);
+	check(&r[1], interval, sync | direct);
 
 	/* A different surface replaces a rejected scanout. Exercise both a new
 	 * buffer and a still-locked buffer reused for the replacement. */
@@ -274,10 +351,11 @@ int main(void) {
 	wlr_output_state_finish(&rejected);
 	wlr_presentation_surface_textured_on_output(surfaces[0].surface, output);
 	submit();
-	present();
-	check(r, interval, sync);
+	present(false, interval);
+	check(r, interval, sync | variable);
 
-	/* Overlay promotion is confirmed after the output is submitted. */
+	/* Overlay promotion is confirmed after KMS submission. An output repaint
+	 * scheduled in the meantime belongs to the following frame. */
 	struct wlr_scene *scene = wlr_scene_create();
 	struct wlr_scene_output *scene_output = wlr_scene_output_create(scene, output);
 	struct wlr_scene_surface *scene_surface = wlr_scene_surface_create(&scene->tree, surfaces[0].surface);
@@ -324,8 +402,8 @@ int main(void) {
 	assert(wlr_output_commit_state(output, &prepared[0]));
 	wlr_output_state_finish(&prepared[0]);
 	wlr_output_state_finish(&prepared[1]);
-	present();
-	check(r, interval, sync | direct);
+	present(false, interval);
+	check(r, interval, sync | direct | variable);
 
 	request(0, presentation_version, r);
 	wl_surface_commit(windows[0]);
@@ -339,8 +417,8 @@ int main(void) {
 	submit();
 	wlr_output_schedule_frame(output);
 	wlr_scene_output_layer_candidate_finish(&overlay, true);
-	present();
-	check(r, interval, sync | direct);
+	present(false, interval);
+	check(r, interval, sync | direct | variable);
 	/* A confirmed overlay in a batch receives the subbackend's real flip. */
 	request(0, presentation_version, r);
 	wl_surface_commit(windows[0]);
@@ -371,8 +449,8 @@ int main(void) {
 	wl_surface_destroy(windows[1]);
 	roundtrip();
 	submit();
-	present();
-	check(&r[0], interval, sync);
+	present(false, interval);
+	check(&r[0], interval, sync | variable);
 	check(&r[1], interval, sync);
 
 	/* Destroying the surface after rejection discards its feedback as soon

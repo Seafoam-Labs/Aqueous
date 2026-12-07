@@ -12,7 +12,7 @@ license=('GPL-3.0-only' 'MIT')
 # Shelly resolves shared build inputs before running any package function.
 # Keep sibling dependencies and runtime-only tools in package_*() below.
 makedepends=('patchelf' 'git' 'curl' 'patch' 'scdoc' 'jq' 'python' 'shaderc' 'clang' 'lld' 'llvm'
-             'wayland-protocols>=1.49' 'pkgconf' 'meson' 'ninja' 'glslang'
+             'wayland-protocols>=1.50' 'pkgconf' 'meson' 'ninja' 'glslang'
              'vulkan-headers' 'hwdata' 'zig=0.17.1'
              'freetype2' 'wayland' 'libxkbcommon' 'libinput' 'pixman' 'libpng' 'libdrm'
              'libevdev' 'libdecor' 'xorg-xwayland' 'pipewire' 'glib2' 'fontconfig' 'mesa'

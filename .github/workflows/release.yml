@@ -2,7 +2,7 @@ name: Release
 
 # Build Aqueous and its inspection client and attach them to a
 # GitHub Release. Runs inside an Arch Linux container so the build has
-# wayland-protocols 1.49 and the `wp_color_manager_v1` version 3 contract.
+# wayland-protocols 1.50 for presentation-time version 3.
 
 on:
   push:
@@ -61,14 +61,16 @@ jobs:
       - name: Setup Zig 0.17.1
         uses: ./.github/actions/setup-zig
 
-      - name: Verify wayland-protocols carries wp_color_manager_v1 v3
+      - name: Verify color management and presentation time protocol versions
         shell: bash
         run: |
           set -euxo pipefail
           pacman -Q wayland-protocols
-          pkg-config --atleast-version=1.49 wayland-protocols
+          pkg-config --atleast-version=1.50 wayland-protocols
           grep -E 'name="wp_color_manager_v1" version="3"' \
             /usr/share/wayland-protocols/staging/color-management/color-management-v1.xml
+          grep -E 'name="wp_presentation" version="3"' \
+            /usr/share/wayland-protocols/stable/presentation-time/presentation-time.xml
 
       - name: Verify wlroots 0.20 is installed
         shell: bash

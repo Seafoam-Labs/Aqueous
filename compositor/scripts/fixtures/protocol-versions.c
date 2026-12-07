@@ -28,11 +28,12 @@ static struct zwp_linux_dmabuf_v1 *dmabuf;
 static uint32_t version;
 static unsigned configures, decoration_configures;
 static uint32_t decoration_mode;
-static bool feedback_done, sampling_seen, failed;
+static bool feedback_done, sampling_seen, failed, presentation_v3;
 static dev_t main_device;
 
 static void global(void *data, struct wl_registry *registry, uint32_t id,
                    const char *interface, uint32_t advertised) {
+    if (!strcmp(interface, "wp_presentation")) presentation_v3 = advertised == 3;
     if (!strcmp(interface, "wl_compositor")) compositor = wl_registry_bind(registry, id, &wl_compositor_interface, 4);
     if (!strcmp(interface, "wl_shm")) shm = wl_registry_bind(registry, id, &wl_shm_interface, 1);
     if (!strcmp(interface, "wl_seat")) seat = wl_registry_bind(registry, id, &wl_seat_interface, 1);
@@ -112,7 +113,7 @@ int main(int argc, char **argv) {
     display = wl_display_connect(NULL); assert(display);
     struct wl_registry *registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &registry_listener, NULL); roundtrip();
-    assert(compositor && shm && seat && wm && decorations && text_manager && tablet_manager);
+    assert(compositor && shm && seat && wm && decorations && text_manager && tablet_manager && presentation_v3);
     if (!strcmp(argv[2], "vulkan")) assert(dmabuf);
     struct zwp_tablet_seat_v2 *tablet_seat = zwp_tablet_manager_v2_get_tablet_seat(tablet_manager, seat);
     roundtrip(); zwp_tablet_seat_v2_destroy(tablet_seat);

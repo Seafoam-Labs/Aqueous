@@ -79,8 +79,8 @@
   version ? "1.4.4",
 }:
 
-assert lib.assertMsg (lib.versionAtLeast wayland-protocols.version "1.49")
-  "Aqueous requires wayland-protocols 1.49 or newer";
+assert lib.assertMsg (lib.versionAtLeast wayland-protocols.version "1.50")
+  "Aqueous requires wayland-protocols 1.50 or newer";
 
 let
   src = aqueousSource;
@@ -170,6 +170,7 @@ let
       "${src}/compositor/patches/wlroots/0058-cursor-plane-only-commit.patch"
       "${src}/compositor/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
       "${src}/compositor/patches/wlroots/0060-presentation-feedback.patch"
+      "${src}/compositor/patches/wlroots/0061-presentation-time-v3.patch"
       "${src}/compositor/patches/wlroots/0061-scene-color-filter.patch"
     ];
 
