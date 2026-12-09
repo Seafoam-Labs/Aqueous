@@ -10,9 +10,10 @@
 # Env:
 #   PEARL_DIR            Pearl source repository (default: ../pearl next to
 #                        this repo). Must contain build.zig.
-#   LIBPEARL_DIR         libpearl checkout providing the libpearl, pearl-themes
-#                        and libpearl-i18n path dependencies (default:
-#                        ../libpearl next to the Pearl repository).
+#   LIBPEARL_DIR         libpearl checkout providing the libpearl module (which
+#                        now includes the pearl-themes engine) and the
+#                        libpearl-i18n module (default: ../libpearl next to the
+#                        Pearl repository).
 #   PEARL_OPTIMIZE       Zig optimize mode for the Pearl build (default: safe).
 #   AQUEOUS_PEARL_CMD    Override the shell command entirely; skips the Pearl
 #                        build (same contract as launch_aqueous.sh).
@@ -35,9 +36,8 @@ if [ -z "${AQUEOUS_PEARL_CMD:-}" ]; then
     [ -f "$PEARL_DIR/build.zig" ] || fail "Pearl sources not found at $PEARL_DIR. Set PEARL_DIR to the Pearl repository."
     PEARL_DIR="$(cd "$PEARL_DIR" && pwd)"
     LIBPEARL_DIR="${LIBPEARL_DIR:-$PEARL_DIR/../libpearl}"
-    [ -f "$LIBPEARL_DIR/build.zig" ] && [ -f "$LIBPEARL_DIR/themes/build.zig" ] &&
-        [ -f "$LIBPEARL_DIR/i18n/build.zig" ] ||
-        fail "libpearl checkout not found at $LIBPEARL_DIR (libpearl + themes + i18n packages). Set LIBPEARL_DIR."
+    [ -f "$LIBPEARL_DIR/build.zig" ] && [ -f "$LIBPEARL_DIR/i18n/build.zig" ] ||
+        fail "libpearl checkout not found at $LIBPEARL_DIR (libpearl + i18n packages). Set LIBPEARL_DIR."
     LIBPEARL_DIR="$(cd "$LIBPEARL_DIR" && pwd)"
     PEARL_BIN="$PEARL_DIR/zig-out/bin/pearl"
     command -v zig >/dev/null 2>&1 || fail 'zig not found in PATH. Install zig >= 0.17.1 to build Pearl.'
