@@ -42,6 +42,9 @@ new_output: wl.Listener(*wlr.Output) = .init(handleNewOutput),
 session: ?*wlr.Session = null,
 session_active: wl.Listener(void) = .init(handleSessionActive),
 session_destroy: wl.Listener(*wlr.Session) = .init(handleSessionDestroy),
+/// Last session-active state, so a false->true transition (resume) can trigger
+/// a renderer refresh.
+session_was_active: bool = true,
 
 output_layout: *wlr.OutputLayout,
 
@@ -82,6 +85,7 @@ pub fn init(om: *OutputManager) !void {
 
     om.outputs.init();
     om.session = server.session;
+    om.session_was_active = if (om.session) |session| session.active else true;
     om.warming.active(if (om.session) |session| session.active else true);
     if (om.session) |session| {
         session.events.active.add(&om.session_active);
@@ -109,10 +113,17 @@ pub fn deinit(om: *OutputManager) void {
 
 fn handleSessionActive(listener: *wl.Listener(void)) void {
     const om: *OutputManager = @fieldParentPtr("session_active", listener);
-    om.warming.active(if (om.session) |session| session.active else false);
+    const active = if (om.session) |session| session.active else false;
+    const resumed = active and !om.session_was_active;
+    om.session_was_active = active;
+    om.warming.active(active);
     var outputs = om.outputs.iterator(.forward);
     while (outputs.next()) |output| output.adaptive_sync_policy.reset();
     server.wm.dirtyWindowing();
+    // wlroots re-creates outputs on resume, but the persistent Vulkan renderer
+    // can be stale after suspend without a device-loss event, leaving the fresh
+    // render black. Refresh it (non-fatal, capability-gated inside Server).
+    if (resumed) server.requestResumeRendererRecovery();
 }
 
 fn handleSessionDestroy(listener: *wl.Listener(*wlr.Session), _: *wlr.Session) void {

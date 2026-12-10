@@ -85,6 +85,11 @@ allocator: *wlr.Allocator,
 vulkan_context: if (build_options.vulkan_effects) VulkanContext else void,
 effect_metadata: if (build_options.vulkan_effects) EffectMetadata else void,
 gpu_reset_recover: ?*wl.EventSource = null,
+/// Resume-triggered renderer refresh is non-fatal: a failed refresh keeps the
+/// session alive and retries, unlike device-loss recovery which terminates.
+recover_nonfatal: bool = false,
+resume_recover_attempts: u8 = 0,
+resume_recover_timer: ?*wl.EventSource = null,
 fatal_error: ?anyerror = null,
 selection_attempt: usize,
 selection_pending: bool = true,
@@ -493,6 +498,10 @@ pub fn deinit(server: *Server) void {
         idle.remove();
         server.gpu_reset_recover = null;
     }
+    if (server.resume_recover_timer) |timer| {
+        timer.remove();
+        server.resume_recover_timer = null;
+    }
     server.renderer_lost.link.remove();
     server.new_xdg_toplevel.link.remove();
     server.system_bell.deinit();
@@ -768,7 +777,45 @@ fn scheduleRendererRecoveryIdle(server: *Server) void {
 pub fn requestRendererRecovery(server: *Server, reason: []const u8) void {
     if (!server.canRecoverVulkanRenderer()) return;
     log.warn("requesting renderer recovery ({s}), scheduling recovery", .{reason});
+    server.recover_nonfatal = false;
     server.scheduleRendererRecoveryIdle();
+}
+
+/// Refresh the Vulkan renderer after a session resume. wlroots re-creates the
+/// outputs on resume, but the persistent Vulkan device/effects state can be
+/// stale after suspend (notably NVIDIA) without emitting device loss, leaving
+/// the fresh render black. Recreate the renderer like device-loss recovery, but
+/// non-fatally: a failure keeps the session alive and retries. Applies to every
+/// driver; stale-on-resume is not NVIDIA-specific.
+pub fn requestResumeRendererRecovery(server: *Server) void {
+    if (!server.canRecoverVulkanRenderer()) return;
+    log.info("session resume: refreshing Vulkan renderer", .{});
+    server.recover_nonfatal = true;
+    server.resume_recover_attempts = 0;
+    server.scheduleRendererRecoveryIdle();
+}
+
+fn scheduleResumeRecoverRetry(server: *Server) void {
+    const event_loop = server.wl_server.getEventLoop();
+    if (server.resume_recover_timer == null) {
+        server.resume_recover_timer = event_loop.addTimer(*Server, resumeRecoverRetry, server) catch {
+            log.err("cannot schedule resume renderer retry; keeping session alive", .{});
+            server.recover_nonfatal = false;
+            return;
+        };
+    }
+    server.resume_recover_timer.?.timerUpdate(250) catch {
+        server.recover_nonfatal = false;
+    };
+}
+
+fn resumeRecoverRetry(server: *Server) c_int {
+    if (server.canRecoverVulkanRenderer()) {
+        server.scheduleRendererRecoveryIdle();
+    } else {
+        server.recover_nonfatal = false;
+    }
+    return 0;
 }
 
 pub fn checkFdPressure(server: *Server, now_ms: u64) void {
@@ -812,10 +859,28 @@ fn handleRendererLost(listener: *wl.Listener(void)) void {
 fn gpuResetRecoverIdle(server: *Server) void {
     server.gpu_reset_recover = null;
     server.gpuResetRecover() catch |err| {
+        // A resume-triggered refresh is non-fatal. Any error returned here is
+        // pre-swap (renderer recreation or capability renegotiation), so the
+        // old renderer is still intact and the session can keep running while
+        // we retry. Post-swap failures inside gpuResetRecover still terminate.
+        if (server.recover_nonfatal) {
+            server.resume_recover_attempts += 1;
+            if (server.resume_recover_attempts < 5) {
+                log.warn("resume renderer refresh failed ({s}); retry {d}/5", .{ @errorName(err), server.resume_recover_attempts });
+                server.scheduleResumeRecoverRetry();
+            } else {
+                log.err("resume renderer refresh failed ({s}); keeping session alive", .{@errorName(err)});
+                server.recover_nonfatal = false;
+                server.resume_recover_attempts = 0;
+            }
+            return;
+        }
         log.err("failed to recover rendering after GPU reset: {s}", .{@errorName(err)});
         server.fatal_error = error.VulkanRecoveryFailed;
         server.wl_server.terminate();
     };
+    server.recover_nonfatal = false;
+    server.resume_recover_attempts = 0;
 }
 
 fn gpuResetRecover(server: *Server) !void {
