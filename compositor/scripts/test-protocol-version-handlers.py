@@ -25,7 +25,8 @@ with tempfile.TemporaryDirectory(prefix='aqueous-version-handlers-') as temporar
             subprocess.run(['wayland-scanner', mode, protocols / xml,
                             work / f'{name}-protocol.{suffix}'], check=True)
         (work / 'version-source.h').write_text((source / 'types' / f'{implementation}.c').read_text())
-        extra = [str(source / 'util/shm.c')] if name == 'linux-dmabuf-v1' else []
+        extra = [str(source / 'util/shm.c'), str(source / 'render/drm_format_set.c')] \
+            if name == 'linux-dmabuf-v1' else []
         subprocess.run(['cc', '-std=c11', '-D_GNU_SOURCE', '-DWLR_USE_UNSTABLE', '-DWLR_PRIVATE=',
                         '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
                         '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',

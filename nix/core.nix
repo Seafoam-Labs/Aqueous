@@ -170,6 +170,7 @@ let
       "${src}/compositor/patches/wlroots/0058-cursor-plane-only-commit.patch"
       "${src}/compositor/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
       "${src}/compositor/patches/wlroots/0061-scene-color-filter.patch"
+      "${src}/compositor/patches/wlroots/0062-dmabuf-v6-feedback.patch"
     ];
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending

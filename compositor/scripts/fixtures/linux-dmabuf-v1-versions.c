@@ -4,11 +4,152 @@
 #include <sys/socket.h>
 #include "version-source.h"
 
+static unsigned main_device_events;
+static int renderer_fd, output_fd;
+static dev_t render_node, card_node, other_node;
+static drmDevice renderer_gpu, other_gpu;
+static struct wlr_drm_format_set renderer_formats, plane_formats;
+
+int wlr_renderer_get_drm_fd(struct wlr_renderer *renderer) {
+    return renderer_fd;
+}
+
+const struct wlr_drm_format_set *wlr_renderer_get_texture_formats(
+        struct wlr_renderer *renderer, uint32_t caps) {
+    return &renderer_formats;
+}
+
+int wlr_backend_get_drm_fd(struct wlr_backend *backend) {
+    return output_fd;
+}
+
+bool wlr_backend_is_drm(struct wlr_backend *backend) {
+    return true;
+}
+
+struct wlr_backend *wlr_drm_backend_get_parent(struct wlr_backend *backend) {
+    return NULL;
+}
+
+const struct wlr_drm_format_set *wlr_output_get_primary_formats(
+        struct wlr_output *output, uint32_t caps) {
+    return &plane_formats;
+}
+
+// Model two DRM nodes on the rendering GPU and a second GPU.
+int drmGetDeviceFromDevId(dev_t id, uint32_t flags, drmDevicePtr *device) {
+    *device = NULL;
+    if (id == render_node || id == card_node) {
+        *device = &renderer_gpu;
+    } else if (id == other_node) {
+        *device = &other_gpu;
+    }
+    return *device ? 0 : -1;
+}
+
+int drmDevicesEqual(drmDevicePtr first, drmDevicePtr second) {
+    return first == second;
+}
+
+void drmFreeDevice(drmDevicePtr *device) {
+    *device = NULL;
+}
+
+static void check_scanout_feedback(
+        const struct wlr_linux_dmabuf_feedback_v1_init_options *options,
+        dev_t target_device, bool same_gpu) {
+    struct wlr_linux_dmabuf_feedback_v1 feedback;
+    assert(wlr_linux_dmabuf_feedback_v1_init_with_options(&feedback, options));
+    assert(feedback.tranches.size == 2 * sizeof(struct wlr_linux_dmabuf_feedback_v1_tranche));
+    struct wlr_linux_dmabuf_feedback_v1_tranche *tranches = feedback.tranches.data;
+    uint32_t flags = ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT;
+    if (same_gpu) {
+        flags |= ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SAMPLING;
+    }
+    assert(tranches[0].target_device == target_device);
+    assert(tranches[0].flags == flags);
+    assert(wlr_drm_format_set_has(&tranches[0].formats, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR));
+    assert(!wlr_drm_format_set_has(&tranches[0].formats, DRM_FORMAT_XRGB8888, 1234));
+    assert(tranches[1].target_device == render_node);
+    assert(tranches[1].flags == ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SAMPLING);
+    assert(wlr_drm_format_set_has(&tranches[1].formats, DRM_FORMAT_XRGB8888, 1234));
+    wlr_linux_dmabuf_feedback_v1_finish(&feedback);
+}
+
+static void test_main_device(struct wl_display *display, struct wlr_renderer *renderer) {
+    struct wlr_linux_dmabuf_feedback_v1_init_options options = {.main_renderer = renderer};
+    struct wlr_linux_dmabuf_feedback_v1 feedback;
+    assert(wlr_linux_dmabuf_feedback_v1_init_with_options(&feedback, &options));
+    struct wlr_linux_dmabuf_feedback_v1_compiled *compiled = feedback_compile(&feedback);
+    assert(compiled);
+    for (int version = 4; version <= 6; version++) {
+        int sockets[2];
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+        struct wl_client *client = wl_client_create(display, sockets[0]);
+        assert(client);
+        struct wl_resource *resource = wl_resource_create(client, &zwp_linux_dmabuf_feedback_v1_interface, version, 2);
+        assert(resource);
+        main_device_events = 0;
+        feedback_send(compiled, resource);
+        assert(main_device_events == (unsigned)(version < 6));
+        wl_client_destroy(client);
+        close(sockets[1]);
+    }
+    compiled_feedback_destroy(compiled);
+    wlr_linux_dmabuf_feedback_v1_finish(&feedback);
+}
+
+static void test_scanout_feedback(struct wl_display *display) {
+    renderer_fd = open("/dev/null", O_RDONLY);
+    int card_fd = open("/dev/zero", O_RDONLY);
+    int other_fd = open("/dev/full", O_RDONLY);
+    assert(renderer_fd >= 0 && card_fd >= 0 && other_fd >= 0);
+    assert(devid_from_fd(renderer_fd, &render_node));
+    assert(devid_from_fd(card_fd, &card_node));
+    assert(devid_from_fd(other_fd, &other_node));
+    assert(wlr_drm_format_set_add(&renderer_formats, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR));
+    assert(wlr_drm_format_set_add(&renderer_formats, DRM_FORMAT_XRGB8888, 1234));
+    assert(wlr_drm_format_set_add(&plane_formats, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR));
+
+    struct wlr_renderer renderer = {0};
+    struct wlr_backend backend = {0};
+    struct wlr_output output = {.backend = &backend};
+    struct wlr_linux_dmabuf_feedback_v1_init_options options = {
+        .main_renderer = &renderer,
+        .scanout_primary_output = &output,
+    };
+    dev_t devices[] = {render_node, card_node, other_node};
+    int fds[] = {renderer_fd, card_fd, other_fd};
+    for (size_t i = 0; i < 3; i++) {
+        output_fd = fds[i];
+        check_scanout_feedback(&options, devices[i], i < 2);
+    }
+
+    struct wlr_output_layer_feedback_event event = {.formats = &plane_formats};
+    options.scanout_primary_output = NULL;
+    options.output_layer_feedback_event = &event;
+    for (size_t i = 0; i < 3; i++) {
+        event.target_device = devices[i];
+        check_scanout_feedback(&options, devices[i], i < 2);
+    }
+    event.target_device = 0;
+    check_scanout_feedback(&options, 0, false);
+
+    test_main_device(display, &renderer);
+
+    wlr_drm_format_set_finish(&renderer_formats);
+    wlr_drm_format_set_finish(&plane_formats);
+    close(renderer_fd);
+    close(card_fd);
+    close(other_fd);
+}
+
 static uint32_t last_flags, last_error;
 static unsigned errors;
 static void protocol_log(void *data, enum wl_protocol_logger_type type,
         const struct wl_protocol_logger_message *message) {
     if (type != WL_PROTOCOL_LOGGER_EVENT) return;
+    if (!strcmp(message->message->name, "main_device")) main_device_events++;
     if (!strcmp(message->message->name, "tranche_flags")) last_flags = message->arguments[0].u;
     if (!strcmp(message->message->name, "error")) { last_error = message->arguments[1].u; errors++; }
 }
@@ -16,6 +157,7 @@ static void protocol_log(void *data, enum wl_protocol_logger_type type,
 int main(void) {
     struct wl_display *display = wl_display_create(); assert(display);
     struct wl_protocol_logger *logger = wl_display_add_protocol_logger(display, protocol_log, NULL);
+    test_scanout_feedback(display);
     for (int version = 4; version <= 6; version++) {
         int sockets[2]; assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
         struct wl_client *client = wl_client_create(display, sockets[0]); assert(client);
@@ -59,5 +201,5 @@ int main(void) {
         wl_client_destroy(client); close(sockets[1]);
     }
     wl_protocol_logger_destroy(logger); wl_display_destroy(display);
-    puts("PASS DMA-BUF v4/v5/v6: feedback flags, sampling selection, invalid device sizes and used params");
+    puts("PASS DMA-BUF v4/v5/v6: scanout and sampling feedback, main_device version, sampling selection and params errors");
 }

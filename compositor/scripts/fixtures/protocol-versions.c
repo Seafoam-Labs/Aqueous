@@ -28,8 +28,8 @@ static struct zwp_linux_dmabuf_v1 *dmabuf;
 static uint32_t version;
 static unsigned configures, decoration_configures;
 static uint32_t decoration_mode;
-static bool feedback_done, sampling_seen, failed;
-static dev_t main_device;
+static bool feedback_done, main_device_seen, sampling_seen, failed;
+static dev_t tranche_device, sampling_device;
 
 static void global(void *data, struct wl_registry *registry, uint32_t id,
                    const char *interface, uint32_t advertised) {
@@ -67,15 +67,22 @@ static const struct zxdg_toplevel_decoration_v1_listener decoration_listener = {
 static void done(void *data, struct zwp_linux_dmabuf_feedback_v1 *object) { feedback_done = true; }
 static void table(void *data, struct zwp_linux_dmabuf_feedback_v1 *object, int32_t fd, uint32_t size) { close(fd); }
 static void device(void *data, struct zwp_linux_dmabuf_feedback_v1 *object, struct wl_array *array) {
-    assert(array->size == sizeof(main_device)); memcpy(&main_device, array->data, sizeof(main_device));
+    assert(version == 1 && array->size == sizeof(dev_t));
+    main_device_seen = true;
 }
 static void tranche_done(void *data, struct zwp_linux_dmabuf_feedback_v1 *object) {}
-static void target(void *data, struct zwp_linux_dmabuf_feedback_v1 *object, struct wl_array *array) {}
+static void target(void *data, struct zwp_linux_dmabuf_feedback_v1 *object, struct wl_array *array) {
+    assert(array->size == sizeof(tranche_device));
+    memcpy(&tranche_device, array->data, sizeof(tranche_device));
+}
 static void formats(void *data, struct zwp_linux_dmabuf_feedback_v1 *object, struct wl_array *array) {}
 static void flags(void *data, struct zwp_linux_dmabuf_feedback_v1 *object, uint32_t value) {
     if (version == 2) assert(value != 0);
     else assert(!(value & ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SAMPLING));
-    sampling_seen |= (value & ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SAMPLING) != 0;
+    if (!sampling_seen && (value & ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SAMPLING)) {
+        sampling_device = tranche_device;
+        sampling_seen = true;
+    }
 }
 static const struct zwp_linux_dmabuf_feedback_v1_listener feedback_listener = {
     done, table, device, tranche_done, target, formats, flags,
@@ -135,12 +142,12 @@ int main(int argc, char **argv) {
     if (dmabuf) {
         struct zwp_linux_dmabuf_feedback_v1 *feedback = zwp_linux_dmabuf_v1_get_default_feedback(dmabuf);
         zwp_linux_dmabuf_feedback_v1_add_listener(feedback, &feedback_listener, NULL); roundtrip();
-        assert(feedback_done && (version == 1 || sampling_seen));
+        assert(feedback_done && (version == 1 ? main_device_seen : !main_device_seen && sampling_seen));
         zwp_linux_dmabuf_feedback_v1_destroy(feedback);
         if (version == 2) {
             struct zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params(dmabuf);
             zwp_linux_buffer_params_v1_add_listener(params, &params_listener, NULL);
-            struct wl_array array = {.size = sizeof(main_device), .data = &main_device};
+            struct wl_array array = {.size = sizeof(sampling_device), .data = &sampling_device};
             if (!strcmp(argv[1], "invalid-device")) {
                 array.size--;
                 zwp_linux_buffer_params_v1_set_sampling_device(params, &array);
