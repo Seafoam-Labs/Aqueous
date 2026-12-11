@@ -30,6 +30,7 @@ const panel_orientation = @import("panel_orientation.zig");
 const visual_state = @import("visual_state.zig");
 pub const hdr = @import("output_hdr.zig");
 const auto_hdr = @import("auto_hdr.zig");
+const color_filter = @import("color_filter.zig");
 const Scene = @import("Scene.zig");
 
 const fx = @import("fx.zig");
@@ -106,6 +107,12 @@ pub const State = struct {
     auto_hdr: bool,
     /// Auto HDR expansion strength, 0..1.
     auto_hdr_boost: f64,
+    /// Resolved colorblind daltonization filter for this output (per-output
+    /// override or the global [accessibility] default). Applied to the scene
+    /// output as an appearance-only change; see Output.applyColorFilter.
+    color_filter: color_filter.Mode = .off,
+    /// Filter strength 0..1 (0 = identity, 1 = full correction).
+    color_filter_strength: f64 = 1,
     position_source: PositionSource,
 
     pub fn fromHeadState(state: *const wlr.OutputHeadV1.State) State {
@@ -233,6 +240,11 @@ display_instance: u64 = 0,
 shell_id: u64 = 0,
 wlr_output: ?*wlr.Output,
 scene_output: ?*wlr.SceneOutput,
+/// Persistent per-output colorblind filter overrides from outputs.toml. When
+/// null, the global [accessibility] default applies. Kept outside State so a
+/// global config change re-resolves without losing per-output intent.
+color_filter_override: ?color_filter.Mode = null,
+color_filter_strength_override: ?f64 = null,
 mirror: Mirror = .{},
 /// Phase of the last modeset transaction this output participated in that the
 /// backend rejected; cleared only when a later modeset successfully applies a
@@ -420,6 +432,36 @@ pub fn damageBlurAppearance(output: *Output) void {
     if (comptime !fx.blur_available) return;
     const scene_output = output.scene_output orelse return;
     scene_output.damage_ring.addWhole();
+}
+
+/// Stage the resolved colorblind filter (per-output override or global default)
+/// for the next commit. Does not touch the scene output directly; the commit
+/// path applies appearance-only changes via applyColorFilter.
+pub fn resolveColorFilter(output: *Output) void {
+    const global = server.wm.color_filter;
+    output.scheduled.color_filter = output.color_filter_override orelse global.mode;
+    output.scheduled.color_filter_strength = output.color_filter_strength_override orelse global.strength;
+}
+
+/// Apply the committed colorblind filter to the scene output. The wlroots
+/// setter damages the whole output and schedules a frame only when the matrix
+/// actually changes, so calling it on every commit is cheap.
+pub fn applyColorFilter(output: *Output) void {
+    const scene_output = output.scene_output orelse return;
+    if (output.sent.color_filter == .off) {
+        c.wlr_scene_output_set_color_filter(@ptrCast(scene_output), null);
+    } else {
+        const matrix = color_filter.matrix(output.sent.color_filter, @floatCast(output.sent.color_filter_strength));
+        c.wlr_scene_output_set_color_filter(@ptrCast(scene_output), &matrix);
+    }
+}
+
+/// Whether the hardware color pipeline can carry the colorblind filter on this
+/// output. When false, the filter still applies via renderer composition (at
+/// composition cost). This is a capability hint, not a per-frame guarantee.
+pub fn colorFilterHwCapable(wlr_output: *wlr.Output) bool {
+    if (!wlr_output.isDrm()) return false;
+    return c.wlr_drm_output_supports_color_pipeline(@ptrCast(wlr_output));
 }
 
 fn destroyBlur(output: *Output) void {
@@ -640,6 +682,9 @@ pub fn create(wlr_output: *wlr.Output) !void {
     output.overlay_state.trace_budget = overlayTraceBudget();
     wlr_output.data = output;
     output.installSceneHooks();
+    // Stage the policy-resolved colorblind filter so the first commit applies
+    // it (hotplug picks up the global default or a per-output override).
+    output.resolveColorFilter();
 
     server.om.outputs.append(output);
     output.link_sent.init();

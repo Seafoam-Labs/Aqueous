@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="aqueous_pinboard_v1">
+  <copyright>SPDX-FileCopyrightText: © 2026 Seafoam Labs
+SPDX-License-Identifier: MIT</copyright>
+  <description summary="A pinned cross-workspace window overlay">
+    The pinboard is a hideable overlay holding exactly one pinned window.
+
+    A pinned window leaves normal workspace layout. Its home workspace (the
+    workspace it belonged to when pinned) is remembered for reporting and for
+    unpinning, but the window is no longer arranged, framed or scrolled with
+    that workspace. While the overlay is shown for a seat, the compositor
+    renders the pinned window above the content of the seat's focused output,
+    on top of the workspace shown there, and gives it keyboard focus for that
+    seat. While the overlay is hidden, the window is not rendered anywhere and
+    takes no part in pointer interaction. This makes a single window - a
+    terminal, notes or a music player - reachable on every workspace with one
+    key press, and invisible otherwise.
+
+    The pin slot is session-global: at most one window is pinned at a time.
+    Pinning while a window is already pinned atomically unpins the previous
+    window first (reason replaced). Unpinning returns the window to its home
+    workspace layout at its remembered geometry; the active workspace does not
+    change.
+
+    Visibility is per-seat, like keyboard focus. Seats are independent: one
+    seat may show the overlay while another keeps it hidden. A seat without a
+    focused output can hold shown state; the window is rendered once the seat
+    gains a focused output.
+
+    When the overlay is shown for a seat, keyboard focus moves to the pinned
+    window for that seat. When the overlay is hidden for a seat, keyboard
+    focus returns to the window the seat focused before the pinned window, or,
+    if that window is gone, per compositor focus policy.
+
+    The server may animate showing and hiding. Clients must not assume a
+    change is visible at any particular frame; state events describe
+    committed state, not animation frames. Pin and visibility changes are
+    applied atomically in the server's next rendering transaction.
+
+    This global is advertised only to privileged same-session shell clients,
+    matching the policy of the aqueous_shell_v1 globals. Pin targets are
+    ext_foreign_toplevel_handle_v1 objects belonging to the requesting
+    client; a client can only pin windows that ext_foreign_toplevel_list_v1
+    exposed to it.
+
+    The key words "must", "must not", "required", "shall", "shall not",
+    "should", "should not", "recommended", "may", and "optional" in this
+    document are to be interpreted as described in IETF RFC 2119.
+  </description>
+
+  <interface name="aqueous_pinboard_manager_v1" version="1">
+    <description summary="pinboard global control interface">
+      The global interface for reading and changing the session pin slot.
+      Visibility is controlled per seat through aqueous_pinboard_seat_v1
+      objects created with get_pinboard_seat.
+
+      Immediately after binding, if a window is currently pinned, the server
+      sends the pinned event; otherwise the server sends nothing until state
+      changes.
+    </description>
+
+    <enum name="error">
+      <entry name="object_already_created" value="0"
+        summary="get_pinboard_seat was called twice for the same seat"/>
+      <entry name="invalid_seat" value="1"
+        summary="the seat argument is not a bound wl_seat"/>
+    </enum>
+
+    <enum name="unpin_reason">
+      <entry name="requested" value="0"
+        summary="a client sent unpin"/>
+      <entry name="replaced" value="1"
+        summary="another window was pinned"/>
+      <entry name="window_closed" value="2"
+        summary="the pinned window was destroyed"/>
+      <entry name="policy" value="3"
+        summary="compositor policy, e.g. configuration reload"/>
+    </enum>
+
+    <enum name="pin_reject_reason">
+      <entry name="no_window" value="0"
+        summary="the handle does not refer to a mapped window"/>
+      <entry name="unmanaged" value="1"
+        summary="the window has no managed role (e.g. unmanaged XWayland)"/>
+      <entry name="locked" value="2"
+        summary="the session is locked"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager object">
+        This request indicates that the client will no longer use the manager
+        object and that it may be safely destroyed. Destroying the manager
+        does not unpin the pinned window.
+      </description>
+    </request>
+
+    <request name="pin">
+      <description summary="pin a window to the pinboard">
+        Pin the window identified by window to the session pin slot. The
+        handle must be an ext_foreign_toplevel_handle_v1 created for this
+        client and must currently refer to a mapped, managed window.
+
+        If a window is already pinned it is first unpinned with reason
+        replaced. Pinning the already-pinned window has no effect.
+
+        The window keeps its home workspace membership for
+        ext-workspace and foreign-toplevel reporting and is reported as
+        pinned by aqueous-window-info-v1.
+
+        The outcome is reported by exactly one of the pinned or pin_rejected
+        events.
+      </description>
+      <arg name="window" type="object" interface="ext_foreign_toplevel_handle_v1"/>
+    </request>
+
+    <request name="unpin">
+      <description summary="release the pinned window">
+        Unpin the currently pinned window, if any, with reason requested.
+        The window returns to its home workspace layout at its remembered
+        geometry and is shown if its home workspace is active; the active
+        workspace does not change. For every seat whose overlay was shown,
+        keyboard focus follows the hide rules of aqueous_pinboard_seat_v1.
+
+        If no window is pinned this request has no effect.
+      </description>
+    </request>
+
+    <request name="get_pinboard_seat">
+      <description summary="create a pinboard seat object">
+        Create an object to observe and control pinboard visibility for the
+        given seat. It is a protocol error to create more than one object for
+        a given wl_seat.
+
+        Immediately after creation the server sends exactly one of the shown
+        or hidden events conveying the current visibility for the seat.
+      </description>
+      <arg name="id" type="new_id" interface="aqueous_pinboard_seat_v1"/>
+      <arg name="seat" type="object" interface="wl_seat"/>
+    </request>
+
+    <event name="pinned">
+      <description summary="a window is now pinned">
+        The window identified by window is now the pinned window. This event
+        is sent to every bound manager object after the initial state on bind
+        and after every successful pin request.
+
+        The handle remains valid; the window continues to be reported by
+        ext_foreign_toplevel_list_v1 with its home workspace association and
+        by aqueous-window-info-v1 with its pinned state.
+      </description>
+      <arg name="window" type="object" interface="ext_foreign_toplevel_handle_v1"/>
+    </event>
+
+    <event name="unpinned">
+      <description summary="the pinned window is no longer pinned">
+        The window identified by window is no longer pinned; reason explains
+        why. For reason window_closed the server guarantees this event is
+        sent before the associated ext_foreign_toplevel_handle_v1 object is
+        destroyed.
+      </description>
+      <arg name="window" type="object" interface="ext_foreign_toplevel_handle_v1"/>
+      <arg name="reason" type="uint" enum="unpin_reason"/>
+    </event>
+
+    <event name="pin_rejected">
+      <description summary="a pin request was refused">
+        The pin request naming window was refused for the given reason. The
+        pin slot is unchanged.
+      </description>
+      <arg name="window" type="object" interface="ext_foreign_toplevel_handle_v1"/>
+      <arg name="reason" type="uint" enum="pin_reject_reason"/>
+    </event>
+  </interface>
+
+  <interface name="aqueous_pinboard_seat_v1" version="1">
+    <description summary="per-seat pinboard visibility">
+      Controls whether the pinned window overlay is shown on this seat. See
+      the protocol description for rendering and focus semantics. When a pin
+      succeeds, the overlay starts hidden for every seat; a client shows it
+      with set_shown or toggle.
+    </description>
+
+    <enum name="error">
+      <entry name="invalid_shown" value="0"
+        summary="the shown argument is neither 0 nor 1"/>
+    </enum>
+
+    <enum name="hide_reason">
+      <entry name="request" value="0"
+        summary="a client or key binding hid the overlay"/>
+      <entry name="session_locked" value="1"
+        summary="the session was locked; visibility is not restored on
+          unlock"/>
+      <entry name="seat_inactive" value="2"
+        summary="the seat lost its last output"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the seat object">
+        This request indicates that the client will no longer use the object
+        and that it may be safely destroyed. Destroying the object does not
+        change visibility.
+      </description>
+    </request>
+
+    <request name="set_shown">
+      <description summary="show or hide the overlay for this seat">
+        Set whether the pinned window overlay is shown for this seat. Has no
+        effect if the current state already matches shown. Showing with no
+        window pinned has no effect.
+
+        Showing moves keyboard focus to the pinned window for this seat; the
+        previously focused window is remembered for focus restore on hide.
+        Hiding returns keyboard focus as described in the protocol
+        description.
+      </description>
+      <arg name="shown" type="uint" summary="1 to show, 0 to hide"/>
+    </request>
+
+    <request name="toggle">
+      <description summary="invert visibility for this seat">
+        Equivalent to set_shown with the inverse of the current state, but
+        immune to client-side state staleness. Has no effect if no window is
+        pinned.
+      </description>
+    </request>
+
+    <event name="shown">
+      <description summary="the overlay is shown for this seat">
+        The pinned window overlay is now shown for this seat. Sent as the
+        initial state after get_pinboard_seat and after every change to
+        shown.
+      </description>
+    </event>
+
+    <event name="hidden">
+      <description summary="the overlay is hidden for this seat">
+        The pinned window overlay is now hidden for this seat; reason
+        explains the cause of changes that the client did not request. Sent
+        as the initial state after get_pinboard_seat and after every change
+        to hidden.
+      </description>
+      <arg name="reason" type="uint" enum="hide_reason"/>
+    </event>
+  </interface>
+</protocol>

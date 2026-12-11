@@ -25,8 +25,13 @@ patch_files=(
     "$here/patches/wlroots/0017-xdg-toplevel-drag-v1.patch"
     "$here/patches/wlroots/0018-pointer-constraint-initial-region.patch"
     "$here/patches/wlroots/0019-overlay-backend-recovery.patch"
-    "$here/patches/wlroots/0020-vulkan-sync-failure-handling.patch"
-    "$here/patches/wlroots/0020-vulkan-submit-dependencies.patch"
+    # 0020a must precede 0020b: submit-dependencies is authored against the
+    # stage-wait restructuring that sync-failure-handling introduces (it removes
+    # the blank line inside the stage_wait block and moves the
+    # last_timeline_point assignment post-submit). The a/b suffixes keep that
+    # dependency order correct even under alphabetical/glob application.
+    "$here/patches/wlroots/0020a-vulkan-sync-failure-handling.patch"
+    "$here/patches/wlroots/0020b-vulkan-submit-dependencies.patch"
     "$here/patches/wlroots/0021-drm-lease-lifetime.patch"
     "$here/patches/wlroots/0022-pointer-enter-serial-validation.patch"
     "$here/patches/wlroots/0023-commit-timing-v1.patch"
@@ -56,7 +61,7 @@ patch_files=(
     "$here/patches/wlroots/0047-xwayland-incoming-selection-focus.patch"
     "$here/patches/wlroots/0048-xwayland-outgoing-selection-focus.patch"
     "$here/patches/wlroots/0049-cursor-linear-gpu-copy.patch"
-    "$here/patches/wlroots/0050-drm-color-pipeline-opt-in.patch"
+    "$here/patches/wlroots/0050-drm-color-pipeline-enable.patch"
     "$here/patches/wlroots/0051-drm-amd-matrix-clamp.patch"
     "$here/patches/wlroots/0052-scene-frame-pacing-fallback.patch"
     "$here/patches/wlroots/0054-fifo-barrier-output-fallback.patch"
@@ -64,6 +69,7 @@ patch_files=(
     "$here/patches/wlroots/0057-cursor-sprite-scale.patch"
     "$here/patches/wlroots/0058-cursor-plane-only-commit.patch"
     "$here/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
+    "$here/patches/wlroots/0061-scene-color-filter.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
@@ -263,6 +269,7 @@ for symbol in \
     wlr_scene_node_set_presentation \
     wlr_scene_node_presentation_coords \
     wlr_scene_rect_set_force_blend \
+    wlr_scene_output_set_color_filter \
     wlr_vk_renderer_enable_offscreen \
     wlr_vk_render_pass_run_offscreen \
     wlr_vk_render_pass_add_completion \

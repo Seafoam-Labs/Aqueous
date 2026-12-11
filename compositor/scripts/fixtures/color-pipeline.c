@@ -358,7 +358,7 @@ static void amd_clamp(void) {
 
 int main(void) {
 	numeric();
-	// Only an explicit opt-in negotiates the capability, on every vendor.
+	// Physical acceptance passed: auto/on (and unset) negotiate on every vendor.
 	const char *modes[] = {NULL, "auto", "off", "on", "invalid"};
 	for (size_t mode = 0; mode < sizeof(modes) / sizeof(modes[0]); mode++) {
 		if (modes[mode]) setenv("AQUEOUS_DRM_COLOR_PIPELINE", modes[mode], 1);
@@ -367,13 +367,13 @@ int main(void) {
 			struct wlr_drm_backend backend = { .fd = fd, .iface = &atomic_iface };
 			cap_calls = 0;
 			drm_color_pipeline_init(&backend);
-			bool enabled = mode == 3;
+			bool enabled = mode != 2 && mode != 4;
 			assert(backend.color_pipeline_enabled == enabled);
 			assert(cap_calls == (enabled ? 1u : 0u));
 		}
 	}
 	cap_calls = 0;
-	puts("PASS: color pipelines are opt-in; on enables AMD, NVIDIA/nouveau and Intel; auto/off stay disabled");
+	puts("PASS: color pipelines default on; auto/on enable AMD, NVIDIA/nouveau and Intel; off stays disabled");
 	struct wlr_drm_plane plane = { .id = 2 };
 	struct wlr_drm_crtc crtc = { .id = 3 };
 	struct wlr_drm_backend drm = { .fd = -1, .planes = &plane, .num_planes = 1 };
@@ -394,7 +394,9 @@ int main(void) {
 	assert(!cap_calls && !drm.color_pipeline_enabled);
 	setenv("AQUEOUS_DRM_COLOR_PIPELINE", "auto", 1);
 	drm_color_pipeline_init(&drm);
-	assert(!cap_calls && !drm.color_pipeline_enabled);
+	assert(cap_calls == 1 && drm.color_pipeline_enabled);
+	drm.color_pipeline_enabled = false;
+	cap_calls = 0;
 	setenv("AQUEOUS_DRM_COLOR_PIPELINE", "on", 1);
 	drm_color_pipeline_init(&drm);
 	assert(cap_calls == 1 && drm.color_pipeline_enabled);

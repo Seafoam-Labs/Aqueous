@@ -4,6 +4,7 @@
 const std = @import("std");
 const wm = @import("../config/wm.zig");
 const scaling = @import("scaling");
+const color_filter = @import("../../color_filter.zig");
 
 pub const max_outputs = 64;
 pub const max_profiles = 16;
@@ -53,13 +54,17 @@ pub const Spec = struct {
     sdr_white_level: ?f64 = null,
     auto_hdr: ?bool = null,
     auto_hdr_boost: ?f64 = null,
+    /// Per-output colorblind daltonization filter override. When null, the
+    /// global wm.toml [accessibility] default applies.
+    color_filter: ?color_filter.Mode = null,
+    color_filter_strength: ?f64 = null,
     /// Preferred output for compositor actions which do not yet have an
     /// explicitly selected output. Optional so later matching specs can clear
     /// a wildcard/default declaration with `primary = false`.
     primary: ?bool = null,
 
     pub fn hasDisplayField(spec: *const Spec) bool {
-        return spec.mirror_of != null or spec.enabled != null or spec.mode != null or spec.scale != null or spec.transform != null or spec.x != null or spec.adaptive_sync != null or spec.fullscreen_only_adaptive_sync != null or spec.hdr != null or spec.hdr_level != null or spec.sdr_white_level != null or spec.auto_hdr != null or spec.auto_hdr_boost != null or spec.primary != null;
+        return spec.mirror_of != null or spec.enabled != null or spec.mode != null or spec.scale != null or spec.transform != null or spec.x != null or spec.adaptive_sync != null or spec.fullscreen_only_adaptive_sync != null or spec.hdr != null or spec.hdr_level != null or spec.sdr_white_level != null or spec.auto_hdr != null or spec.auto_hdr_boost != null or spec.color_filter != null or spec.color_filter_strength != null or spec.primary != null;
     }
 };
 
@@ -308,6 +313,14 @@ fn applySpec(spec: *Spec, key: []const u8, raw_value: []const u8) void {
         spec.valid = false;
         return;
     };
+    if (std.mem.eql(u8, key, "color_filter")) spec.color_filter = color_filter.Mode.parse(value) orelse {
+        spec.valid = false;
+        return;
+    };
+    if (std.mem.eql(u8, key, "color_filter_strength")) spec.color_filter_strength = parseAutoHdrBoost(value) orelse {
+        spec.valid = false;
+        return;
+    };
     if (std.mem.eql(u8, key, "primary")) spec.primary = parseBool(value) orelse {
         spec.valid = false;
         return;
@@ -536,6 +549,31 @@ test "hdr level and sdr white level reject unsupported values" {
     try std.testing.expectEqual(@as(u8, 0), out_of_range.output_count);
 }
 
+test "output color filter spec parses modes and strength, rejects invalid" {
+    const snapshot = parse(
+        \\[[output]]
+        \\name = "DP-1"
+        \\color_filter = "deuteranopia"
+        \\color_filter_strength = 0.6
+    );
+    try std.testing.expectEqual(@as(u8, 1), snapshot.output_count);
+    try std.testing.expectEqual(color_filter.Mode.deuteranopia, snapshot.outputs[0].color_filter.?);
+    try std.testing.expectEqual(@as(f64, 0.6), snapshot.outputs[0].color_filter_strength.?);
+    try std.testing.expect(snapshot.outputs[0].hasDisplayField());
+    const bad_mode = parse(
+        \\[[output]]
+        \\name = "DP-1"
+        \\color_filter = "bogus"
+    );
+    try std.testing.expectEqual(@as(u8, 0), bad_mode.output_count);
+    const bad_strength = parse(
+        \\[[output]]
+        \\name = "DP-1"
+        \\color_filter_strength = 1.5
+    );
+    try std.testing.expectEqual(@as(u8, 0), bad_strength.output_count);
+}
+
 test "declarative presence distinguishes policy from persisted profiles" {
     const persisted_only = parse(
         \\[[display.profile]]
@@ -638,7 +676,7 @@ test "mirror declarations inherit and explicitly clear across config sources" {
 }
 
 pub fn knownSpecKey(key: []const u8) bool {
-    inline for (.{ "name", "edid", "mirror_of", "enabled", "mode", "scale", "transform", "position", "adaptive_sync", "fullscreen_only_adaptive_sync", "hdr", "hdr_level", "sdr_white_level", "auto_hdr", "auto_hdr_boost", "primary" }) |known| if (std.mem.eql(u8, key, known)) return true;
+    inline for (.{ "name", "edid", "mirror_of", "enabled", "mode", "scale", "transform", "position", "adaptive_sync", "fullscreen_only_adaptive_sync", "hdr", "hdr_level", "sdr_white_level", "auto_hdr", "auto_hdr_boost", "color_filter", "color_filter_strength", "primary" }) |known| if (std.mem.eql(u8, key, known)) return true;
     return false;
 }
 pub fn knownPolicyKey(key: []const u8) bool {

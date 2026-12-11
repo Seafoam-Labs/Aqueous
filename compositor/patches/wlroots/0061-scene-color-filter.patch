@@ -1,0 +1,196 @@
+Aqueous: colorblind daltonization filter on the scene output
+
+Add a per-scene-output linear-light sRGB 3x3 filter applied to presentation
+only. wlr_scene_output_set_color_filter() stores the matrix (NULL disables),
+bumps a generation counter, and damages the whole output. The filter rides
+the existing color paths instead of a new shader pass:
+
+- Direct scanout and output layers: scene_buffer_color_pipeline() inserts the
+  matrix in the linear-sRGB working space, bracketed by the src->sRGB and
+  sRGB->dst primaries matrices (normalize() folds them into one CTM_3X4). A
+  filter makes a buffer need the color pipeline even when its encoding already
+  matches the output, so matching-encoding scanout is filtered too.
+- Composition: scene_output_combine_color_transforms() prepends the matrix as
+  the first stage, so both the hardware offload (scene_output_try_color_pipeline)
+  and the renderer fallback inherit it. The rebuild condition tracks the filter
+  generation.
+
+Capture is excluded by construction: ext-image-copy-capture renders through a
+separate scene output that never receives the filter. When the plane pipeline
+cannot express the filter, scanout/offload decline and the renderer applies the
+combined transform, so the filter still works (at composition cost).
+
+See docs/plans/colorblind-filter-hardware-pipeline.md (work item 3).
+
+--- a/include/wlr/types/wlr_scene.h
++++ b/include/wlr/types/wlr_scene.h
+@@ -336,6 +336,12 @@
+ 		/* Final-conversion offload accepted by a test for this key. */
+ 		uint64_t color_pipeline_verified_key;
+ 		bool color_pipeline_verified;
++		/* Aqueous colorblind daltonization filter: row-major 3x3 in linear-light
++		 * sRGB. Applied to presentation (scanout + composition), never capture. */
++		float color_filter[9];
++		bool color_filter_enabled;
++		uint64_t color_filter_generation;
++		uint64_t prev_color_filter_generation;
+ 	} WLR_PRIVATE;
+ };
+ 
+@@ -751,6 +757,15 @@
+ 	wlr_scene_rect_render_hook_func_t hook);
+ 
+ /**
++ * Set a colorblind daltonization filter for this output: a row-major 3x3
++ * matrix acting on linear-light sRGB. NULL disables it. The filter applies to
++ * presentation (direct scanout, overlays and composition) but not to capture
++ * re-renders, which use a separate scene output. Damages the whole output.
++ */
++void wlr_scene_output_set_color_filter(struct wlr_scene_output *scene_output,
++	const float matrix[9]);
++
++/**
+  * Set callbacks invoked at the beginning of scene rendering and immediately
+  * before each visible scene node is rendered.
+  */
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -2398,6 +2398,27 @@
+ 	wlr_output_schedule_frame(scene_output->output);
+ }
+ 
++void wlr_scene_output_set_color_filter(struct wlr_scene_output *scene_output,
++		const float matrix[9]) {
++	if (matrix == NULL) {
++		if (!scene_output->color_filter_enabled) {
++			return;
++		}
++		scene_output->color_filter_enabled = false;
++	} else {
++		if (scene_output->color_filter_enabled &&
++				memcmp(scene_output->color_filter, matrix,
++					sizeof(scene_output->color_filter)) == 0) {
++			return;
++		}
++		memcpy(scene_output->color_filter, matrix, sizeof(scene_output->color_filter));
++		scene_output->color_filter_enabled = true;
++	}
++	scene_output->color_filter_generation++;
++	wlr_damage_ring_add_whole(&scene_output->damage_ring);
++	wlr_output_schedule_frame(scene_output->output);
++}
++
+ void wlr_scene_output_set_render_hooks(
+ 		struct wlr_scene_output *scene_output,
+ 		wlr_scene_render_begin_hook_func_t begin_hook,
+@@ -2681,7 +2702,8 @@
+ }
+ 
+ static struct wlr_buffer *scene_buffer_color_pipeline(struct wlr_scene_buffer *buffer,
+-	struct wlr_output *output, const struct wlr_output_image_description *desc) {
++	struct wlr_output *output, const struct wlr_output_image_description *desc,
++	const float *filter) {
+ 	if (!scene_color_pipeline_available(output) || buffer->opacity != 1.0f || buffer->force_blend) {
+ 		return NULL;
+ 	}
+@@ -2707,6 +2729,11 @@
+ 	if (!color_pipeline_add_matrix(&recipe, matrix)) {
+ 		return NULL;
+ 	}
++	/* Daltonize in linear-light sRGB (the working space), bracketed by the
++	 * src->sRGB and sRGB->dst primaries matrices; normalize() folds them. */
++	if (filter != NULL && !color_pipeline_add_matrix(&recipe, filter)) {
++		return NULL;
++	}
+ 	wlr_color_primaries_transform_absolute_colorimetric(&working, &dst, matrix);
+ 	struct wlr_color_luminances working_lum, dst_lum;
+ 	wlr_color_transfer_function_get_default_luminance(
+@@ -2773,7 +2800,8 @@
+ 	}
+ 
+ 	const struct wlr_output_image_description *img_desc = output_pending_image_description(scene_output->output, state);
+-	bool needs_color_pipeline = !color_management_is_scanout_allowed(img_desc, buffer);
++	bool needs_color_pipeline = !color_management_is_scanout_allowed(img_desc, buffer) ||
++		scene_output->color_filter_enabled;
+ 	if (needs_color_pipeline && !scene_color_pipeline_available(scene_output->output)) {
+ 		return SCANOUT_INELIGIBLE;
+ 	}
+@@ -2822,7 +2850,8 @@
+ 
+ 	struct wlr_buffer *color_buffer = NULL;
+ 	if (needs_color_pipeline) {
+-		color_buffer = scene_buffer_color_pipeline(buffer, scene_output->output, img_desc);
++		color_buffer = scene_buffer_color_pipeline(buffer, scene_output->output, img_desc,
++			scene_output->color_filter_enabled ? scene_output->color_filter : NULL);
+ 		if (!color_buffer) {
+ 			wlr_output_state_finish(&pending);
+ 			return SCANOUT_INELIGIBLE;
+@@ -2940,7 +2969,8 @@
+ 
+ 	const struct wlr_output_image_description *img_desc =
+ 		output_pending_image_description(scene_output->output, state);
+-	bool needs_color_pipeline = !color_management_is_scanout_allowed(img_desc, buffer);
++	bool needs_color_pipeline = !color_management_is_scanout_allowed(img_desc, buffer) ||
++		scene_output->color_filter_enabled;
+ 	if (needs_color_pipeline && !scene_color_pipeline_available(scene_output->output)) {
+ 		candidate->rejection_reason = WLR_SCENE_OUTPUT_LAYER_REJECTION_COLOR;
+ 		return false;
+@@ -3012,7 +3042,8 @@
+ 	struct wlr_output_layer_state *layer_state = &candidate->state;
+ 	struct wlr_buffer *color_buffer = NULL;
+ 	if (needs_color_pipeline) {
+-		color_buffer = scene_buffer_color_pipeline(buffer, scene_output->output, img_desc);
++		color_buffer = scene_buffer_color_pipeline(buffer, scene_output->output, img_desc,
++			scene_output->color_filter_enabled ? scene_output->color_filter : NULL);
+ 		if (!color_buffer) {
+ 			candidate->rejection_reason = WLR_SCENE_OUTPUT_LAYER_REJECTION_COLOR;
+ 			return false;
+@@ -3123,6 +3154,7 @@
+ 	struct wlr_color_transform *color_matrix = NULL;
+ 	struct wlr_color_transform *inv_eotf = NULL;
+ 	struct wlr_color_transform *user_gamma = NULL;
++	struct wlr_color_transform *filter_transform = NULL;
+ 
+ 	if (img_desc != NULL) {
+ 		assert(supplied == NULL);
+@@ -3162,8 +3194,16 @@
+ 		user_gamma = wlr_color_transform_ref(gamma_lut);
+ 	}
+ 
++	if (scene_output->color_filter_enabled) {
++		filter_transform = wlr_color_transform_init_matrix(scene_output->color_filter);
++		if (filter_transform == NULL) {
++			goto cleanup_transforms;
++		}
++	}
++
+ 	struct wlr_color_transform *combined;
+ 	struct wlr_color_transform *transforms[] = {
++		filter_transform,
+ 		color_matrix,
+ 		inv_eotf,
+ 		user_gamma,
+@@ -3177,6 +3217,7 @@
+ 	scene_output->prev_gamma_lut_color_transform = gamma_lut ? wlr_color_transform_ref(gamma_lut) : NULL;
+ 	wlr_color_transform_unref(scene_output->prev_supplied_color_transform);
+ 	scene_output->prev_supplied_color_transform = supplied ? wlr_color_transform_ref(supplied) : NULL;
++	scene_output->prev_color_filter_generation = scene_output->color_filter_generation;
+ 	wlr_color_transform_unref(scene_output->combined_color_transform);
+ 	scene_output->combined_color_transform = combined;
+ 
+@@ -3186,6 +3227,7 @@
+ 	wlr_color_transform_unref(color_matrix);
+ 	wlr_color_transform_unref(inv_eotf);
+ 	wlr_color_transform_unref(user_gamma);
++	wlr_color_transform_unref(filter_transform);
+ 	return result;
+ }
+ 
+@@ -3512,6 +3554,7 @@
+ 		(render_gamma_lut && scene_output->gamma_lut_color_transform !=
+ 								 scene_output->prev_gamma_lut_color_transform) ||
+ 		scene_output->prev_supplied_color_transform != options->color_transform ||
++		scene_output->prev_color_filter_generation != scene_output->color_filter_generation ||
+ 		(state->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION)) {
+ 		const struct wlr_output_image_description *output_description =
+ 			output_pending_image_description(output, state);
