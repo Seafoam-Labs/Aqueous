@@ -4,13 +4,14 @@
 const std = @import("std");
 const layout = @import("layout.zig");
 const scaling = @import("scaling");
+const color_filter = @import("../../color_filter.zig");
 
 pub const max_mappings = 32;
 
-/// DRM hardware color-pipeline policy. Opt-in rollout: while physical
-/// validation is in progress, `auto` (the default) behaves like `off`; only
-/// `on` enables the base implementation on AMD and NVIDIA. After validation,
-/// `auto` will resolve to the validated behavior.
+/// DRM hardware color-pipeline policy. Physical color acceptance has passed:
+/// `auto` (the default) and `on` enable the base implementation on AMD and
+/// NVIDIA; only `off` disables it. Renderer composition remains the fallback
+/// whenever a recipe cannot be expressed or a commit is rejected.
 pub const DrmColorPipeline = enum { auto, on, off };
 
 /// Who draws server-side decorations. `compositor` keeps the built-in
@@ -217,10 +218,15 @@ pub const Snapshot = struct {
     /// Startup-only DRM overlay-plane optimization. Selecting wlroots'
     /// libliftoff interface must happen before backend creation.
     overlay_planes: bool = false,
-    /// Startup-only DRM color-pipeline capability negotiation. During the
-    /// opt-in rollout `auto` keeps the hardware pipeline disabled; see
-    /// DrmColorPipeline.
+    /// Startup-only DRM color-pipeline capability negotiation. `auto` (the
+    /// default) and `on` enable the hardware pipeline; see DrmColorPipeline.
     color_pipeline: DrmColorPipeline = .auto,
+    /// Colorblind daltonization filter (live-reloadable). `off` disables it.
+    /// The matrix is applied in linear light by the output color transform /
+    /// DRM plane pipeline; see color_filter.zig.
+    color_filter: color_filter.Mode = .off,
+    /// Filter strength 0–1; 1 is full correction, 0 is identity.
+    color_filter_strength: f64 = 1,
     /// Startup-only diagnostic flip/fence trace (wlroots AQUEOUS_TRACE_FLIP).
     /// Logs slow page-flips plus color-pipeline and image-description changes.
     trace_flip: bool = false,
@@ -246,7 +252,7 @@ pub const Snapshot = struct {
     }
 };
 
-const Section = union(enum) { none, bell, layout, rules, render, struts, state, decoration, blur, opacity, scaling, workspace_transition, input, device: enum { mouse, touchpad, trackpoint }, output, workspace };
+const Section = union(enum) { none, bell, layout, rules, render, struts, state, decoration, blur, opacity, scaling, workspace_transition, accessibility, input, device: enum { mouse, touchpad, trackpoint }, output, workspace };
 
 pub fn apply(snapshot: *Snapshot, layout_snapshot: *layout.Snapshot, source: []const u8) void {
     const tablet_policy = @import("tablet").parse(source);
@@ -336,6 +342,13 @@ pub fn apply(snapshot: *Snapshot, layout_snapshot: *layout.Snapshot, source: []c
                 if (std.mem.eql(u8, key, "enabled")) snapshot.workspace_transition_enabled = parseBool(value) orelse snapshot.workspace_transition_enabled;
                 if (std.mem.eql(u8, key, "rate")) snapshot.workspace_transition_rate = parseNonNegativeFloat(value) orelse snapshot.workspace_transition_rate;
             },
+            .accessibility => {
+                if (std.mem.eql(u8, key, "color_filter")) {
+                    snapshot.color_filter = color_filter.Mode.parse(value) orelse snapshot.color_filter;
+                } else if (std.mem.eql(u8, key, "color_filter_strength")) {
+                    snapshot.color_filter_strength = parseUnit(value) orelse snapshot.color_filter_strength;
+                }
+            },
             .input => {
                 if (std.mem.eql(u8, key, "path")) _ = snapshot.input_path.set(value) else applyInput(&snapshot.input, key, value);
             },
@@ -367,6 +380,7 @@ fn parseSection(name: []const u8) Section {
     if (std.mem.eql(u8, name, "opacity")) return .opacity;
     if (std.mem.eql(u8, name, "scaling")) return .scaling;
     if (std.mem.eql(u8, name, "workspace_transition")) return .workspace_transition;
+    if (std.mem.eql(u8, name, "accessibility")) return .accessibility;
     if (std.mem.eql(u8, name, "input")) return .input;
     if (std.mem.eql(u8, name, "input.mouse")) return .{ .device = .mouse };
     if (std.mem.eql(u8, name, "input.touchpad")) return .{ .device = .touchpad };
@@ -615,12 +629,36 @@ test "render color pipeline defaults auto and ignores invalid overrides" {
     try std.testing.expect(snapshot.overlay_planes);
     apply(&snapshot, &layout_snapshot, "[render]\ncolor_pipeline = \"auto\"");
     try std.testing.expectEqual(DrmColorPipeline.auto, snapshot.color_pipeline);
-    // Explicit opt-in is the only value that enables the hardware pipeline
-    // while validation is in progress; auto and off both stay disabled.
+    // auto and on both enable the hardware pipeline now that physical
+    // acceptance has passed; only off keeps it disabled.
     apply(&snapshot, &layout_snapshot, "[render]\ncolor_pipeline = \"on\"");
     try std.testing.expectEqual(DrmColorPipeline.on, snapshot.color_pipeline);
     apply(&snapshot, &layout_snapshot, "[render]\ncolor_pipeline = \"ON\"");
     try std.testing.expectEqual(DrmColorPipeline.on, snapshot.color_pipeline);
+}
+
+test "accessibility color filter parses modes and clamps strength" {
+    var snapshot: Snapshot = .{};
+    var layout_snapshot: layout.Snapshot = .{};
+    try std.testing.expectEqual(color_filter.Mode.off, snapshot.color_filter);
+    try std.testing.expectEqual(@as(f64, 1), snapshot.color_filter_strength);
+    apply(&snapshot, &layout_snapshot,
+        \\[accessibility]
+        \\color_filter = "deuteranopia"
+        \\color_filter_strength = 0.5
+    );
+    try std.testing.expectEqual(color_filter.Mode.deuteranopia, snapshot.color_filter);
+    try std.testing.expectEqual(@as(f64, 0.5), snapshot.color_filter_strength);
+    // Unknown modes and out-of-range strength preserve the prior values.
+    apply(&snapshot, &layout_snapshot,
+        \\[accessibility]
+        \\color_filter = "achromatopsia"
+        \\color_filter_strength = 1.5
+    );
+    try std.testing.expectEqual(color_filter.Mode.deuteranopia, snapshot.color_filter);
+    try std.testing.expectEqual(@as(f64, 0.5), snapshot.color_filter_strength);
+    apply(&snapshot, &layout_snapshot, "[accessibility]\ncolor_filter = \"off\"");
+    try std.testing.expectEqual(color_filter.Mode.off, snapshot.color_filter);
 }
 
 test "render trace_flip defaults off and parses bool overrides" {

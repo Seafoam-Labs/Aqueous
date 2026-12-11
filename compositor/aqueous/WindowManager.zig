@@ -16,6 +16,7 @@ const util = @import("util.zig");
 const Output = @import("Output.zig");
 const Scene = @import("Scene.zig");
 const fx = @import("fx.zig");
+const cf_mod = @import("color_filter.zig");
 const Seat = @import("Seat.zig");
 const ShellSurface = @import("ShellSurface.zig");
 const Window = @import("Window.zig");
@@ -82,6 +83,14 @@ blur: struct {
     radius: i32 = 0,
     passes: i32 = 0,
     appearance: fx.BlurAppearance = .{},
+} = .{},
+
+/// Global colorblind daltonization state driven by config and
+/// aqueous_window_manager_v1.set_color_filter. Per-output overrides live on
+/// each Output; this is the global fallback resolved against them.
+color_filter: struct {
+    mode: cf_mod.Mode = .off,
+    strength: f64 = 1,
 } = .{},
 
 /// Default window-content opacity driven by aqueous_window_manager_v1.set_opacity,
@@ -272,6 +281,19 @@ fn handleRequest(
             const rate = args.rate.toDouble();
             wm.workspace_transition.rate = if (rate > 0) rate else fx.workspace_slide_rate;
         },
+        .set_color_filter => |args| {
+            if (!wm.ensureRendering()) return;
+            wm.color_filter.mode = switch (args.mode) {
+                .protanopia => .protanopia,
+                .deuteranopia => .deuteranopia,
+                .tritanopia => .tritanopia,
+                else => .off,
+            };
+            wm.color_filter.strength = std.math.clamp(args.strength.toDouble(), 0, 1);
+            var outputs = server.om.outputs.iterator(.forward);
+            while (outputs.next()) |output| output.resolveColorFilter();
+            wm.dirtyWindowing();
+        },
     }
 }
 
@@ -317,6 +339,8 @@ pub fn policyApplyGlobals(
     opacity: f64,
     transition_enabled: bool,
     transition_rate: f64,
+    color_filter_mode: cf_mod.Mode,
+    color_filter_strength: f64,
 ) void {
     wm.blur.enabled = blur_enabled;
     wm.blur.radius = @max(0, blur_radius);
@@ -329,6 +353,13 @@ pub fn policyApplyGlobals(
     while (windows.next()) |window| window.applyOpacity();
     wm.workspace_transition.enabled = transition_enabled;
     wm.workspace_transition.rate = if (transition_rate > 0) transition_rate else fx.workspace_slide_rate;
+    wm.color_filter.mode = color_filter_mode;
+    wm.color_filter.strength = std.math.clamp(color_filter_strength, 0, 1);
+    // Re-resolve the colorblind filter on every output (per-output override or
+    // the new global default) and schedule a manage cycle to commit it.
+    var outputs = server.om.outputs.iterator(.forward);
+    while (outputs.next()) |output| output.resolveColorFilter();
+    wm.dirtyWindowing();
 }
 
 pub fn ensureWindowing(wm: *WindowManager) bool {

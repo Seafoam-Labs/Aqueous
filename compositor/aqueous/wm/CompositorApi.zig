@@ -277,6 +277,8 @@ pub fn applyGlobals(
     opacity: f64,
     transition_enabled: bool,
     transition_rate: f64,
+    color_filter_mode: @import("../color_filter.zig").Mode,
+    color_filter_strength: f64,
 ) void {
     server.wm.policyApplyGlobals(
         blur_enabled,
@@ -286,6 +288,8 @@ pub fn applyGlobals(
         opacity,
         transition_enabled,
         transition_rate,
+        color_filter_mode,
+        color_filter_strength,
     );
 }
 

@@ -78,6 +78,7 @@ for symbol in \
     wlr_scene_output_set_buffer_needs_composition \
     wlr_scene_output_set_rect_render_hook \
     wlr_scene_output_set_render_hooks \
+    wlr_scene_output_set_color_filter \
     wlr_scene_buffer_set_force_blend \
     wlr_scene_buffer_set_windows_scrgb \
     wlr_scene_buffer_get_windows_scrgb \

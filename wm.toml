@@ -187,12 +187,12 @@ rollback_seconds = 0
 # across AMD and NVIDIA KMS drivers; rules select individual windows below.
 [render]
 overlay_planes = false
-# Experimental DRM hardware color conversion: "auto" (default), "on" or "off".
-# Opt-in rollout: while physical validation is in progress, "auto" behaves
-# like "off" on every GPU. Only "on" enables the base hardware pipeline on
-# AMD and NVIDIA, with renderer fallback whenever it cannot express the
-# transform. Startup-only: restart Aqueous after changing this. An explicit
-# AQUEOUS_DRM_COLOR_PIPELINE environment variable overrides this setting.
+# DRM hardware color conversion: "auto" (default), "on" or "off".
+# Physical color acceptance has passed: "auto" and "on" enable the base
+# hardware pipeline on AMD and NVIDIA, with renderer fallback whenever it
+# cannot express the transform. Only "off" disables it. Startup-only:
+# restart Aqueous after changing this. An explicit AQUEOUS_DRM_COLOR_PIPELINE
+# environment variable overrides this setting.
 color_pipeline = "auto"
 # Diagnostic flip/fence trace (default off). When true, wlroots logs slow
 # page-flips (commit->completion latency and whether the client's explicit-sync
@@ -267,6 +267,20 @@ value           = 0.85   # stable opacity when focus_sensitive = false
 focus_sensitive = false  # true = use focused/unfocused below per window focus
 focused         = 1.0    # focused-window opacity when focus_sensitive = true
 unfocused       = 0.9    # unfocused-window opacity when focus_sensitive = true
+
+# -----------------------------------------------------------------------------
+# Colorblind accessibility filter (daltonization). Remaps hues confused by
+# protanopia, deuteranopia, or tritanopia into distinguishable ones across the
+# whole display, preserving neutral grays. Applied at the output through the
+# DRM hardware color pipeline (see color_pipeline under [render]) when
+# available, falling back to renderer composition otherwise. Live-reloadable:
+# changes apply on config reload without a restart. Per-output overrides use
+# the same keys in outputs.toml [[output]] blocks. Capture is display-only;
+# see docs/colorblind-filter.md for semantics and limitations.
+# -----------------------------------------------------------------------------
+[accessibility]
+color_filter          = "off" # off | protanopia | deuteranopia | tritanopia
+color_filter_strength = 1.0   # correction strength, 0.0–1.0; 0.0 = none, 1.0 = full
 
 # Client buffer scaling. `native` advertises the exact fractional output scale
 # and is the default. `integer-ceil` asks fractional-aware clients for the next

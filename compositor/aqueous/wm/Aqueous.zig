@@ -2228,6 +2228,26 @@ fn runBuiltin(aqueous: *Aqueous, value: []const u8) void {
         return;
     }
     if (std.mem.eql(u8, action, "reload_config")) return aqueous.reloadConfig() catch |err| log.warn("configuration reload rejected: {}", .{err});
+    if (std.mem.eql(u8, action, "cycle_color_filter")) {
+        // Runtime toggle: cycle the global colorblind filter, or set an explicit
+        // mode via "builtin:cycle_color_filter:deuteranopia". Session-only; a
+        // config reload restores the persisted wm.toml value.
+        const cf = &@import("../main.zig").server.wm.color_filter;
+        if (argument.len > 0) {
+            if (@import("../color_filter.zig").Mode.parse(argument)) |mode| cf.mode = mode;
+        } else {
+            cf.mode = switch (cf.mode) {
+                .off => .protanopia,
+                .protanopia => .deuteranopia,
+                .deuteranopia => .tritanopia,
+                .tritanopia => .off,
+            };
+        }
+        var outputs = @import("../main.zig").server.om.outputs.iterator(.forward);
+        while (outputs.next()) |output| output.resolveColorFilter();
+        aqueous.api.requestManageCycle();
+        return;
+    }
     if (std.mem.eql(u8, action, "reload_rules")) {
         const tx = @import("../ConfigTransaction.zig");
         const io = std.Io.Threaded.global_single_threaded.io();
@@ -4394,6 +4414,8 @@ fn applyGlobalConfig(aqueous: *Aqueous) void {
         opacity,
         config.workspace_transition_enabled,
         config.workspace_transition_rate,
+        config.color_filter,
+        config.color_filter_strength,
     );
 }
 

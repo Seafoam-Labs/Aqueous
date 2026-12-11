@@ -128,8 +128,10 @@ let
       "${src}/compositor/patches/wlroots/0017-xdg-toplevel-drag-v1.patch"
       "${src}/compositor/patches/wlroots/0018-pointer-constraint-initial-region.patch"
       "${src}/compositor/patches/wlroots/0019-overlay-backend-recovery.patch"
-      "${src}/compositor/patches/wlroots/0020-vulkan-sync-failure-handling.patch"
-      "${src}/compositor/patches/wlroots/0020-vulkan-submit-dependencies.patch"
+      # 0020a before 0020b: submit-dependencies depends on sync-failure-handling's
+      # stage-wait restructuring; the a/b suffixes preserve that under any order.
+      "${src}/compositor/patches/wlroots/0020a-vulkan-sync-failure-handling.patch"
+      "${src}/compositor/patches/wlroots/0020b-vulkan-submit-dependencies.patch"
       "${src}/compositor/patches/wlroots/0021-drm-lease-lifetime.patch"
       "${src}/compositor/patches/wlroots/0022-pointer-enter-serial-validation.patch"
       "${src}/compositor/patches/wlroots/0023-commit-timing-v1.patch"
@@ -159,7 +161,7 @@ let
       "${src}/compositor/patches/wlroots/0047-xwayland-incoming-selection-focus.patch"
       "${src}/compositor/patches/wlroots/0048-xwayland-outgoing-selection-focus.patch"
       "${src}/compositor/patches/wlroots/0049-cursor-linear-gpu-copy.patch"
-      "${src}/compositor/patches/wlroots/0050-drm-color-pipeline-opt-in.patch"
+      "${src}/compositor/patches/wlroots/0050-drm-color-pipeline-enable.patch"
       "${src}/compositor/patches/wlroots/0051-drm-amd-matrix-clamp.patch"
       "${src}/compositor/patches/wlroots/0052-scene-frame-pacing-fallback.patch"
       "${src}/compositor/patches/wlroots/0054-fifo-barrier-output-fallback.patch"
@@ -167,6 +169,7 @@ let
       "${src}/compositor/patches/wlroots/0057-cursor-sprite-scale.patch"
       "${src}/compositor/patches/wlroots/0058-cursor-plane-only-commit.patch"
       "${src}/compositor/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
+      "${src}/compositor/patches/wlroots/0061-scene-color-filter.patch"
     ];
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending

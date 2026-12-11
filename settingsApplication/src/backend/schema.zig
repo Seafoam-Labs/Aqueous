@@ -128,6 +128,9 @@ pub const fields = [_]Field{
     b("workspace_transition.enabled", .appearance, "Workspace animation", "Animate workspace changes.", .wm, "workspace_transition", "enabled", true),
     f("workspace_transition.rate", .appearance, "Animation rate", "Zero selects the compiled default.", .wm, "workspace_transition", "rate", .double, "0.0", 0, 100),
 
+    s("accessibility.color_filter", .appearance, "Colorblind filter", "Daltonization filter that remaps confused hues; applied at the display output, not to screenshots.", .wm, "accessibility", "color_filter", "off", &.{ "off", "protanopia", "deuteranopia", "tritanopia" }),
+    f("accessibility.color_filter_strength", .appearance, "Colorblind filter strength", "0 is no correction, 1 is full correction.", .wm, "accessibility", "color_filter_strength", .double, "1.0", 0, 1),
+
     s("bell.mode", .appearance, "System bell", "Visual feedback, custom sound, both, or off.", .wm, "bell", "mode", "visual", &.{ "visual", "sound", "both", "off" }),
     t("bell.sound_file", .appearance, "Bell sound file", "WAV or supported Ogg file; absolute or relative to wm.toml. Empty disables audio; playback is capped at 2 seconds.", .wm, "bell", "sound_file", ""),
     f("bell.volume", .appearance, "Bell volume", "Bell stream volume; zero is silent. Does not change system volume.", .wm, "bell", "volume", .double, "0.5", 0, 1),

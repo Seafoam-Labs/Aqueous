@@ -422,6 +422,13 @@ fn applySpecToState(spec: *const OutputConfig.Spec, wlr_output: *wlr.Output, sta
     if (spec.sdr_white_level) |white| state.sdr_white_level = white;
     if (spec.auto_hdr) |enabled| state.auto_hdr = enabled;
     if (spec.auto_hdr_boost) |boost| state.auto_hdr_boost = boost;
+    // Colorblind filter: persist the per-output override, then resolve against
+    // the global [accessibility] default so absent keys inherit the global.
+    const output: *Output = @ptrCast(@alignCast(wlr_output.data));
+    if (spec.color_filter) |mode| output.color_filter_override = mode;
+    if (spec.color_filter_strength) |strength| output.color_filter_strength_override = strength;
+    state.color_filter = output.color_filter_override orelse server.wm.color_filter.mode;
+    state.color_filter_strength = output.color_filter_strength_override orelse server.wm.color_filter.strength;
 }
 
 /// Shared with the in-process output service when resolving the configured
@@ -1106,6 +1113,13 @@ fn commitOutputStateInternal(om: *OutputManager, allow_split: bool) bool {
                 output.current.auto_hdr_boost != output.sent.auto_hdr_boost)
             {
                 if (output.scene_output) |scene_output| scene_output.damage_ring.addWhole();
+            }
+            // The colorblind filter is likewise appearance-only: apply the
+            // matrix to the scene output (the setter damages on change).
+            if (output.current.color_filter != output.sent.color_filter or
+                output.current.color_filter_strength != output.sent.color_filter_strength)
+            {
+                output.applyColorFilter();
             }
             const state_changed = !std.meta.eql(output.current, output.sent);
             if (state_changed) om.display_revision += 1;

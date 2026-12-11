@@ -13,6 +13,7 @@ const scaling = @import("scaling");
 const Output = @import("../../Output.zig");
 const OutputManager = @import("../../OutputManager.zig");
 const Config = @import("config.zig");
+const color_filter = @import("../../color_filter.zig");
 
 const server = &@import("../../main.zig").server;
 const log = std.log.scoped(.output_service);
@@ -655,6 +656,17 @@ fn specFromJson(object: std.json.ObjectMap) ?Config.Spec {
         if (!std.math.isFinite(boost) or boost < 0.0 or boost > 1.0) return null;
         spec.auto_hdr_boost = boost;
     }
+    if (object.get("color_filter")) |value| {
+        spec.color_filter = switch (value) {
+            .string => |text| color_filter.Mode.parse(text) orelse return null,
+            else => return null,
+        };
+    }
+    if (object.get("color_filter_strength")) |value| {
+        const strength = jsonNumber(value) orelse return null;
+        if (!std.math.isFinite(strength) or strength < 0.0 or strength > 1.0) return null;
+        spec.color_filter_strength = strength;
+    }
     if (spec.name.empty() and spec.edid.empty()) return null;
     return spec;
 }
@@ -736,6 +748,8 @@ fn persistProfile(_: *Service, name: []const u8, outputs: []const std.json.Value
         if (spec.sdr_white_level) |v| try writer.print("sdr_white_level = {d}\n", .{v});
         if (spec.auto_hdr) |v| try writer.print("auto_hdr = {}\n", .{v});
         if (spec.auto_hdr_boost) |v| try writer.print("auto_hdr_boost = {d}\n", .{v});
+        if (spec.color_filter) |v| try writer.print("color_filter = \"{s}\"\n", .{@tagName(v)});
+        if (spec.color_filter_strength) |v| try writer.print("color_filter_strength = {d}\n", .{v});
     }
     const tx = @import("../../ConfigTransaction.zig");
     const current = try tx.readOptional(util.gpa, io, path, max_config_bytes);
@@ -982,6 +996,9 @@ fn writeOutputs(_: *Service, json: *std.json.Stringify) !void {
         try field(json, "sdr_white_level", state.sdr_white_level);
         try field(json, "auto_hdr", state.auto_hdr);
         try field(json, "auto_hdr_boost", state.auto_hdr_boost);
+        try field(json, "color_filter", @tagName(state.color_filter));
+        try field(json, "color_filter_strength", state.color_filter_strength);
+        try field(json, "color_filter_hw_capable", Output.colorFilterHwCapable(wlr_output));
         try field(json, "auto_hdr_capable", Output.hdr.capable(wlr_output) and build_options.vulkan_effects);
         try field(json, "hdr_capable", Output.hdr.capable(wlr_output));
         try field(json, "hdr_active", Output.hdr.active(wlr_output));
@@ -1210,6 +1227,8 @@ fn outputFingerprint() u64 {
         hash.update(std.mem.asBytes(&state.sdr_white_level));
         hash.update(std.mem.asBytes(&state.auto_hdr));
         hash.update(std.mem.asBytes(&state.auto_hdr_boost));
+        hash.update(std.mem.asBytes(&state.color_filter));
+        hash.update(std.mem.asBytes(&state.color_filter_strength));
         switch (state.mode) {
             .standard => |mode| {
                 hash.update(std.mem.asBytes(&mode.width));
