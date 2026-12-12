@@ -362,6 +362,32 @@ pub fn reconfigureOutput(aqueous: *Aqueous, output: *@import("../Output.zig")) v
     }
 }
 
+/// Internal policy: resolve per-output presentation mode before the render
+/// transaction commits. Tearing is offered only while VRR is the effective
+/// runtime target (the same intent reported as effective_adaptive_sync) and
+/// the visible fullscreen window requests async presentation. External WM
+/// clients own this state via aqueous_output_v1.set_presentation_mode.
+pub fn applyPresentationMode(aqueous: *Aqueous) void {
+    if (!aqueous.mode.runsInternal()) return;
+    var outputs = server.om.outputs.iterator(.forward);
+    while (outputs.next()) |output| {
+        output.rendering_requested.tearing = blk: {
+            if (!output.adaptiveSyncTarget(output.current)) break :blk false;
+            const workspace = output.active_workspace orelse break :blk false;
+            var windows = workspace.windows.iterator(.forward);
+            while (windows.next()) |window| {
+                if (window.state == .mapped and window.wm_requested.fullscreen == output and
+                    window.policy_state.isVisible() and !window.rendering_requested.hidden and
+                    !window.overview_hidden)
+                {
+                    break :blk window.presentationHint() == .async;
+                }
+            }
+            break :blk false;
+        };
+    }
+}
+
 pub fn applyManageCycle(aqueous: *Aqueous) !void {
     if (!aqueous.mode.runsInternal()) return;
     defer aqueous.requested_stack_focus = null;

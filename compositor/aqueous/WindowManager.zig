@@ -746,6 +746,11 @@ fn renderFinish(wm: *WindowManager) void {
         }
     }
 
+    // The internal policy resolves presentation mode from the fullscreen
+    // window's tearing hint; an external WM client sets it via
+    // aqueous_output_v1.set_presentation_mode instead.
+    if (wm.object == null) server.aqueous.applyPresentationMode();
+
     server.om.commitOutputState();
 
     {

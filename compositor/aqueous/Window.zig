@@ -1969,7 +1969,10 @@ pub fn renderStart(window: *Window) void {
     }
 }
 
-fn presentationHint(window: *Window) aqueous.OutputV1.PresentationMode {
+/// Tearing-control preference of the window's root surface as a presentation
+/// mode. Shared by the external-WM hint event and the internal policy's
+/// presentation-mode resolution.
+pub fn presentationHint(window: *Window) aqueous.OutputV1.PresentationMode {
     const root_surface = window.rootSurface() orelse return .vsync;
     return switch (server.tearing_control_manager.hintFromSurface(root_surface)) {
         .async => .async,
