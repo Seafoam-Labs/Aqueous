@@ -11,6 +11,7 @@ const server = &@import("../main.zig").server;
 
 const Seat = @import("../Seat.zig");
 const Window = @import("../Window.zig");
+const Pinboard = @import("../Pinboard.zig");
 const CompositorApi = @import("CompositorApi.zig");
 const Mode = @import("Mode.zig").Mode;
 const Trace = @import("Trace.zig");
@@ -456,6 +457,10 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
     aqueous.validateOverviewSnapshot(&snapshot);
     @import("../main.zig").server.window_switcher.validate();
     const focused = aqueous.api.focusedWindow();
+    // A shown pinned window is detached from layout but keeps keyboard focus;
+    // a hidden one is not a policy focus candidate and falls through to the
+    // normal workspace focus replacement below.
+    const pinned_shown = server.pinboard.focusedIsShown(focused);
     const non_window_keyboard_focus = aqueous.api.hasNonWindowKeyboardFocus();
     // A direct focus request is committed by Seat.manageFinish() after policy
     // resolves this transaction. Use that newer target now so placement order
@@ -474,7 +479,7 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
     }
     const pending_new_focus = aqueous.pending_new_focus;
     var pending_new_focus_seen = false;
-    var focused_is_focusable = focused == null;
+    var focused_is_focusable = focused == null or pinned_shown;
     var replacement_focus_requested = false;
     if ((focused != null and focused == aqueous.pending_focus.window) or
         (non_window_keyboard_focus and aqueous.pending_focus.window != 0))
@@ -742,7 +747,7 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
             }
         }
         const focus_valid = if (cycle_focus) |handle| containsWindow(focusable.items, handle) else false;
-        if (!focus_valid and !non_window_keyboard_focus and cycle_selected_output_id == output.id and
+        if (!focus_valid and !pinned_shown and !non_window_keyboard_focus and cycle_selected_output_id == output.id and
             !pointer_selected_output)
         {
             var target = aqueous.focus_history.pick(workspace_key, focusable.items, focusCandidateValid);
@@ -1004,6 +1009,12 @@ fn applyClientWindowRequests(
             );
         },
         .minimize => {
+            // A pinned window treats minimize as hide: the overlay collapses
+            // for every showing seat and the pin is kept.
+            if (server.pinboard.isPinnedHandle(request.handle)) {
+                server.pinboard.hideAllSeats(.request);
+                continue;
+            }
             aqueous.finishInteractiveDragFor(request.handle);
             _ = aqueous.window_states.setClientMinimized(
                 request.handle,
@@ -1046,6 +1057,13 @@ fn activateClientWindow(
     seat: ?[]const u8,
 ) bool {
     _ = aqueous.window_states.get(handle) orelse return false;
+    // Activating a pinned window summons the overlay instead of switching to
+    // its home workspace.
+    if (server.pinboard.isPinnedHandle(handle)) {
+        const target_seat = Pinboard.seatByName(seat) orelse return false;
+        server.pinboard.setShown(target_seat, true);
+        return true;
+    }
     const workspace = aqueous.api.windowWorkspace(handle) orelse return false;
 
     aqueous.finishInteractiveDragFor(handle);
@@ -2249,6 +2267,21 @@ fn runBuiltin(aqueous: *Aqueous, value: []const u8) void {
     if (std.mem.eql(u8, action, "window_switcher_previous")) return @import("../main.zig").server.window_switcher.builtin(true, .all);
     if (std.mem.eql(u8, action, "window_switcher_dismiss")) return @import("../main.zig").server.window_switcher.finish();
     if (std.mem.eql(u8, action, "toggle_overview")) return aqueous.toggleOverview();
+    if (std.mem.eql(u8, action, "toggle_pinboard")) return server.pinboard.toggle(server.input_manager.defaultSeat());
+    if (std.mem.eql(u8, action, "pin_focused_window")) {
+        const seat = server.input_manager.defaultSeat();
+        if (seat.focused == .window) {
+            const window = seat.focused.window;
+            if (window.pinboard.pinned) {
+                server.pinboard.unpin(.requested);
+            } else {
+                server.pinboard.pin(window) catch |err| {
+                    log.debug("pin_focused_window rejected: {}", .{err});
+                };
+            }
+        }
+        return;
+    }
     if (std.mem.eql(u8, action, "close_focused")) {
         if (aqueous.api.focusedWindow()) |handle| aqueous.api.closeWindow(handle);
         return;
@@ -2442,6 +2475,9 @@ pub fn openOverviewOnOutput(aqueous: *Aqueous, explicit_output: ?u64) void {
     defer serverShellDirty();
     if (!aqueous.mode.runsInternal() or !aqueous.api.sessionUnlocked()) return;
     if (aqueous.drag != null or aqueous.api.hasNonWindowKeyboardFocus()) return;
+    // The overview takes over the output; the overlay collapses first so the
+    // pinned window appears as a card on its home workspace instead.
+    server.pinboard.hideAllSeats(.request);
 
     var snapshot = aqueous.api.policySnapshot(util.gpa) catch |err| {
         log.err("unable to snapshot windows for overview: {}", .{err});
@@ -2484,7 +2520,7 @@ pub fn openOverviewOnOutput(aqueous: *Aqueous, explicit_output: ?u64) void {
         .selected = 0,
     };
     errdefer state.cards.deinit(util.gpa);
-    state.cards.ensureTotalCapacity(util.gpa, output.windows.len) catch {
+    state.cards.ensureTotalCapacity(util.gpa, output.windows.len + 1) catch {
         log.err("out of memory building overview", .{});
         return;
     };
@@ -2498,6 +2534,29 @@ pub fn openOverviewOnOutput(aqueous: *Aqueous, explicit_output: ?u64) void {
             .handle = window.handle,
             .source = source_rect,
         });
+    }
+    // The pinned window is detached from the policy snapshot but still belongs
+    // to its home workspace; show it there with a pinned badge.
+    if (server.pinboard.pinnedWindow()) |window| {
+        if (server.pinboard.home_workspace) |home| {
+            if (home.output.policyId() == output.id and home.policyNumber() == output.workspace_number and
+                window.wm_scheduled.accepts_focus)
+            {
+                const source_rect = layout_types.Rect{
+                    .x = server.pinboard.remembered.x,
+                    .y = server.pinboard.remembered.y,
+                    .width = server.pinboard.remembered.width,
+                    .height = server.pinboard.remembered.height,
+                };
+                if (source_rect.width > 0 and source_rect.height > 0) {
+                    state.cards.appendAssumeCapacity(.{
+                        .handle = @bitCast(window.ref),
+                        .source = source_rect,
+                        .pinned = true,
+                    });
+                }
+            }
+        }
     }
     if (state.cards.items.len == 0) return;
     overview_model.arrange(state.cards.items, usable_area);
@@ -2544,6 +2603,10 @@ fn confirmOverview(aqueous: *Aqueous) void {
     if (!aqueous.api.windowOnWorkspace(selected, output_id, workspace_number)) return;
     const window_state = aqueous.window_states.get(selected) orelse return;
     if (window_state.kind() == .minimized) return;
+    if (server.pinboard.isPinnedHandle(selected)) {
+        server.pinboard.setShown(server.input_manager.defaultSeat(), true);
+        return;
+    }
     aqueous.requestFocus(selected);
 }
 
@@ -2635,6 +2698,16 @@ fn validateOverviewSnapshot(aqueous: *Aqueous, snapshot: *const CompositorApi.Po
             return;
         }
         if (!containsWindow(output.windows, card.handle)) {
+            // The pinned window is absent from the policy snapshot by design;
+            // keep its card while the overview stays on its home workspace.
+            if (server.pinboard.isPinnedHandle(card.handle)) {
+                if (server.pinboard.home_workspace) |home| {
+                    if (home.output.policyId() == state.output_id and home.policyNumber() == state.workspace_number) {
+                        index += 1;
+                        continue;
+                    }
+                }
+            }
             if (!aqueous.api.overviewWindowDisappearing(card.handle)) {
                 aqueous.cancelOverview();
                 return;

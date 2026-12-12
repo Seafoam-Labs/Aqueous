@@ -143,6 +143,8 @@ const defaults = [_]struct { []const u8, []const u8 }{
     .{ "toggle_scrolling_full_width", "Super+Shift+Z" },       .{ "toggle_floating", "Super+Shift+Space" },
     .{ "toggle_minimize", "Super+N" },                         .{ "unminimize_last", "Super+Shift+N" },
     .{ "lock_screen", "Super+Ctrl+L" },                        .{ "untrap_pointer", "Super+grave" },
+    // The pinboard toggle stays reachable under keyboard seizure (escape verb).
+    .{ "toggle_pinboard", "Super+F1" },                        .{ "pin_focused_window", "Super+Shift+F1" },
 };
 
 pub fn initDefaults(snapshot: *Snapshot) void {
@@ -173,7 +175,8 @@ pub fn initDefaults(snapshot: *Snapshot) void {
 pub fn isEscapeVerb(verb: []const u8) bool {
     if (std.mem.eql(u8, verb, "builtin:cycle_focus") or
         std.mem.eql(u8, verb, "builtin:cycle_focus_reverse") or
-        std.mem.eql(u8, verb, "builtin:untrap_pointer")) return true;
+        std.mem.eql(u8, verb, "builtin:untrap_pointer") or
+        std.mem.eql(u8, verb, "builtin:toggle_pinboard")) return true;
     return std.mem.startsWith(u8, verb, "builtin:window_switcher_");
 }
 
@@ -465,6 +468,8 @@ test "escape verbs stay reachable under keyboard seizure" {
     try std.testing.expect(isEscapeVerb("builtin:window_switcher_next"));
     try std.testing.expect(isEscapeVerb("builtin:window_switcher_previous"));
     try std.testing.expect(isEscapeVerb("builtin:window_switcher_dismiss"));
+    try std.testing.expect(isEscapeVerb("builtin:toggle_pinboard"));
+    try std.testing.expect(!isEscapeVerb("builtin:pin_focused_window"));
     try std.testing.expect(!isEscapeVerb("builtin:focus_workspace_1"));
     try std.testing.expect(!isEscapeVerb("builtin:toggle_fullscreen"));
     try std.testing.expect(!isEscapeVerb("builtin:toggle_overview"));
@@ -477,11 +482,24 @@ test "escape verbs stay reachable under keyboard seizure" {
 test "default escape chords bind escape verbs" {
     var snapshot: Snapshot = .{};
     initDefaults(&snapshot);
-    for ([_][]const u8{ "Alt+Tab", "Alt+Shift+Tab", "Super+Tab", "Super+Shift+Tab", "Super+grave" }) |text| {
+    for ([_][]const u8{ "Alt+Tab", "Alt+Shift+Tab", "Super+Tab", "Super+Shift+Tab", "Super+grave", "Super+F1" }) |text| {
         const chord = parseChord(text).?;
         const verb = snapshot.find(chord.keysym, chord.modifiers).?;
         try std.testing.expect(isEscapeVerb(verb));
     }
+}
+
+test "pinboard defaults use F1 chords and leave workspace brackets intact" {
+    var snapshot: Snapshot = .{};
+    initDefaults(&snapshot);
+    const toggle = parseChord("Super+F1").?;
+    const pin = parseChord("Super+Shift+F1").?;
+    try std.testing.expectEqualStrings("builtin:toggle_pinboard", snapshot.find(toggle.keysym, toggle.modifiers).?);
+    try std.testing.expectEqualStrings("builtin:pin_focused_window", snapshot.find(pin.keysym, pin.modifiers).?);
+    const up = parseChord("Super+Bracketleft").?;
+    const down = parseChord("Super+Bracketright").?;
+    try std.testing.expectEqualStrings("builtin:focus_workspace_up", snapshot.find(up.keysym, up.modifiers).?);
+    try std.testing.expectEqualStrings("builtin:focus_workspace_down", snapshot.find(down.keysym, down.modifiers).?);
 }
 
 test "shipped defaults bind touchpad workspace and menu gestures" {

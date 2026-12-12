@@ -77,6 +77,9 @@ layers: struct {
     /// so a video pop-out stays visible over games and players, below the
     /// layer-shell overlay (notifications, lock screen).
     pip: *wlr.SceneTree,
+    /// The pinboard overlay: the pinned window shown above every workspace's
+    /// content (including fullscreen), below the layer-shell overlay.
+    pinboard: *wlr.SceneTree,
     /// Overlay layer shell layer
     overlay: *wlr.SceneTree,
     /// Popups from xdg-shell and input-method-v2 clients
@@ -120,6 +123,7 @@ pub fn init(scene: *Scene) !void {
             .top = try normal_tree.createSceneTree(),
             .fullscreen = try normal_tree.createSceneTree(),
             .pip = try normal_tree.createSceneTree(),
+            .pinboard = try normal_tree.createSceneTree(),
             .overlay = try normal_tree.createSceneTree(),
             .popups = try normal_tree.createSceneTree(),
             .override_redirect = if (build_options.xwayland) try normal_tree.createSceneTree(),

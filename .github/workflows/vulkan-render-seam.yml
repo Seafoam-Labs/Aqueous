@@ -21,6 +21,7 @@ on:
       - 'compositor/scripts/test-vulkan-effects.sh'
       - 'compositor/scripts/test-vulkan-render-seam.sh'
       - 'compositor/scripts/test-aqueous-protocols.py'
+      - 'compositor/scripts/test-pinboard.py'
       - 'compositor/scripts/test-pointer-warp.py'
       - 'compositor/scripts/test-pointer-enter.py'
       - 'compositor/scripts/test-vulkan-presentation.sh'
@@ -50,6 +51,7 @@ on:
       - 'compositor/scripts/test-vulkan-effects.sh'
       - 'compositor/scripts/test-vulkan-render-seam.sh'
       - 'compositor/scripts/test-aqueous-protocols.py'
+      - 'compositor/scripts/test-pinboard.py'
       - 'compositor/scripts/test-pointer-warp.py'
       - 'compositor/scripts/test-pointer-enter.py'
       - 'compositor/scripts/test-vulkan-presentation.sh'
@@ -215,6 +217,16 @@ jobs:
               --prefix "$RUNNER_TEMP/aqueous-protocol-test"
           for policy in internal external compare; do
             python3 scripts/test-aqueous-protocols.py \
+              --compositor "$RUNNER_TEMP/aqueous-protocol-test/bin/aqueous" \
+              --policy "$policy"
+          done
+
+      - name: Test pinboard overlay
+        shell: bash
+        run: |
+          cd compositor
+          for policy in internal external compare; do
+            python3 scripts/test-pinboard.py \
               --compositor "$RUNNER_TEMP/aqueous-protocol-test/bin/aqueous" \
               --policy "$policy"
           done

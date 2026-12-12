@@ -15,7 +15,7 @@ const Options = struct {
 
 pub fn handles(args: []const [:0]const u8) bool {
     if (args.len < 2) return false;
-    for ([_][]const u8{ "shell", "window", "workspace", "session", "keyboard", "overview" }) |name|
+    for ([_][]const u8{ "shell", "window", "workspace", "session", "keyboard", "overview", "pinboard" }) |name|
         if (std.mem.eql(u8, args[1], name)) return true;
     return false;
 }
@@ -100,6 +100,16 @@ fn parse(args: []const [:0]const u8) !Options {
             opts.value = take(&flags, "--output") orelse return error.InvalidArguments;
             if (std.mem.eql(u8, verb, "show")) opts.action = .overview_show else if (std.mem.eql(u8, verb, "toggle")) opts.action = .overview_toggle else return error.InvalidArguments;
         }
+    } else if (std.mem.eql(u8, family, "pinboard")) {
+        if (std.mem.eql(u8, verb, "pin")) {
+            opts.action = .pinboard_pin;
+            opts.target = take(&flags, "--id") orelse return error.InvalidArguments;
+        } else if (std.mem.eql(u8, verb, "unpin")) {
+            opts.action = .pinboard_unpin;
+        } else if (std.mem.eql(u8, verb, "show") or std.mem.eql(u8, verb, "hide") or std.mem.eql(u8, verb, "toggle")) {
+            opts.action = if (std.mem.eql(u8, verb, "show")) .pinboard_show else if (std.mem.eql(u8, verb, "hide")) .pinboard_hide else .pinboard_toggle;
+            opts.seat = take(&flags, "--seat") orelse "";
+        } else return error.InvalidArguments;
     } else return error.InvalidArguments;
     if (flags.count() != 0) return error.InvalidArguments;
     return opts;
@@ -152,6 +162,7 @@ pub fn run(args: []const [:0]const u8, output: *std.Io.Writer) !void {
     if (!state.ready) return error.MissingCapabilities;
     if (options.mode == .capabilities) return;
     if (options.mode == .command and options.action == .session_reload and manager.getVersion() < 2) return error.UnsupportedCompositor;
+    if (options.mode == .command and @backingInt(options.action) >= @backingInt(Protocol.Action.pinboard_show) and manager.getVersion() < 5) return error.UnsupportedCompositor;
     if (options.mode == .command) manager.command(1, options.action, options.target, options.seat, options.value) else if (manager.getVersion() >= 3) manager.subscribeUnmanaged() else manager.subscribe();
     while (!state.done and state.failure == null) {
         try pump(display, if (options.mode == .watch and state.sequence != null) null else deadline);
@@ -192,7 +203,7 @@ fn onRegistry(registry: *wl.Registry, event: wl.Registry.Event, state: *State) v
     switch (event) {
         .global => |g| {
             if (!std.mem.eql(u8, std.mem.span(g.interface), std.mem.span(Protocol.interface.name))) return;
-            state.manager = registry.bind(g.name, Protocol, @min(g.version, 3)) catch {
+            state.manager = registry.bind(g.name, Protocol, @min(g.version, 5)) catch {
                 state.failure = error.OutOfMemory;
                 return;
             };
@@ -341,6 +352,28 @@ test "shell CLI rejects ambiguous or unknown mutation arguments" {
     const opts = try parse(&.{ "aqueousctl", "workspace", "rename", "--id", "7", "--name", "quoted \"name\"", "--json" });
     try t.expectEqual(Protocol.Action.workspace_rename, opts.action);
     try t.expectEqualStrings("quoted \"name\"", opts.value);
+}
+
+test "pinboard CLI parses visibility, pin and unpin forms" {
+    const t = std.testing;
+    try t.expect(handles(&.{ "aqueousctl", "pinboard", "toggle", "--json" }));
+    const show = try parse(&.{ "aqueousctl", "pinboard", "show", "--seat", "seat0", "--json" });
+    try t.expectEqual(Protocol.Action.pinboard_show, show.action);
+    try t.expectEqualStrings("seat0", show.seat);
+    const toggle = try parse(&.{ "aqueousctl", "pinboard", "toggle", "--json" });
+    try t.expectEqual(Protocol.Action.pinboard_toggle, toggle.action);
+    try t.expectEqualStrings("", toggle.seat);
+    const hide = try parse(&.{ "aqueousctl", "pinboard", "hide", "--json" });
+    try t.expectEqual(Protocol.Action.pinboard_hide, hide.action);
+    const pin = try parse(&.{ "aqueousctl", "pinboard", "pin", "--id", "abc123", "--json" });
+    try t.expectEqual(Protocol.Action.pinboard_pin, pin.action);
+    try t.expectEqualStrings("abc123", pin.target);
+    const unpin = try parse(&.{ "aqueousctl", "pinboard", "unpin", "--json" });
+    try t.expectEqual(Protocol.Action.pinboard_unpin, unpin.action);
+    try t.expectError(error.InvalidArguments, parse(&.{ "aqueousctl", "pinboard", "show", "--output", "DP-1", "--json" }));
+    try t.expectError(error.InvalidArguments, parse(&.{ "aqueousctl", "pinboard", "pin", "--json" }));
+    try t.expectError(error.InvalidArguments, parse(&.{ "aqueousctl", "pinboard", "unpin", "--id", "x", "--json" }));
+    try t.expectError(error.InvalidArguments, parse(&.{ "aqueousctl", "pinboard", "toggle" }));
 }
 
 test "batch continuity requires exact base and session" {

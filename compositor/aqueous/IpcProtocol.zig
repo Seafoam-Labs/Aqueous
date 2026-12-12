@@ -92,6 +92,9 @@ pub fn command(a: std.mem.Allocator, params: std.json.ObjectMap) !Types.Command 
         .{ "overview.toggle", Types.Action.overview_toggle },       .{ "session.exit", Types.Action.session_exit },
         .{ "session.reload", Types.Action.session_reload },         .{ "switcher.next", Types.Action.switcher_next },
         .{ "switcher.previous", Types.Action.switcher_previous },   .{ "switcher.dismiss", Types.Action.switcher_dismiss },
+        .{ "pinboard.show", Types.Action.pinboard_show },           .{ "pinboard.hide", Types.Action.pinboard_hide },
+        .{ "pinboard.toggle", Types.Action.pinboard_toggle },       .{ "pinboard.pin", Types.Action.pinboard_pin },
+        .{ "pinboard.unpin", Types.Action.pinboard_unpin },
     };
     const selected: Types.Action = blk: {
         inline for (mappings) |mapping| if (std.mem.eql(u8, action, mapping[0])) break :blk mapping[1];
@@ -159,6 +162,15 @@ pub fn command(a: std.mem.Allocator, params: std.json.ObjectMap) !Types.Command 
             cmd.value = try string(fields, "output");
         },
         .overview_hide, .session_exit, .session_reload => try only(fields, &.{}),
+        .pinboard_show, .pinboard_hide, .pinboard_toggle => {
+            try only(fields, &.{"seat"});
+            cmd.seat = try optionalString(fields, "seat");
+        },
+        .pinboard_pin => {
+            try only(fields, &.{"id"});
+            cmd.target = try string(fields, "id");
+        },
+        .pinboard_unpin => try only(fields, &.{}),
         .window_move_output => unreachable,
     }
     return cmd;
@@ -197,6 +209,31 @@ test "typed command conversion rejects ambiguous moves and nonboolean state" {
         "{\"action\":\"window.fullscreen\",\"fields\":{\"id\":\"w\",\"value\":\"true\"}}",
         "{\"action\":\"session.exit\",\"fields\":{\"extra\":true}}",
         "{\"action\":\"session.reload\",\"fields\":{\"extra\":true}}",
+    }) |bytes| {
+        const bad = try std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{});
+        try std.testing.expectError(error.Invalid, command(a, bad.object));
+    }
+}
+
+test "pinboard commands map visibility, pin and unpin with bounded fields" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const toggle = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"action\":\"pinboard.toggle\",\"fields\":{\"seat\":\"default\"}}", .{});
+    const cmd = try command(a, toggle.object);
+    try std.testing.expectEqual(Types.Action.pinboard_toggle, cmd.action);
+    try std.testing.expectEqualStrings("default", cmd.seat);
+    const pin = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"action\":\"pinboard.pin\",\"fields\":{\"id\":\"w\"}}", .{});
+    const pin_cmd = try command(a, pin.object);
+    try std.testing.expectEqual(Types.Action.pinboard_pin, pin_cmd.action);
+    try std.testing.expectEqualStrings("w", pin_cmd.target);
+    const unpin = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"action\":\"pinboard.unpin\",\"fields\":{}}", .{});
+    try std.testing.expectEqual(Types.Action.pinboard_unpin, (try command(a, unpin.object)).action);
+    for ([_][]const u8{
+        "{\"action\":\"pinboard.show\",\"fields\":{\"output\":\"2\"}}",
+        "{\"action\":\"pinboard.pin\",\"fields\":{}}",
+        "{\"action\":\"pinboard.unpin\",\"fields\":{\"id\":\"w\"}}",
+        "{\"action\":\"pinboard.toggle\",\"fields\":{\"seat\":\"default\",\"extra\":true}}",
     }) |bytes| {
         const bad = try std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{});
         try std.testing.expectError(error.Invalid, command(a, bad.object));

@@ -47,7 +47,7 @@ pub fn init(manager: *WindowInfoManager) !void {
         .global = try wl.Global.create(
             server.wl_server,
             aqueous.WindowInfoManagerV1,
-            10,
+            11,
             *WindowInfoManager,
             manager,
             bind,
@@ -455,6 +455,9 @@ fn sendSnapshot(
         .fixed_position = snapshot.fixed_position,
         .skip_switcher = snapshot.skip_switcher,
         .skip_taskbar = snapshot.skip_taskbar,
+        // The pinned bit was added with manager version 11; older binds keep
+        // receiving the version 10 bit set.
+        .pinned = manager.getVersion() >= 11 and snapshot.pinned,
     });
     info.sendLayout(snapshot.layout.ptr);
     // Content-type reporting was added with manager version 4; older clients

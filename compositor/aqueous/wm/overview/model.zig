@@ -11,6 +11,9 @@ pub const Card = struct {
     handle: layout.Handle,
     source: layout.Rect,
     target: layout.Rect = .empty,
+    /// The card's window is pinned to the pinboard; the overview draws a
+    /// badge so the tray occupant is recognizable on its home workspace.
+    pinned: bool = false,
 };
 
 pub const State = struct {

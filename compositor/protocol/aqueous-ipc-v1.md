@@ -142,11 +142,17 @@ Use the existing DMS action vocabulary:
 | `keyboard.next` | optional `seat` and `group` |
 | `overview.show`, `overview.toggle` | `output` |
 | `overview.hide`, `session.exit` | Empty object |
+| `pinboard.show`, `pinboard.hide`, `pinboard.toggle` | optional `seat` |
+| `pinboard.pin` | `id` |
+| `pinboard.unpin` | Empty object |
 
 Here `output` is a runtime output ID, `workspace` a runtime workspace ID,
 `group` a keyboard group ID, and `seat` a seat name. Resolve runtime IDs
 inside the shared backend rather than converting IDs to connector names in DMS.
 Omitting seat requires exactly one seat; omitted group uses its active group.
+Pinboard commands drive the single-window pinned overlay (see
+aqueous-pinboard-v1 and the shell protocol's `pinboard` capability); pinning
+leaves the overlay hidden, and show/hide/toggle are per seat and idempotent.
 
 Resolve targets when executing at a settled transaction. Recheck session lock,
 policy mode and per-object eligibility there. Command errors include `invalid`,

@@ -180,6 +180,11 @@ aqueousctl keyboard next [--seat SEAT] [--group ID] --json
 aqueousctl overview show --output CONNECTOR --json
 aqueousctl overview hide --json
 aqueousctl overview toggle --output CONNECTOR --json
+aqueousctl pinboard show [--seat SEAT] --json
+aqueousctl pinboard hide [--seat SEAT] --json
+aqueousctl pinboard toggle [--seat SEAT] --json
+aqueousctl pinboard pin --id WINDOW_ID --json
+aqueousctl pinboard unpin --json
 aqueousctl session exit --json
 aqueousctl session reload --json
 ```
@@ -209,6 +214,18 @@ idempotent. Show on a different output cancels the old overview first. Empty
 workspaces or policy conditions that prohibit overview return `unavailable`.
 The overview is global, and its output/selection is reported in the session
 entity. Lock and normal compositor cancellation rules remain authoritative.
+
+Pinboard commands require manager version 5, advertised by the `pinboard`
+capability. The pinboard holds exactly one pinned window detached from
+workspace layout; visibility is per seat. `pinboard.pin` takes a shell window
+ID and leaves the overlay hidden; pinning replaces any previous occupant.
+`pinboard.show`/`hide`/`toggle` accept the usual seat selection and are
+idempotent; toggle with an empty slot has no effect. `pinboard.unpin` returns
+the window to its home workspace and is idempotent. The JSON socket equivalents
+are `pinboard.show`, `pinboard.hide`, `pinboard.toggle` (optional `seat`),
+`pinboard.pin` (`id`) and `pinboard.unpin` (empty fields). The dedicated
+`aqueous-pinboard-v1` protocol remains the source of truth for pin state; the
+shell stream does not mirror it in version 1.
 
 One outstanding command is allowed per manager. Requests are queued until a
 settled transaction and their targets are resolved then, so disappearing objects

@@ -18,10 +18,12 @@
     query and live control of the compositor-owned cursor theme. Version 8 adds
     client-provided toplevel tags, descriptions, and tag rule matchers. Version 9
     adds independent enumeration of unmanaged XWayland surfaces. Version 10 adds
-    full-output direct scanout state to overlay-plane snapshots.
+    full-output direct scanout state to overlay-plane snapshots. Version 11 adds
+    the pinned state flag for windows held by the pinboard overlay
+    (aqueous-pinboard-v1).
   </description>
 
-  <interface name="aqueous_window_info_manager_v1" version="10">
+  <interface name="aqueous_window_info_manager_v1" version="11">
     <description summary="window information factory">
       Create a one-shot information snapshot for an Aqueous toplevel.
     </description>
@@ -129,11 +131,11 @@
     </request>
   </interface>
 
-  <interface name="aqueous_window_info_v1" version="8">
+  <interface name="aqueous_window_info_v1" version="11">
     <description summary="one-shot window information snapshot">
       A read-only snapshot of compositor-owned state for one mapped toplevel.
       The state bitfield also reports stacking layer, snap, fixed-position,
-      switcher, and taskbar policy without adding event opcodes.
+      switcher, taskbar and pinboard policy without adding event opcodes.
     </description>
 
     <enum name="backend">
@@ -154,6 +156,8 @@
       <entry name="fixed_position" value="512"/>
       <entry name="skip_switcher" value="1024"/>
       <entry name="skip_taskbar" value="2048"/>
+      <entry name="pinned" value="4096" since="11"
+             summary="the window is pinned to the pinboard overlay"/>
     </enum>
 
     <enum name="matcher">

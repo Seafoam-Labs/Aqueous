@@ -22,6 +22,11 @@ pub const Action = enum(u32) {
     switcher_next,
     switcher_previous,
     switcher_dismiss,
+    pinboard_show,
+    pinboard_hide,
+    pinboard_toggle,
+    pinboard_pin,
+    pinboard_unpin,
 };
 
 pub const Status = enum(u32) {

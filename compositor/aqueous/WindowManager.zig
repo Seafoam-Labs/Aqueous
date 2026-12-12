@@ -607,6 +607,11 @@ fn renderStart(wm: *WindowManager) void {
     log.debug("render sequence start", .{});
     server.aqueous.traceCycle(.render_start, wm.object != null);
 
+    // The pinboard owns the pinned window's rendering contract under every
+    // policy: the integrated layout skips it, and an external WM's placement
+    // is overridden here so pin/hide/show stay atomic compositor state.
+    server.pinboard.applyToRender();
+
     {
         var it = wm.rendering_requested.list.iterator(.forward);
         while (it.next()) |node| {
@@ -670,9 +675,10 @@ fn renderFinish(wm: *WindowManager) void {
                 .window => |window| {
                     hash.update(@ptrCast(&window.ref));
                     // The scene layer is part of the order identity: a window
-                    // moving between windows/fullscreen/PiP trees must reorder
-                    // even when its relative position in the list is unchanged.
-                    const scene_layer: u8 = if (window.inPipLayer()) 2 else if (window.inFullscreenLayer()) 1 else 0;
+                    // moving between windows/fullscreen/PiP/pinboard trees must
+                    // reorder even when its relative position in the list is
+                    // unchanged.
+                    const scene_layer: u8 = if (window.pinboard.pinned) 3 else if (window.inPipLayer()) 2 else if (window.inFullscreenLayer()) 1 else 0;
                     hash.update(&.{scene_layer});
                 },
                 .shell_surface => |shell_surface| {
@@ -696,7 +702,12 @@ fn renderFinish(wm: *WindowManager) void {
                 .window => |window| {
                     window.renderFinish();
                     if (!reorder) continue;
-                    if (window.inPipLayer()) {
+                    if (window.pinboard.pinned) {
+                        // Above every workspace's content, including fullscreen
+                        // and PiP, below the layer-shell overlay.
+                        window.tree.node.reparent(server.scene.layers.pinboard);
+                        window.tree.node.raiseToTop();
+                    } else if (window.inPipLayer()) {
                         // Above fullscreen windows and the shell surfaces which
                         // follow them, so a video pop-out is never covered.
                         window.tree.node.reparent(server.scene.layers.pip);

@@ -48,14 +48,20 @@ aqueousctl overview show --output OUTPUT --json
 aqueousctl overview hide --json
 aqueousctl overview toggle --output OUTPUT --json
 
+aqueousctl pinboard show [--seat SEAT] --json
+aqueousctl pinboard hide [--seat SEAT] --json
+aqueousctl pinboard toggle [--seat SEAT] --json
+aqueousctl pinboard pin --id WINDOW_ID --json
+aqueousctl pinboard unpin --json
+
 aqueousctl session reload --json
 aqueousctl session exit --json
 ```
 
 `true|false` means choose exactly one value. Keep the displayed argument order
 for `layout` and `cursor`; their parsers require it. Shell command families
-(`shell`, `window`, `workspace`, `keyboard`, `overview`, `session`) require
-`--json`. `scene` supports `--dot`, not `--json`.
+(`shell`, `window`, `workspace`, `keyboard`, `overview`, `pinboard`, `session`)
+require `--json`. `scene` supports `--dot`, not `--json`.
 
 ## Inspect windows and generate rules
 
@@ -288,6 +294,28 @@ aqueousctl overview hide --json
 
 Show and toggle require an output name. Hide takes no output. Repeated show
 and hide requests are idempotent.
+
+## Control the pinboard
+
+```sh
+aqueousctl pinboard pin --id "WINDOW_ID" --json
+aqueousctl pinboard show --json
+aqueousctl pinboard toggle --json
+aqueousctl pinboard hide --json
+aqueousctl pinboard unpin --json
+```
+
+The pinboard holds exactly one pinned window, reachable from every workspace.
+Pinning stores the window hidden; `show` summons it above the active workspace
+on the seat's focused output and gives it keyboard focus, `hide` collapses it
+and restores the previous focus. `pin` takes a shell window ID (the same
+convention as `window move`); pinning while another window is pinned replaces
+it. Repeated show/hide requests and `unpin` with an empty slot are idempotent.
+`show`, `hide`, and `toggle` accept `--seat` under the usual seat rules.
+These commands require shell manager version 5; check the `pinboard`
+capability if supporting older builds. The compositor keybinds
+`builtin:toggle_pinboard` and `builtin:pin_focused_window` drive the same
+state without a shell client.
 
 ## Reload configuration or end the session
 

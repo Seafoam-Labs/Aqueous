@@ -164,6 +164,8 @@ wm: WindowManager,
 aqueous: Aqueous,
 workspace_manager: WorkspaceManager,
 window_info_manager: WindowInfoManager,
+pinboard: @import("Pinboard.zig") = .{},
+pinboard_protocol: @import("PinboardProtocol.zig") = .{},
 shell_manager: @import("ShellManager.zig") = .{},
 ipc_server: @import("IpcServer.zig") = .{},
 shortcuts: @import("ShortcutInhibitManager.zig") = .{},
@@ -412,6 +414,7 @@ pub fn init(
     try server.idle_inhibit_manager.init();
     try server.lock_manager.init();
     try server.shell_manager.init();
+    try server.pinboard_protocol.init();
     try server.input_activity.init();
     try server.shortcuts.init();
     try server.background_effect_manager.init();
@@ -734,6 +737,7 @@ fn blocklist(server: *Server, global: *const wl.Global) bool {
         global == server.foreign_toplevel_list.global or
         global == server.window_info_manager.global or
         global == server.shell_manager.global or
+        global == server.pinboard_protocol.global or
         global == server.toplevel_capture_source_manager.global or
         global == server.export_dmabuf_manager.global or
         global == server.data_control_manager.global or

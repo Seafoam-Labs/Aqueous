@@ -193,9 +193,13 @@ pub fn policyRequestFocus(seat: *Seat, handle: u64) void {
     const ref: Window.Ref = @bitCast(Window.resolveModalHandle(handle));
     if (ref.get()) |window| {
         seat.modal_focus_origin = .{ .requested = @bitCast(handle), .resolved = ref };
-        if (window.workspace) |workspace| {
-            seat.selected_output = workspace.output;
-            seat.selected_output_from_pointer = false;
+        // A pinned window renders on the showing seat's focused output, not
+        // on its home workspace's output; the pinboard owns the selection.
+        if (!window.pinboard.pinned) {
+            if (window.workspace) |workspace| {
+                seat.selected_output = workspace.output;
+                seat.selected_output_from_pointer = false;
+            }
         }
         seat.wm_requested.focus = .{ .window = ref };
     }
@@ -211,6 +215,7 @@ pub fn policySelectOutput(seat: *Seat, output: *Output) void {
     defer server.shell_manager.dirty();
     seat.selected_output = output;
     seat.selected_output_from_pointer = false;
+    server.pinboard.seatOutputChanged(seat);
 }
 
 /// Select an output from physical pointer motion. Unlike an explicit selection,
@@ -220,6 +225,7 @@ pub fn policySelectOutputFromPointer(seat: *Seat, output: *Output) void {
     defer server.shell_manager.dirty();
     seat.selected_output = output;
     seat.selected_output_from_pointer = true;
+    server.pinboard.seatOutputChanged(seat);
 }
 
 pub fn policyForgetOutput(seat: *Seat, output: *Output) void {
@@ -227,6 +233,7 @@ pub fn policyForgetOutput(seat: *Seat, output: *Output) void {
     if (seat.selected_output == output) {
         seat.selected_output = null;
         seat.selected_output_from_pointer = false;
+        server.pinboard.outputLost(seat);
     }
 }
 
@@ -384,6 +391,8 @@ pub fn create(name: [*:0]const u8) !void {
 
 pub fn destroy(seat: *Seat) void {
     server.window_switcher.removeSeat(seat);
+    server.pinboard.seatDestroyed(seat);
+    server.pinboard_protocol.seatDestroyed(seat);
     seat.toplevel_drag.cancel();
     seat.makeInert();
 
@@ -1053,7 +1062,7 @@ pub fn focus(seat: *Seat, new_focus: Focus) void {
         .override_redirect, .none => {},
     }
     seat.focused = new_focus;
-    if (new_focus == .window) {
+    if (new_focus == .window and !new_focus.window.pinboard.pinned) {
         if (new_focus.window.workspace) |workspace| {
             seat.selected_output = workspace.output;
             seat.selected_output_from_pointer = false;

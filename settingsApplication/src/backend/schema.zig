@@ -230,6 +230,8 @@ pub const fields = [_]Field{
     k("screenshot", "Print"),
     k("close_focused", "Super+Q"),
     k("toggle_overview", "Super+W"),
+    k("toggle_pinboard", "Super+F1"),
+    k("pin_focused_window", "Super+Shift+F1"),
     k("cycle_focus", "[\"Super+Tab\", \"Alt+Tab\"]"),
     k("cycle_focus_reverse", "[\"Super+Shift+Tab\", \"Alt+Shift+Tab\"]"),
     k("window_switcher_next", ""),

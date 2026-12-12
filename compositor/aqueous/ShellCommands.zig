@@ -176,6 +176,29 @@ pub fn execute(cmd: Types.Command) Types.Status {
                 if (server.aqueous.overview == null) return .unavailable;
             }
         },
+        .pinboard_show, .pinboard_hide, .pinboard_toggle => {
+            if (target.len != 0 or value.len != 0) return .invalid;
+            const seat = findSeat(seat_name) orelse return if (seat_name.len == 0) .ambiguous_seat else .not_found;
+            switch (action) {
+                .pinboard_show => server.pinboard.setShown(seat, true),
+                .pinboard_hide => server.pinboard.setShown(seat, false),
+                .pinboard_toggle => server.pinboard.toggle(seat),
+                else => unreachable,
+            }
+        },
+        .pinboard_pin => {
+            if (seat_name.len != 0 or value.len != 0) return .invalid;
+            const window = findWindow(target) orelse return .not_found;
+            server.pinboard.pin(window) catch |err| return switch (err) {
+                error.NoWindow => .not_found,
+                error.Unmanaged => .unsupported,
+                error.Locked => .locked,
+            };
+        },
+        .pinboard_unpin => {
+            if (target.len != 0 or seat_name.len != 0 or value.len != 0) return .invalid;
+            server.pinboard.unpin(.requested);
+        },
     }
     return .applied;
 }

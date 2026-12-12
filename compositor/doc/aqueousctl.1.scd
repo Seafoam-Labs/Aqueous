@@ -39,6 +39,12 @@ aqueousctl - inspect and control Aqueous compositor state
 
 *aqueousctl overview* _show|hide|toggle_ [*--output* _NAME_] *--json*
 
+*aqueousctl pinboard* _show|hide|toggle_ [*--seat* _SEAT_] *--json*
+
+*aqueousctl pinboard* _pin_ *--id* _ID_ *--json*
+
+*aqueousctl pinboard* _unpin_ *--json*
+
 *aqueousctl session exit --json*
 
 # DESCRIPTION
@@ -187,6 +193,21 @@ aqueous_shell_manager_v1 protocol for live state and typed policy actions.
 *overview show|hide|toggle [--output NAME] --json*
 	Control Aqueous's existing overview. Show and toggle require an output;
 	hide takes no output. Repeated show/hide are idempotent.
+
+*pinboard show|hide|toggle [--seat SEAT] --json*
+	Control the pinned-window overlay for a seat. Show summons the pinned
+	window above the active workspace and focuses it; hide collapses it and
+	restores the previous focus. Repeated show/hide are idempotent; toggle
+	with nothing pinned has no effect. Requires shell manager version 5
+	(the pinboard capability).
+
+*pinboard pin --id ID --json*
+	Pin a stable window ID to the single-session pinboard slot, hidden.
+	Pinning replaces any previously pinned window.
+
+*pinboard unpin --json*
+	Release the pinned window back to its home workspace. Idempotent when
+	nothing is pinned.
 
 *session exit --json*
 	Request orderly compositor termination after an accepted acknowledgement.

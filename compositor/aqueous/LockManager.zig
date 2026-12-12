@@ -88,6 +88,7 @@ fn handleLock(listener: *wl.Listener(*wlr.SessionLockV1), lock: *wlr.SessionLock
         server.window_switcher.dismiss();
         server.aqueous.cancelSnapPreview();
         server.system_bell.cancel();
+        server.pinboard.onLock();
         manager.state = .waiting_for_lock_surfaces;
         server.input_activity.refresh();
         server.drm_lease.setLocked(true);

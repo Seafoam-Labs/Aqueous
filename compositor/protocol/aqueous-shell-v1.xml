@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT</copyright>
     acknowledge each bounded batch before another is sent. Intermediate states
     may be coalesced; base_sequence identifies the state to which a delta applies.
   </description>
-  <interface name="aqueous_shell_manager_v1" version="4">
+  <interface name="aqueous_shell_manager_v1" version="5">
     <enum name="decoration_placement">
       <entry name="above" value="0" summary="rendered above the window content (titlebar layer)"/>
       <entry name="below" value="1" summary="rendered below the window content (shadow/backdrop layer)"/>
@@ -31,6 +31,11 @@ SPDX-License-Identifier: MIT</copyright>
       <entry name="overview_hide" value="13"/>
       <entry name="overview_toggle" value="14"/>
       <entry name="session_reload" value="15" since="2" summary="reload configuration through the normal policy reload path"/>
+      <entry name="pinboard_show" value="19" since="5" summary="show the pinboard overlay for a seat"/>
+      <entry name="pinboard_hide" value="20" since="5" summary="hide the pinboard overlay for a seat"/>
+      <entry name="pinboard_toggle" value="21" since="5" summary="invert pinboard overlay visibility for a seat"/>
+      <entry name="pinboard_pin" value="22" since="5" summary="pin a window to the pinboard (hidden afterwards)"/>
+      <entry name="pinboard_unpin" value="23" since="5" summary="release the pinned window"/>
     </enum>
     <enum name="status">
       <entry name="applied" value="0"/>

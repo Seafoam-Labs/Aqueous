@@ -272,6 +272,7 @@ pub const InfoSnapshot = struct {
     fixed_position: bool,
     skip_switcher: bool,
     skip_taskbar: bool,
+    pinned: bool,
     layout: [:0]const u8,
 };
 
@@ -288,6 +289,11 @@ output_recovery: ?struct { workspace_number: u32, fullscreen: bool } = null,
 output_home: ?struct { name: []const u8, workspace_number: u32 } = null,
 /// Node in the owning workspace's member list (`Workspace.windows`).
 workspace_link: wl.list.Link,
+
+/// Pinboard overlay membership. The session slot, home workspace and
+/// remembered geometry live in `server.pinboard`; this flag detaches the
+/// window from workspace layout and switches rendering to overlay rules.
+pinboard: struct { pinned: bool = false } = .{},
 
 /// The window management protocol object for this window
 /// Created in manageStart() when state is .ready
@@ -1006,6 +1012,7 @@ pub fn destroy(window: *Window) void {
     }
     assert(window.object == null);
     window.forgetOutputHome();
+    server.pinboard.forgetDestroyed(window);
 
     // A backend destroy event can arrive after policy assigned the window to a
     // workspace but before the surface ever mapped. Those windows never receive
@@ -1056,6 +1063,7 @@ pub fn setWorkspace(window: *Window, workspace: *Workspace) void {
 fn assignWorkspace(window: *Window, workspace: *Workspace) void {
     window.output_recovery = null;
     if (window.workspace == workspace) return;
+    server.pinboard.followWorkspace(window, window.workspace, workspace);
     // Presentation clipping belongs to the original workspace/output viewport.
     window.cancelSlide();
     window.workspace_link.remove();
@@ -1087,6 +1095,7 @@ pub fn clearWorkspace(window: *Window) void {
 /// Safe to call while the owning output iterates its workspace list.
 pub fn detachWorkspace(window: *Window) void {
     if (window.workspace == null) return;
+    server.pinboard.followWorkspace(window, window.workspace, null);
     window.workspace_link.remove();
     window.workspace_link.init();
     window.workspace = null;
@@ -1602,7 +1611,9 @@ pub fn shouldSuspend(window: *Window, prospective: bool) bool {
                 (sent.height != null and sent.height.? != toplevel.geometry.height)) return false;
         },
     }
-    const workspace_visible = if (window.workspace) |ws|
+    const workspace_visible = if (window.pinboard.pinned)
+        true
+    else if (window.workspace) |ws|
         ws.isActive() or ws.output.prev_workspace == ws
     else
         true;
@@ -2000,17 +2011,27 @@ pub fn renderFinish(window: *Window) void {
     var is_outgoing = false;
     var transition_dir: i32 = 0;
     var output_width: i32 = 0;
-    if (window.workspace) |workspace| {
-        const ws_output = workspace.output;
-        is_incoming = workspace.isActive();
-        is_outgoing = ws_output.prev_workspace == workspace;
-        transition_dir = ws_output.transition_dir;
-        const dims = ws_output.sent.dimensions();
-        output_width = @intCast(dims[0]);
+    // A pinned window is detached from workspace presentation: its visibility
+    // is owned by the pinboard (rendering_requested.hidden) and it never slides
+    // with workspace transitions, even when its home workspace is inactive.
+    if (!window.pinboard.pinned) {
+        if (window.workspace) |workspace| {
+            const ws_output = workspace.output;
+            is_incoming = workspace.isActive();
+            is_outgoing = ws_output.prev_workspace == workspace;
+            transition_dir = ws_output.transition_dir;
+            const dims = ws_output.sent.dimensions();
+            output_width = @intCast(dims[0]);
+        }
     }
-    const workspace_visible = (window.workspace == null) or is_incoming or is_outgoing;
+    const workspace_visible = window.pinboard.pinned or (window.workspace == null) or is_incoming or is_outgoing;
     const fullscreen = window.wm_requested.fullscreen;
-    const output_enabled = if (window.workspace) |ws| ws.output.sent.state == .enabled else true;
+    const output_enabled = if (window.pinboard.pinned)
+        true
+    else if (window.workspace) |ws|
+        ws.output.sent.state == .enabled
+    else
+        true;
     // Fullscreen geometry changes settle atomically with the transaction.
     const fullscreen_changed = window.rendered_fullscreen != (fullscreen != null) or
         (window.anim_active and fullscreen != null and
@@ -2048,7 +2069,12 @@ pub fn renderFinish(window: *Window) void {
         window.workspace.?.output.current.box()
     else
         null;
-    if (window.interactive != .none and fullscreen == null) {
+    if (window.pinboard.pinned) {
+        // Overlay geometry snaps; the tray never animates from its home
+        // workspace position.
+        window.cancelSlide();
+        window.setAnimationTarget(base_x, base_y, false);
+    } else if (window.interactive != .none and fullscreen == null) {
         window.setAnimationTarget(base_x, base_y, false);
     } else if (transitioning and is_outgoing) {
         window.setAnimationTarget(base_x - transition_dir * output_width, base_y, true);
@@ -2974,6 +3000,7 @@ pub fn infoSnapshot(window: *const Window) InfoSnapshot {
     };
     const visible_workspace = if (workspace) |ws| ws.isActive() else true;
     const kind = window.policy_state.kind();
+    const pinned = window.pinboard.pinned;
     return .{
         .backend = backend,
         .app_id = app_id,
@@ -2992,14 +3019,15 @@ pub fn infoSnapshot(window: *const Window) InfoSnapshot {
         .floating = kind == .floating,
         .fullscreen = window.wm_requested.fullscreen != null or window.wm_requested.inform_fullscreen,
         .maximized = kind == .maximized or window.wm_requested.maximized,
-        .minimized = kind == .minimized or window.rendering_requested.hidden,
-        .visible = window.state == .mapped and visible_workspace and !window.rendering_requested.hidden,
+        .minimized = kind == .minimized or (!pinned and window.rendering_requested.hidden),
+        .visible = window.state == .mapped and (pinned or visible_workspace) and !window.rendering_requested.hidden,
         .always_above = window.policy_state.stack_layer == .above,
         .always_below = window.policy_state.stack_layer == .below,
         .snapped = window.policy_state.snap_state != .none,
         .fixed_position = window.policy_state.fixed_position,
         .skip_switcher = window.policy_state.skip_switcher,
         .skip_taskbar = window.policy_state.skip_taskbar,
+        .pinned = pinned,
         .layout = @tagName(kind),
     };
 }
@@ -3206,6 +3234,10 @@ pub fn unmap(window: *Window) void {
     assert(window.impl != .destroying);
     assert(window.state == .mapped);
     window.state = .closing;
+
+    // Unpin before the foreign-toplevel handle dies so clients receive
+    // unpinned(window_closed) while the handle is still valid.
+    server.pinboard.windowClosed(window);
 
     window.clearWorkspace();
 

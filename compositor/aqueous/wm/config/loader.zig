@@ -452,6 +452,56 @@ test "overview binding supports defaults overrides unbinds and duplicate chords"
     );
 }
 
+test "pinboard bindings support defaults overrides unbinds and duplicate chords" {
+    var snapshot: actions.Snapshot = .{};
+    actions.initDefaults(&snapshot);
+    const toggle = actions.parseChord("Super+F1").?;
+    const pin = actions.parseChord("Super+Shift+F1").?;
+    try std.testing.expectEqualStrings(
+        "builtin:toggle_pinboard",
+        snapshot.find(toggle.keysym, toggle.modifiers).?,
+    );
+    try std.testing.expectEqualStrings(
+        "builtin:pin_focused_window",
+        snapshot.find(pin.keysym, pin.modifiers).?,
+    );
+
+    applyActions(&snapshot,
+        \\[keybinds]
+        \\toggle_pinboard = ["Super+grave", "Super+P"]
+    );
+    try std.testing.expect(snapshot.find(toggle.keysym, toggle.modifiers) == null);
+    const alternate = actions.parseChord("Super+grave").?;
+    const second = actions.parseChord("Super+P").?;
+    try std.testing.expectEqualStrings(
+        "builtin:toggle_pinboard",
+        snapshot.find(alternate.keysym, alternate.modifiers).?,
+    );
+    try std.testing.expectEqualStrings(
+        "builtin:toggle_pinboard",
+        snapshot.find(second.keysym, second.modifiers).?,
+    );
+
+    applyActions(&snapshot,
+        \\[keybinds]
+        \\toggle_pinboard = []
+        \\pin_focused_window = []
+    );
+    try std.testing.expect(snapshot.find(alternate.keysym, alternate.modifiers) == null);
+    try std.testing.expect(snapshot.find(second.keysym, second.modifiers) == null);
+    try std.testing.expect(snapshot.find(pin.keysym, pin.modifiers) == null);
+
+    applyActions(&snapshot,
+        \\[keybinds]
+        \\toggle_pinboard = "Super+F1"
+        \\pin_focused_window = "Super+F1"
+    );
+    try std.testing.expectEqualStrings(
+        "builtin:pin_focused_window",
+        snapshot.find(toggle.keysym, toggle.modifiers).?,
+    );
+}
+
 test "gesture parser rejects malformed and incompatible keys" {
     try std.testing.expect(parseGestureKey("swipe_3_left") != null);
     try std.testing.expect(parseGestureKey("pinch_4_in") != null);

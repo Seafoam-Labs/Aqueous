@@ -123,6 +123,8 @@ const Entry = struct {
     current_rect: layout.Rect,
     clip_rect: layout.Rect,
     selected: bool = false,
+    pinned: bool = false,
+    pinned_badge: ?*wlr.SceneRect = null,
 
     fn deinit(entry: *Entry) void {
         entry.tree.node.destroy();
@@ -135,6 +137,28 @@ const Entry = struct {
         entry.updateBorders();
         entry.updateBuffers();
         entry.updateIconPosition();
+        entry.updatePinnedBadge();
+    }
+
+    /// Small accent marker at the card's top-right corner identifying the
+    /// pinboard occupant on its home workspace.
+    fn updatePinnedBadge(entry: *Entry) void {
+        const badge = entry.pinned_badge orelse return;
+        const rect = entry.current_rect;
+        const size: i32 = @min(14, @max(4, @divTrunc(@min(rect.width, rect.height), 8)));
+        const target: layout.Rect = .{
+            .x = rect.x + rect.width - size - 6,
+            .y = rect.y + 6,
+            .width = size,
+            .height = size,
+        };
+        const visible = intersection(target, entry.clip_rect) orelse {
+            badge.node.setEnabled(false);
+            return;
+        };
+        badge.node.setPosition(visible.x, visible.y);
+        badge.setSize(visible.width, visible.height);
+        badge.node.setEnabled(true);
     }
 
     fn refreshIcon(entry: *Entry, window: *Window) void {
@@ -317,7 +341,14 @@ pub fn show(
             .current_rect = if (fx.anim_enabled) card.source else card.target,
             .clip_rect = output_rect,
             .icon_scale = output.current.scale,
+            .pinned = card.pinned,
         };
+        if (card.pinned) {
+            entry.pinned_badge = entry_tree.createSceneRect(14, 14, &selection_color) catch {
+                entry_tree.node.destroy();
+                return error.OutOfMemory;
+            };
+        }
         window.cloneOverviewInto(util.gpa, entry.content, &entry.buffers) catch |err| {
             log.warn("skipping overview window {}: {}", .{ card.handle, err });
             if (!deck) {

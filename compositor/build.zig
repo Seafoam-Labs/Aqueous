@@ -151,6 +151,8 @@ pub fn build(b: *Build) !void {
     scanner.addCustomProtocol(b.path("protocol/aqueous-output-warming-v1.xml"));
     scanner.generate("aqueous_output_warming_manager_v1", 1);
     scanner.generate("aqueous_input_activity_manager_v1", 1);
+    scanner.addCustomProtocol(b.path("protocol/aqueous-pinboard-v1.xml"));
+    scanner.generate("aqueous_pinboard_manager_v1", 1);
     scanner.addCustomProtocol(b.path("protocol/aqueous-xkb-bindings-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/aqueous-layer-shell-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/aqueous-input-management-v1.xml"));
@@ -201,8 +203,8 @@ pub fn build(b: *Build) !void {
     scanner.generate("wp_color_representation_manager_v1", 1);
 
     scanner.generate("aqueous_window_manager_v1", 11);
-    scanner.generate("aqueous_window_info_manager_v1", 10);
-    scanner.generate("aqueous_shell_manager_v1", 4);
+    scanner.generate("aqueous_window_info_manager_v1", 11);
+    scanner.generate("aqueous_shell_manager_v1", 5);
     scanner.generate("aqueous_xkb_bindings_v1", 3);
     scanner.generate("aqueous_layer_shell_v1", 1);
     scanner.generate("aqueous_input_manager_v1", 2);
@@ -451,6 +453,7 @@ pub fn build(b: *Build) !void {
             b.installFile("protocol/" ++ protocol, "share/aqueous-protocols/stable/" ++ protocol);
         }
         b.installFile("protocol/aqueous-output-warming-v1.xml", "share/aqueous-protocols/experimental/aqueous-output-warming-v1.xml");
+        b.installFile("protocol/aqueous-pinboard-v1.xml", "share/aqueous-protocols/experimental/aqueous-pinboard-v1.xml");
         b.installFile("protocol/aqueous-capture-color-v1.xml", "share/aqueous-protocols/experimental/aqueous-capture-color-v1.xml");
     }
 
@@ -1060,6 +1063,8 @@ pub fn build(b: *Build) !void {
             }),
         });
         test_step.dependOn(&b.addRunArtifact(xdg_state_test).step);
+        const pinboard_model_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/pinboard_model.zig"), .target = target, .optimize = optimize }) });
+        test_step.dependOn(&b.addRunArtifact(pinboard_model_test).step);
         const bell_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/system_bell.zig"), .target = target, .optimize = optimize }) });
         test_step.dependOn(&b.addRunArtifact(bell_test).step);
         const tag_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/ToplevelTag.zig"), .target = target, .optimize = optimize }) });
