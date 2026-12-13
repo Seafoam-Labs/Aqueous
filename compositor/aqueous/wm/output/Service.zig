@@ -989,6 +989,11 @@ fn writeOutputs(_: *Service, json: *std.json.Stringify) !void {
         try field(json, "fullscreen_only_adaptive_sync", state.fullscreen_only_adaptive_sync);
         try field(json, "effective_adaptive_sync", output.adaptiveSyncTarget(state));
         try field(json, "actual_vrr", output.actualAdaptiveSync());
+        const refresh_now = util.timestamp();
+        const refresh_now_ns: i64 = @as(i64, @intCast(refresh_now.sec)) * std.time.ns_per_s + @as(i64, @intCast(refresh_now.nsec));
+        try field(json, "live_refresh_mhz", output.refresh_tracker.liveMhz());
+        try field(json, "refresh_age_ms", output.refresh_tracker.ageMs(refresh_now_ns));
+        try field(json, "refresh_source", @tagName(output.refresh_tracker.source));
         try field(json, "adaptive_sync_error", output.adaptiveSyncError());
         try field(json, "modeset_error", output.modeset_failure);
         try field(json, "hdr", state.hdr_enabled);

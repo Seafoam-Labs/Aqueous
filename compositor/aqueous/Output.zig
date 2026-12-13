@@ -258,6 +258,8 @@ retry_timer: ?*wl.EventSource = null,
 retry_timer_armed: bool = false,
 render_commit_active: bool = false,
 early_present: ?wlr.Output.event.Present = null,
+/// Live refresh-rate estimation from presented-commit intervals (VRR tracking).
+refresh_tracker: @import("output_refresh.zig").Tracker = .{},
 retry_test: if (build_options.output_retry_testing) RetryFault else void = if (build_options.output_retry_testing) .{} else {},
 
 /// One backend output layer and one caller-owned scene promotion state per
@@ -1919,6 +1921,8 @@ fn handleCommit(
     const output: *Output = @fieldParentPtr("commit", listener);
     Mirror.capture(output, event.state);
     const committed = event.state.committed;
+    // A modeset or enable change invalidates any smoothed refresh interval.
+    if (committed.mode or committed.enabled) output.refresh_tracker.reset();
     if (!(committed.scale or committed.mode or committed.transform or committed.enabled or
         committed.adaptive_sync_enabled)) return;
     output.overlay_state.invalidateCapabilities();
@@ -3069,6 +3073,8 @@ fn processPresent(output: *Output, event: *const wlr.Output.event.Present) void 
     if (!event.presented) {
         return;
     }
+    const when_ns: i64 = @as(i64, @intCast(event.when.sec)) * std.time.ns_per_s + @as(i64, @intCast(event.when.nsec));
+    output.refresh_tracker.feed(when_ns, if (event.refresh > 0) @intCast(event.refresh) else 0);
     switch (output.lock_render_state) {
         .pending_unlock => {
             assert(server.lock_manager.state != .locked);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! One event-loop observation, distinct from the canonical file generation.
 const std = @import("std");
+const util = @import("util.zig");
 const server = &@import("main.zig").server;
 const Output = @import("Output.zig");
 const Manager = @import("OutputManager.zig");
@@ -77,6 +78,11 @@ pub fn write(json: *std.json.Stringify) !void {
         try writeState(json, actual);
         try field(json, "actual_hdr", Output.hdr.active(w));
         try field(json, "actual_vrr", o.actualAdaptiveSync());
+        const refresh_now = util.timestamp();
+        const now_ns: i64 = @as(i64, @intCast(refresh_now.sec)) * std.time.ns_per_s + @as(i64, @intCast(refresh_now.nsec));
+        try field(json, "live_refresh_mhz", o.refresh_tracker.liveMhz());
+        try field(json, "refresh_age_ms", o.refresh_tracker.ageMs(now_ns));
+        try field(json, "refresh_source", @tagName(o.refresh_tracker.source));
         try field(json, "effective_adaptive_sync", o.adaptiveSyncTarget(o.current));
         try field(json, "adaptive_sync_error", o.adaptiveSyncError());
         try field(json, "modeset_error", o.modeset_failure);
@@ -133,7 +139,7 @@ pub fn writeState(json: *std.json.Stringify, state: Output.State) !void {
         .adaptive_sync = state.adaptive_sync,
         .fullscreen_only_adaptive_sync = state.fullscreen_only_adaptive_sync,
         .hdr = state.hdr_enabled,
-        .hdr_level = @intFromEnum(state.hdr_level),
+        .hdr_level = @backingInt(state.hdr_level),
         .sdr_white_level = state.sdr_white_level,
         .auto_hdr = state.auto_hdr,
         .auto_hdr_boost = state.auto_hdr_boost,

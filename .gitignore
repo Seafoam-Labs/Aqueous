@@ -37,3 +37,4 @@ __pycache__/
 opencode.json
 .pi/
 .run/
+compositor/.cache/zig/
