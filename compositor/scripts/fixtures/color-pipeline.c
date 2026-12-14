@@ -137,14 +137,28 @@ drmModePropertyRes *drmModeGetProperty(int fd, uint32_t id) {
 		p->values[0] = 0;
 		p->values[1] = id == 7 ? UINT64_MAX : 1;
 	}
-	if (id == 1 || id == 5) {
+	if (id == 1) {
 		p->count_enums = 2;
 		p->enums = calloc(2, sizeof(*p->enums));
-		p->enums[0].value = id == 1 ? 0 : 70;
-		p->enums[1].value = id == 1 ? (mock_topology ? 20 : 10) : 71;
-		snprintf(p->enums[0].name, sizeof(p->enums[0].name), "%s", id == 1 ? "Bypass" : "sRGB EOTF");
+		p->enums[0].value = 0;
+		p->enums[1].value = mock_topology ? 20 : 10;
+		snprintf(p->enums[0].name, sizeof(p->enums[0].name), "%s", "Bypass");
 		snprintf(p->enums[1].name, sizeof(p->enums[1].name), "%s",
-			id == 1 ? (mock_topology ? "Pipeline 20" : "Pipeline 10") : "Gamma 2.2 Inverse");
+			mock_topology ? "Pipeline 20" : "Pipeline 10");
+	} else if (id == 5) {
+		/* CURVE_1D_TYPE: advertise the SDR and PQ named curves so a gamma22->PQ
+		 * SDR-on-HDR scanout recipe can match its decode and encode curves. */
+		static const struct { uint64_t value; const char *name; } curves[] = {
+			{70, "sRGB EOTF"}, {71, "Gamma 2.2 Inverse"}, {72, "Gamma 2.2"},
+			{73, "PQ 125 Inverse EOTF"}, {74, "PQ 125 EOTF"},
+		};
+		const size_t n = sizeof(curves) / sizeof(curves[0]);
+		p->count_enums = n;
+		p->enums = calloc(n, sizeof(*p->enums));
+		for (size_t i = 0; i < n; i++) {
+			p->enums[i].value = curves[i].value;
+			snprintf(p->enums[i].name, sizeof(p->enums[i].name), "%s", curves[i].name);
+		}
 	}
 	return p;
 }
@@ -356,6 +370,74 @@ static void amd_clamp(void) {
 	puts("PASS: amdgpu matrix clamp compensates via the pre-CTM multiplier; missing multiplier and over-range offsets compose; other vendors unchanged");
 }
 
+static void gamma22_pq_scanout(void) {
+	/* AMD gamma22->PQ SDR-on-HDR direct scanout. Mirrors the scene recipe:
+	 * decode gamma22, SDR-white luminance gain on the src->sRGB matrix, the
+	 * sRGB->BT.2020 gamut matrix scaled to the PQ reference, then PQ encode. */
+	unknown_mandatory = false;
+	cyclic = false;
+	setenv("AQUEOUS_DRM_COLOR_PIPELINE", "on", 1);
+	struct wlr_drm_plane plane = { .id = 30 };
+	struct wlr_drm_crtc crtc = { .id = 31 };
+	struct wlr_drm_backend drm = { .fd = 99, .planes = &plane, .num_planes = 1 };
+	struct wlr_drm_connector conn = { .backend = &drm, .crtc = &crtc };
+	struct wlr_drm_connector_state state = { .connector = &conn };
+	cap_failure = false;
+	drm_color_pipeline_init(&drm);
+	assert(drm.color_pipeline_enabled);
+	mock_topology = 1;
+	drm_color_pipeline_discover(&drm, &plane);
+	assert(plane.color_pipeline && plane.color_pipeline->amd_matrix_clamp);
+
+	const float sdr_white = 200.0f;
+	struct wlr_color_luminances g22_lum, srgb_lum, pq_lum;
+	wlr_color_transfer_function_get_default_luminance(WLR_COLOR_TRANSFER_FUNCTION_GAMMA22, &g22_lum);
+	wlr_color_transfer_function_get_default_luminance(WLR_COLOR_TRANSFER_FUNCTION_SRGB, &srgb_lum);
+	wlr_color_transfer_function_get_default_luminance(WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ, &pq_lum);
+	float gain1 = (srgb_lum.reference / g22_lum.reference) * (g22_lum.max / srgb_lum.max);
+	gain1 *= sdr_white / pq_lum.reference;
+	float gain2 = (pq_lum.reference / srgb_lum.reference) * (srgb_lum.max / pq_lum.max);
+
+	struct wlr_color_primaries src, working, dst;
+	wlr_color_primaries_from_named(&src, WLR_COLOR_NAMED_PRIMARIES_SRGB);
+	wlr_color_primaries_from_named(&working, WLR_COLOR_NAMED_PRIMARIES_SRGB);
+	wlr_color_primaries_from_named(&dst, WLR_COLOR_NAMED_PRIMARIES_BT2020);
+
+	struct color_pipeline_recipe recipe = {0};
+	assert(color_pipeline_add_decode(&recipe, WLR_COLOR_TRANSFER_FUNCTION_GAMMA22));
+	float matrix[9];
+	wlr_color_primaries_transform_absolute_colorimetric(&src, &working, matrix);
+	for (size_t i = 0; i < 9; i++) matrix[i] *= gain1;
+	assert(color_pipeline_add_matrix(&recipe, matrix));
+	wlr_color_primaries_transform_absolute_colorimetric(&working, &dst, matrix);
+	for (size_t i = 0; i < 9; i++) matrix[i] *= gain2;
+	assert(color_pipeline_add_matrix(&recipe, matrix));
+	struct wlr_color_transform *encode =
+		wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ);
+	assert(encode && color_pipeline_add_transform(&recipe, encode));
+	wlr_color_transform_unref(encode);
+
+	struct wlr_buffer source;
+	wlr_buffer_init(&source, &source_impl, 64, 64);
+	struct wlr_buffer *buffer = color_pipeline_wrap(&source, &recipe);
+	assert(buffer);
+	wlr_buffer_drop(&source);
+
+	/* The AMD topology expresses the conversion: gamma22 decode curve, the
+	 * clamped gamut/luminance CTM with pre-CTM multiplier compensation, and the
+	 * PQ encode curve with its 125 normalization. */
+	assert(drm_color_pipeline_add(&state, NULL, &plane, buffer));
+	assert(written[20][5] == 72); /* Gamma 2.2 decode curve */
+	assert(written[23][5] == 73); /* PQ 125 Inverse EOTF encode curve */
+	drm_color_pipeline_state_finish(&state, true);
+	assert(live_blobs >= 1);
+	drm_color_pipeline_state_finish(&state, false);
+	wlr_buffer_drop(buffer);
+	drm_color_pipeline_finish(&plane);
+	assert(!live_blobs);
+	puts("PASS: AMD gamma22->PQ SDR-on-HDR direct scanout plans with SDR-white luminance, gamut clamp and PQ encode");
+}
+
 int main(void) {
 	numeric();
 	// Physical acceptance passed: auto/on (and unset) negotiate on every vendor.
@@ -555,6 +637,7 @@ int main(void) {
 	wlr_buffer_drop(buffer);
 	assert(destroyed_sources == 2);
 	amd_clamp();
+	gamma22_pq_scanout();
 	scene_resources();
 	puts("PASS: 512 speculative commits, failure cleanup, plane assignment, retained overlays, bypass, LUT resampling, PQ normalization");
 }
