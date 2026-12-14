@@ -162,6 +162,22 @@
             "boolean",
             "null"
           ]
+        },
+        "tearing": {
+          "enum": [
+            null,
+            "never",
+            "always",
+            "fullscreen",
+            "fullscreen_single",
+            "requested"
+          ]
+        },
+        "vrr_cursor_hz": {
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "required": [
@@ -180,7 +196,9 @@
         "sdr_white_level",
         "auto_hdr",
         "auto_hdr_boost",
-        "primary"
+        "primary",
+        "tearing",
+        "vrr_cursor_hz"
       ],
       "additionalProperties": false
     },
@@ -1827,6 +1845,19 @@
         },
         "fullscreen_only_adaptive_sync": {
           "type": "boolean"
+        },
+        "tearing": {
+          "enum": [
+            "never",
+            "always",
+            "fullscreen",
+            "fullscreen_single",
+            "requested"
+          ]
+        },
+        "vrr_cursor_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0
         }
       },
       "required": [],

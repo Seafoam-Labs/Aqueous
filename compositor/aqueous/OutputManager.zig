@@ -408,6 +408,8 @@ fn applySpecToState(spec: *const OutputConfig.Spec, wlr_output: *wlr.Output, sta
     }
     if (spec.adaptive_sync) |adaptive_sync| state.adaptive_sync = adaptive_sync;
     if (spec.fullscreen_only_adaptive_sync) |value| state.fullscreen_only_adaptive_sync = value;
+    if (spec.tearing) |mode| state.tearing = mode;
+    if (spec.vrr_cursor_hz) |hz| state.vrr_cursor_hz = hz;
     if (spec.hdr) |enabled| {
         if (enabled and !Output.hdr.capable(wlr_output)) return error.HdrUnsupported;
         state.hdr_enabled = enabled;
@@ -577,6 +579,8 @@ fn handleManagerApply(_: *wl.Listener(*wlr.OutputConfigurationV1), config: *wlr.
             var proposed: Output.State = .fromHeadState(&head.state);
             proposed.mirror_of = output.scheduled.mirror_of;
             proposed.fullscreen_only_adaptive_sync = output.scheduled.fullscreen_only_adaptive_sync;
+            proposed.tearing = output.scheduled.tearing;
+            proposed.vrr_cursor_hz = output.scheduled.vrr_cursor_hz;
             output.adaptive_sync_policy.reset();
             proposed.hdr_enabled = output.scheduled.hdr_enabled;
             proposed.hdr_level = output.scheduled.hdr_level;

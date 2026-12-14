@@ -641,6 +641,11 @@ fn specFromJson(object: std.json.ObjectMap) ?Config.Spec {
         if (value != .bool) return null;
         spec.fullscreen_only_adaptive_sync = value.bool;
     }
+    if (jsonString(object.get("tearing"))) |value| spec.tearing = Config.tearing_policy.Mode.parse(value) orelse return null;
+    if (jsonNumber(object.get("vrr_cursor_hz"))) |value| {
+        if (!std.math.isFinite(value) or value <= 0.0) return null;
+        spec.vrr_cursor_hz = value;
+    }
     spec.hdr = jsonBool(object.get("hdr"));
     if (object.get("hdr_level")) |value| spec.hdr_level = jsonHdrLevelChoice(value) orelse return null;
     if (object.get("sdr_white_level")) |value| {
@@ -740,6 +745,8 @@ fn persistProfile(_: *Service, name: []const u8, outputs: []const std.json.Value
         if (spec.x) |x| try writer.print("position = [{d}, {d}]\n", .{ x, spec.y.? });
         if (spec.adaptive_sync) |v| try writer.print("adaptive_sync = {}\n", .{v});
         if (spec.fullscreen_only_adaptive_sync) |v| try writer.print("fullscreen_only_adaptive_sync = {}\n", .{v});
+        if (spec.tearing) |v| try writer.print("tearing = \"{s}\"\n", .{@tagName(v)});
+        if (spec.vrr_cursor_hz) |v| try writer.print("vrr_cursor_hz = {d}\n", .{v});
         if (spec.hdr) |v| try writer.print("hdr = {}\n", .{v});
         if (spec.hdr_level) |v| switch (v) {
             .auto => try writer.writeAll("hdr_level = \"auto\"\n"),
@@ -987,7 +994,11 @@ fn writeOutputs(_: *Service, json: *std.json.Stringify) !void {
         try field(json, "presentation_path", @import("../../render/Presentation.zig").name(wlr_output));
         try field(json, "adaptive_sync", state.adaptive_sync);
         try field(json, "fullscreen_only_adaptive_sync", state.fullscreen_only_adaptive_sync);
+        try field(json, "tearing", @tagName(state.tearing));
+        try field(json, "vrr_cursor_hz", state.vrr_cursor_hz);
         try field(json, "effective_adaptive_sync", output.adaptiveSyncTarget(state));
+        try field(json, "effective_tearing", output.tearingTarget(state));
+        try field(json, "tearing_active", output.tearing_active);
         try field(json, "actual_vrr", output.actualAdaptiveSync());
         const refresh_now = util.timestamp();
         const refresh_now_ns: i64 = @as(i64, @intCast(refresh_now.sec)) * std.time.ns_per_s + @as(i64, @intCast(refresh_now.nsec));
@@ -1221,6 +1232,11 @@ fn outputFingerprint() u64 {
         hash.update(std.mem.asBytes(&transform));
         hash.update(std.mem.asBytes(&state.adaptive_sync));
         hash.update(std.mem.asBytes(&state.fullscreen_only_adaptive_sync));
+        hash.update(std.mem.asBytes(&state.tearing));
+        hash.update(std.mem.asBytes(&state.vrr_cursor_hz));
+        const effective_tearing = output.tearingTarget(state);
+        hash.update(std.mem.asBytes(&effective_tearing));
+        hash.update(std.mem.asBytes(&output.tearing_active));
         const effective_vrr = output.adaptiveSyncTarget(state);
         const actual_vrr = output.actualAdaptiveSync();
         hash.update(std.mem.asBytes(&effective_vrr));

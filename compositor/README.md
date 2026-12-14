@@ -30,6 +30,83 @@ separately. Unsupported or rejected VRR requests retain the preference and the
 last usable hardware state; a failed unchanged request is suppressed until a
 target, configuration or capability change permits another attempt.
 
+VRR and tearing are independent policies: enabling VRR does not force tearing,
+and tearing can be disabled while VRR stays on (see [Tearing](#tearing)).
+
+## Tearing
+
+Tearing submits async page flips so a frame is presented immediately instead of
+waiting for vertical blank, reducing input latency at the cost of visible tearing
+artifacts. It is configured per output with `tearing`, independently of
+`adaptive_sync`:
+
+```toml
+[[output]]
+name = "DP-1"
+adaptive_sync = true
+tearing = "never"      # VRR tracks content; no async flips
+```
+
+Modes (default `requested`):
+
+`never`
+: Tearing is never enabled.
+
+`always`
+: Tearing is always enabled while the output is usable.
+
+`fullscreen`
+: Tearing is enabled when one or more applications are fullscreen on the output.
+
+`fullscreen_single`
+: Tearing is enabled when exactly one application is fullscreen on the output.
+
+`requested`
+: Tearing is enabled when a single fullscreen application requests it via
+  `wp_tearing_control_v1` (the default; jay's `variant3`).
+
+Every mode except `never` is gated on the output being enabled, the session being
+active and unlocked, overview being closed, and the output not being a mirror
+destination. Tearing is a per-frame presentation choice, not a committed hardware
+property: a tearing flip that the driver rejects falls back to vsync for that
+frame. While a FIFO barrier is pending the frame latches without tearing.
+
+Because tearing is independent of VRR, a game that requests async presentation
+no longer forces tearing just because VRR is on. If async flips hold the panel at
+the mode maximum on your display, set `tearing = "never"` while keeping
+`adaptive_sync = true` so VRR follows the content rate. External window managers
+own presentation mode via `aqueous_output_v1.set_presentation_mode`; the internal
+policy above only applies when no external WM is bound.
+
+`aqueousctl outputs --json` reports `tearing` (the configured mode),
+`effective_tearing` (the resolved runtime target) and `tearing_active` (whether the
+last committed frame used an async flip). `zig build test-tearing-policy` exercises
+the pure mode/gate policy.
+
+## Cursor refresh pacing (VRR)
+
+When VRR is active, hardware-cursor motion alone can spike the panel to the mode
+maximum: every cursor move marks the output needs-frame and commits a cursor-only
+frame. `vrr_cursor_hz` caps that rate (jay's `vrr.cursor-hz`):
+
+```toml
+[[output]]
+name = "DP-1"
+adaptive_sync = true
+vrr_cursor_hz = 90     # cursor-only updates at <= 90 Hz while VRR is active
+```
+
+A positive value limits cursor-only commits to that rate, measured from the last
+presented frame. Application-driven frames still latch the cursor immediately, so
+the cursor updates faster whenever the application is already driving frames above
+that rate. Omit the field (or leave it unset) for unbounded cursor updates. The
+limiter only engages while VRR is actually active; it never delays content frames,
+animations, cursor shake, or FIFO-latched frames. Software cursors are composited
+into the scene and are not paced separately.
+
+`aqueousctl outputs --json` reports `vrr_cursor_hz`. `zig build test-cursor-pacing`
+exercises the pure pacing policy (a port of jay's `OutputSchedule` cursor limiter).
+
 `scripts/test-fullscreen-adaptive-sync.py --compositor BIN --ctl CTL --helper
 HELPER --xwayland` exercises policy, persistence, preview Keep/revert and
 rejection recovery with two private headless outputs. Build with
