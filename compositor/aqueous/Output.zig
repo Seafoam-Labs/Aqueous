@@ -3074,7 +3074,8 @@ fn processPresent(output: *Output, event: *const wlr.Output.event.Present) void 
         return;
     }
     const when_ns: i64 = @as(i64, @intCast(event.when.sec)) * std.time.ns_per_s + @as(i64, @intCast(event.when.nsec));
-    output.refresh_tracker.feed(when_ns, if (event.refresh > 0) @intCast(event.refresh) else 0);
+    const reported_ns: u64 = if (event.refresh > 0) @intCast(event.refresh) else 0;
+    output.refresh_tracker.feed(when_ns, @import("output_refresh.zig").reportedInterval(output.actualAdaptiveSync(), reported_ns));
     switch (output.lock_render_state) {
         .pending_unlock => {
             assert(server.lock_manager.state != .locked);

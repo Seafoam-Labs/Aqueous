@@ -12,6 +12,15 @@ const std = @import("std");
 
 pub const Source = enum { mode, present_refresh, present_delta };
 
+/// Caller-side policy for the backend-reported refresh interval. The DRM
+/// backend reports the nominal mode interval even under VRR, where the panel
+/// rate follows each presented frame; trusting it would pin the live figure to
+/// the mode maximum. Withhold it while adaptive sync is engaged so the tracker
+/// measures the real presentation delta instead.
+pub fn reportedInterval(vrr_active: bool, refresh_ns: u64) u64 {
+    return if (vrr_active) 0 else refresh_ns;
+}
+
 pub const Tracker = struct {
     /// Weight of the newest interval in the moving average, in per-mille.
     alpha_permille: u32 = 300,
@@ -134,6 +143,40 @@ test "out-of-range intervals and gaps are rejected, not averaged" {
     // A bogus sub-millisecond backend value with a sub-minimum delta is ignored.
     t.feed(6_033_833_334, 100);
     try std.testing.expectEqual(before, t.liveMhz());
+}
+
+test "VRR policy withholds the backend's nominal mode interval" {
+    try std.testing.expectEqual(@as(u64, 0), reportedInterval(true, 16_666_667));
+    try std.testing.expectEqual(@as(u64, 16_666_667), reportedInterval(false, 16_666_667));
+    try std.testing.expectEqual(@as(u64, 0), reportedInterval(false, 0));
+}
+
+test "under VRR the tracker follows presentation deltas, not the static mode interval" {
+    var t: Tracker = .{};
+    var when: i64 = 1_000_000_000;
+    // The backend keeps reporting the 144 Hz mode interval while the panel
+    // actually presents at ~60 Hz under VRR.
+    for (0..12) |_| {
+        t.feed(when, reportedInterval(true, 6_944_444));
+        when += 16_666_667;
+    }
+    try std.testing.expect(t.ready());
+    const mhz = t.liveMhz();
+    try std.testing.expect(mhz >= 59_900 and mhz <= 60_100);
+    try std.testing.expectEqual(Source.present_delta, t.source);
+}
+
+test "without VRR the backend interval still pins the rate" {
+    var t: Tracker = .{};
+    var when: i64 = 1_000_000_000;
+    for (0..12) |_| {
+        t.feed(when, reportedInterval(false, 6_944_444));
+        when += 16_666_667;
+    }
+    try std.testing.expect(t.ready());
+    const mhz = t.liveMhz();
+    try std.testing.expect(mhz >= 143_000 and mhz <= 145_000);
+    try std.testing.expectEqual(Source.present_refresh, t.source);
 }
 
 test "reset clears samples and age reports staleness for idle outputs" {
