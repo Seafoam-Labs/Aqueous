@@ -46,17 +46,26 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     w, h = args.width, args.height
 
-    # Full SDR range: banding anywhere in the conversion.
-    save(ramp(w, h, 65535), out / "full.png")
-    # Near-black: the worst case for a linear-indexed encode LUT / 10-bit PQ.
-    save(ramp(w, h, 2000), out / "dark.png")
-    # Low-mid: SDR diffuse-white region (~25% encoded).
-    save(ramp(w, h, 16000), out / "low.png")
+    # Ramps at several visible brightness levels (16-bit SDR encoded). The
+    # near-black end is where a linear-indexed encode LUT / 10-bit PQ bands
+    # most, but pure 0..2000 is too dark to see; these span visible ranges.
+    save(ramp(w, h, 65535), out / "full.png")     # whole SDR range
+    save(ramp(w, h, 40000), out / "mid.png")      # ~61% encoded
+    save(ramp(w, h, 20000), out / "low.png")      # ~31% encoded
+    save(ramp(w, h, 12000), out / "dark.png")     # ~18% encoded, visible dark
+    save(ramp(w, h, 6000), out / "shadow.png")    # ~9% encoded, deep shadow
     # Vertical dark ramp too (panel orientation can affect perceived banding).
-    save(ramp(h, w, 2000).T, out / "dark-vertical.png")
+    save(ramp(h, w, 12000).T, out / "dark-vertical.png")
+    # A perceptually-spaced dark ramp (linear in gamma-2.2 lightness) so any
+    # stepping is spread evenly across the visible shadow region.
+    t = np.linspace(0.0, 1.0, w, dtype=np.float64)
+    perceptual = np.round((t ** 2.2) * 12000).astype(np.uint16)
+    save(np.tile(perceptual, (h, 1)), out / "dark-perceptual.png")
 
     print("\nGrade on the HDR output with color_pipeline=on; compare against the")
     print("fixture's gamma22_pq_banding metrics (ideal vs LUT, near-black step).")
+    print("If banding is barely visible, the conversion is high quality; the")
+    print("shadow/dark-perceptual ramps target the worst-case near-black region.")
 
 
 if __name__ == "__main__":
