@@ -5,6 +5,7 @@ const std = @import("std");
 const wm = @import("../config/wm.zig");
 const scaling = @import("scaling");
 const color_filter = @import("../../color_filter.zig");
+pub const tearing_policy = @import("../../tearing_policy.zig");
 
 pub const max_outputs = 64;
 pub const max_profiles = 16;
@@ -47,6 +48,10 @@ pub const Spec = struct {
     y: ?i32 = null,
     adaptive_sync: ?bool = null,
     fullscreen_only_adaptive_sync: ?bool = null,
+    /// Independent per-output tearing policy (jay-style). null inherits.
+    tearing: ?tearing_policy.Mode = null,
+    /// Cursor-only VRR refresh cap in Hz (jay `vrr.cursor-hz`). null inherits/unbounded.
+    vrr_cursor_hz: ?f64 = null,
     hdr: ?bool = null,
     hdr_level: ?HdrLevelChoice = null,
     /// SDR diffuse white luminance on the HDR output, in cd/m². Mirrors the
@@ -64,7 +69,7 @@ pub const Spec = struct {
     primary: ?bool = null,
 
     pub fn hasDisplayField(spec: *const Spec) bool {
-        return spec.mirror_of != null or spec.enabled != null or spec.mode != null or spec.scale != null or spec.transform != null or spec.x != null or spec.adaptive_sync != null or spec.fullscreen_only_adaptive_sync != null or spec.hdr != null or spec.hdr_level != null or spec.sdr_white_level != null or spec.auto_hdr != null or spec.auto_hdr_boost != null or spec.color_filter != null or spec.color_filter_strength != null or spec.primary != null;
+        return spec.mirror_of != null or spec.enabled != null or spec.mode != null or spec.scale != null or spec.transform != null or spec.x != null or spec.adaptive_sync != null or spec.fullscreen_only_adaptive_sync != null or spec.tearing != null or spec.vrr_cursor_hz != null or spec.hdr != null or spec.hdr_level != null or spec.sdr_white_level != null or spec.auto_hdr != null or spec.auto_hdr_boost != null or spec.color_filter != null or spec.color_filter_strength != null or spec.primary != null;
     }
 };
 
@@ -293,6 +298,14 @@ fn applySpec(spec: *Spec, key: []const u8, raw_value: []const u8) void {
         spec.valid = false;
         return;
     };
+    if (std.mem.eql(u8, key, "tearing")) spec.tearing = tearing_policy.Mode.parse(value) orelse {
+        spec.valid = false;
+        return;
+    };
+    if (std.mem.eql(u8, key, "vrr_cursor_hz")) spec.vrr_cursor_hz = parseVrrCursorHz(value) orelse {
+        spec.valid = false;
+        return;
+    };
     if (std.mem.eql(u8, key, "hdr")) spec.hdr = parseBool(value) orelse {
         spec.valid = false;
         return;
@@ -378,6 +391,11 @@ fn parseSdrWhiteLevel(value: []const u8) ?f64 {
 fn parseAutoHdrBoost(value: []const u8) ?f64 {
     const boost = std.fmt.parseFloat(f64, value) catch return null;
     return if (std.math.isFinite(boost) and boost >= 0.0 and boost <= 1.0) boost else null;
+}
+
+fn parseVrrCursorHz(value: []const u8) ?f64 {
+    const hz = std.fmt.parseFloat(f64, value) catch return null;
+    return if (std.math.isFinite(hz) and hz > 0.0) hz else null;
 }
 
 pub fn parseTransform(value: []const u8) ?Transform {
@@ -676,7 +694,7 @@ test "mirror declarations inherit and explicitly clear across config sources" {
 }
 
 pub fn knownSpecKey(key: []const u8) bool {
-    inline for (.{ "name", "edid", "mirror_of", "enabled", "mode", "scale", "transform", "position", "adaptive_sync", "fullscreen_only_adaptive_sync", "hdr", "hdr_level", "sdr_white_level", "auto_hdr", "auto_hdr_boost", "color_filter", "color_filter_strength", "primary" }) |known| if (std.mem.eql(u8, key, known)) return true;
+    inline for (.{ "name", "edid", "mirror_of", "enabled", "mode", "scale", "transform", "position", "adaptive_sync", "fullscreen_only_adaptive_sync", "tearing", "vrr_cursor_hz", "hdr", "hdr_level", "sdr_white_level", "auto_hdr", "auto_hdr_boost", "color_filter", "color_filter_strength", "primary" }) |known| if (std.mem.eql(u8, key, known)) return true;
     return false;
 }
 pub fn knownPolicyKey(key: []const u8) bool {
@@ -715,6 +733,49 @@ test "fullscreen adaptive sync modifier inherits, overrides and participates alo
     try std.testing.expect(omitted.outputs[0].fullscreen_only_adaptive_sync == null);
     inline for (.{ "maybe", "1", "\"true\"", "'false'" }) |bad| {
         const invalid = parse("[[output]]\nname = \"DP-1\"\nfullscreen_only_adaptive_sync = " ++ bad ++ "\n");
+        try std.testing.expectEqual(@as(u8, 0), invalid.output_count);
+        try std.testing.expect(invalid.rejected_declarations > 0);
+    }
+}
+
+test "tearing policy inherits, overrides, participates alone and rejects invalid modes" {
+    const legacy = parse("[[output]]\nname = \"*\"\ntearing = \"always\"\n");
+    const preferred = parse("[[output]]\nname = \"DP-1\"\ntearing = \"never\"\n");
+    try std.testing.expectEqual(@as(usize, 0), preferred.unknown_fields);
+    try std.testing.expect(preferred.declarative);
+    try std.testing.expect(preferred.outputs[0].hasDisplayField());
+    try std.testing.expect(preferred.outputs[0].adaptive_sync == null);
+    var storage: [max_outputs * 2]Spec = undefined;
+    const folded = configuredSpecs(&legacy, &preferred, &storage);
+    try std.testing.expectEqual(@as(usize, 2), folded.len);
+    try std.testing.expectEqual(tearing_policy.Mode.always, folded[0].tearing.?);
+    try std.testing.expectEqual(tearing_policy.Mode.never, folded[1].tearing.?);
+    const profile = parse("[[display.profile]]\nname = \"game\"\n[[display.profile.output]]\nedid = \"id\"\ntearing = \"requested\"\n");
+    try std.testing.expectEqual(tearing_policy.Mode.requested, profile.profiles[0].outputs[0].tearing.?);
+    const omitted = parse("[[output]]\nname = \"DP-1\"\nadaptive_sync = true\n");
+    try std.testing.expect(omitted.outputs[0].tearing == null);
+    inline for (.{ "variant3", "maybe", "1", "\"bogus\"" }) |bad| {
+        const invalid = parse("[[output]]\nname = \"DP-1\"\ntearing = " ++ bad ++ "\n");
+        try std.testing.expectEqual(@as(u8, 0), invalid.output_count);
+        try std.testing.expect(invalid.rejected_declarations > 0);
+    }
+}
+
+test "vrr cursor hz parses positive finite values, inherits and rejects invalid" {
+    const spec = parse("[[output]]\nname = \"DP-1\"\nvrr_cursor_hz = 90\n");
+    try std.testing.expectEqual(@as(usize, 0), spec.unknown_fields);
+    try std.testing.expectEqual(@as(?f64, 90.0), spec.outputs[0].vrr_cursor_hz);
+    try std.testing.expect(spec.outputs[0].hasDisplayField());
+    const omitted = parse("[[output]]\nname = \"DP-1\"\nadaptive_sync = true\n");
+    try std.testing.expect(omitted.outputs[0].vrr_cursor_hz == null);
+    const legacy = parse("[[output]]\nname = \"*\"\nvrr_cursor_hz = 60\n");
+    const preferred = parse("[[output]]\nname = \"DP-1\"\nvrr_cursor_hz = 120\n");
+    var storage: [max_outputs * 2]Spec = undefined;
+    const folded = configuredSpecs(&legacy, &preferred, &storage);
+    try std.testing.expectEqual(@as(?f64, 60.0), folded[0].vrr_cursor_hz);
+    try std.testing.expectEqual(@as(?f64, 120.0), folded[1].vrr_cursor_hz);
+    inline for (.{ "0", "-5", "inf", "nan", "maybe" }) |bad| {
+        const invalid = parse("[[output]]\nname = \"DP-1\"\nvrr_cursor_hz = " ++ bad ++ "\n");
         try std.testing.expectEqual(@as(u8, 0), invalid.output_count);
         try std.testing.expect(invalid.rejected_declarations > 0);
     }

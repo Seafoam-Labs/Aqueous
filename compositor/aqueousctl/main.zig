@@ -1154,7 +1154,7 @@ fn writeOutputsJsonWithMetadata(writer: *Io.Writer, state: *const State, extra: 
             }
         }
         if (@import("OutputInfo.zig").find(extra, output.name)) |metadata| {
-            inline for (.{ "fullscreen_only_adaptive_sync", "effective_adaptive_sync", "actual_vrr", "adaptive_sync_error", "hdr", "hdr_capable", "hdr_active", "render_format" }) |key| {
+            inline for (.{ "fullscreen_only_adaptive_sync", "tearing", "vrr_cursor_hz", "effective_adaptive_sync", "effective_tearing", "tearing_active", "actual_vrr", "adaptive_sync_error", "hdr", "hdr_capable", "hdr_active", "render_format" }) |key| {
                 if (metadata.get(key)) |value| {
                     try writer.writeByte(',');
                     try jsonString(writer, key);

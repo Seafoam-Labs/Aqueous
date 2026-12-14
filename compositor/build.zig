@@ -1019,6 +1019,14 @@ pub fn build(b: *Build) !void {
         if (run_dpi_worker_test) |run| test_step.dependOn(&run.step);
         const adaptive_sync_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/adaptive_sync_policy.zig"), .target = target, .optimize = optimize }) });
         test_step.dependOn(&b.addRunArtifact(adaptive_sync_test).step);
+        const tearing_policy_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/tearing_policy.zig"), .target = target, .optimize = optimize }) });
+        const run_tearing_policy_test = b.addRunArtifact(tearing_policy_test);
+        test_step.dependOn(&run_tearing_policy_test.step);
+        b.step("test-tearing-policy", "Test the independent per-output tearing policy").dependOn(&run_tearing_policy_test.step);
+        const cursor_pacing_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/cursor_pacing.zig"), .target = target, .optimize = optimize }) });
+        const run_cursor_pacing_test = b.addRunArtifact(cursor_pacing_test);
+        test_step.dependOn(&run_cursor_pacing_test.step);
+        b.step("test-cursor-pacing", "Test cursor-only VRR refresh pacing (jay cursor-hz)").dependOn(&run_cursor_pacing_test.step);
         const output_refresh_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/output_refresh.zig"), .target = target, .optimize = optimize }) });
         const run_output_refresh_test = b.addRunArtifact(output_refresh_test);
         test_step.dependOn(&run_output_refresh_test.step);

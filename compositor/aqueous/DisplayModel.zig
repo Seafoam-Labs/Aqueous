@@ -85,6 +85,9 @@ pub fn write(json: *std.json.Stringify) !void {
         try field(json, "refresh_source", @tagName(o.refresh_tracker.source));
         try field(json, "effective_adaptive_sync", o.adaptiveSyncTarget(o.current));
         try field(json, "adaptive_sync_error", o.adaptiveSyncError());
+        try field(json, "tearing", @tagName(o.current.tearing));
+        try field(json, "effective_tearing", o.tearingTarget(o.current));
+        try field(json, "tearing_active", o.tearing_active);
         try field(json, "modeset_error", o.modeset_failure);
         try field(json, "primary", server.aqueous.output_service.primaryOutput() == o);
         try json.objectField("configured");
@@ -138,6 +141,8 @@ pub fn writeState(json: *std.json.Stringify, state: Output.State) !void {
         .mirror_of = state.mirror_of.slice(),
         .adaptive_sync = state.adaptive_sync,
         .fullscreen_only_adaptive_sync = state.fullscreen_only_adaptive_sync,
+        .tearing = @tagName(state.tearing),
+        .vrr_cursor_hz = state.vrr_cursor_hz,
         .hdr = state.hdr_enabled,
         .hdr_level = @backingInt(state.hdr_level),
         .sdr_white_level = state.sdr_white_level,
@@ -152,7 +157,7 @@ fn writeEffective(json: *std.json.Stringify, output: *Output) !void {
     try json.beginObject();
     // Omitted values inherit runtime state. This is the actual resolver input,
     // not fabricated defaults for a head which has not yet been connected.
-    inline for (.{ "enabled", "mode", "scale", "transform", "x", "y", "adaptive_sync", "fullscreen_only_adaptive_sync", "hdr", "hdr_level", "sdr_white_level", "auto_hdr", "auto_hdr_boost", "mirror_of" }) |key| {
+    inline for (.{ "enabled", "mode", "scale", "transform", "x", "y", "adaptive_sync", "fullscreen_only_adaptive_sync", "tearing", "vrr_cursor_hz", "hdr", "hdr_level", "sdr_white_level", "auto_hdr", "auto_hdr_boost", "mirror_of" }) |key| {
         var value: @FieldType(Config.Spec, key) = null;
         var declaration: ?usize = null;
         var fold_order: ?usize = null;

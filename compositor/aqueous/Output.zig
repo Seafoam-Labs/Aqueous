@@ -96,6 +96,13 @@ pub const State = struct {
     /// Configured master preference; hardware state can differ under fullscreen policy.
     adaptive_sync: bool,
     fullscreen_only_adaptive_sync: bool = false,
+    /// Independent per-output tearing policy (jay-style). Orthogonal to VRR:
+    /// tearing may be enabled with VRR off and disabled with VRR on.
+    tearing: @import("tearing_policy.zig").Mode = .requested,
+    /// Cursor-only VRR refresh cap in Hz (jay `vrr.cursor-hz`). null = unbounded.
+    /// While VRR is active, cursor-only commits are paced to this rate; content
+    /// frames still latch the cursor immediately. See cursor_pacing.zig.
+    vrr_cursor_hz: ?f64 = null,
     /// Enable the BT.2020/PQ HDR10 output profile.
     hdr_enabled: bool,
     /// Target peak luminance preset for the HDR10 mastering metadata.
@@ -225,6 +232,9 @@ pub const RetryFault = struct {
 adaptive_sync_policy: @import("adaptive_sync_policy.zig").State = .{},
 adaptive_sync_commit_target: bool = false,
 adaptive_sync_before: bool = false,
+/// Whether the last successfully committed frame used an async (tearing) flip.
+/// Diagnostic only; tearing is a per-frame choice, not a committed property.
+tearing_active: bool = false,
 /// Diagnostic-only virtual backend, never enabled in a production build.
 adaptive_sync_test: if (build_options.output_retry_testing) struct {
     enabled: bool = false,
@@ -256,6 +266,10 @@ mirror_scene: ?*wlr.Scene = null,
 retry: output_retry.State = .{},
 retry_timer: ?*wl.EventSource = null,
 retry_timer_armed: bool = false,
+/// Cursor-only VRR pacing (jay-style); see cursor_pacing.zig.
+cursor_pacing: @import("cursor_pacing.zig").State = .{},
+cursor_timer: ?*wl.EventSource = null,
+cursor_timer_armed: bool = false,
 render_commit_active: bool = false,
 early_present: ?wlr.Output.event.Present = null,
 /// Live refresh-rate estimation from presented-commit intervals (VRR tracking).
@@ -618,6 +632,8 @@ pub fn create(wlr_output: *wlr.Output) !void {
     errdefer util.gpa.destroy(output);
     const retry_timer = try server.wl_server.getEventLoop().addTimer(*Output, handleRetryTimer, output);
     errdefer retry_timer.remove();
+    const cursor_timer = try server.wl_server.getEventLoop().addTimer(*Output, handleCursorTimer, output);
+    errdefer cursor_timer.remove();
 
     {
         const title = try fmt.allocPrintSentinel(util.gpa, "river - {s}", .{wlr_output.name}, 0);
@@ -658,6 +674,7 @@ pub fn create(wlr_output: *wlr.Output) !void {
         .wlr_output = wlr_output,
         .scene_output = scene_output,
         .retry_timer = retry_timer,
+        .cursor_timer = cursor_timer,
         .scheduled = initial,
         .sent = initial,
         .current = initial,
@@ -2001,6 +2018,8 @@ fn handleDestroy(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
     output.cancelRetry();
     if (output.retry_timer) |timer| timer.remove();
     output.retry_timer = null;
+    if (output.cursor_timer) |timer| timer.remove();
+    output.cursor_timer = null;
 
     log.debug("wlr_output '{s}' destroyed", .{wlr_output.name});
     server.aqueous.forgetOutput(output.policyId());
@@ -2349,6 +2368,31 @@ pub fn cancelRetry(output: *Output) void {
     output.early_present = null;
 }
 
+/// True when the scene has no pending content damage, so a needs-frame output
+/// is only awaiting a hardware-cursor update (the cursor-only VRR pacing case).
+fn sceneContentDamageEmpty(output: *const Output) bool {
+    const scene_output = output.scene_output orelse return true;
+    const c_output: *c.struct_wlr_scene_output = @ptrCast(scene_output);
+    const damage: *pixman.Region32 = @ptrCast(&c_output.WLR_PRIVATE.pending_commit_damage);
+    return !damage.notEmpty();
+}
+
+fn armCursorTimer(output: *Output, delay_ms: u32) void {
+    const timer = output.cursor_timer orelse return;
+    const ms: c_int = @intCast(@min(delay_ms, std.math.maxInt(i32)));
+    timer.timerUpdate(@max(1, ms)) catch {
+        log.err("output {s}: cannot arm cursor pacing timer", .{output.policyName()});
+        return;
+    };
+    output.cursor_timer_armed = true;
+}
+
+fn handleCursorTimer(output: *Output) c_int {
+    output.cursor_timer_armed = false;
+    if (output.wlr_output) |w| w.scheduleFrame();
+    return 0;
+}
+
 fn armRetryTimer(output: *Output) void {
     if (output.retry_timer_armed or !output.retryEnabled() or !output.retry.pending) return;
     const timer = output.retry_timer orelse return;
@@ -2558,6 +2602,26 @@ fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.
     const fifo_pending = output.current.mirror_of.empty() and server.fifo.pending(output.wlr_output.?);
     if (output.current.mirror_of.empty() and !force and !fifo_pending and !output.scene_output.?.needsFrame()) return .skipped;
 
+    // Cursor-only VRR pacing (jay `vrr.cursor-hz`): when VRR is engaged and the
+    // only pending change is hardware-cursor motion (output needs-frame but no
+    // scene content damage), defer the commit to the configured rate measured
+    // from the last present. Content frames fall through and latch the cursor,
+    // so the cursor still updates faster when the application drives frames.
+    if (output.current.mirror_of.empty() and !force and !recovering and !fifo_pending and
+        !output.hasActiveAnimations() and !output.hasActiveCursorShake() and
+        output.sceneContentDamageEmpty())
+    {
+        output.cursor_pacing.setCursorHz(output.current.vrr_cursor_hz);
+        if (output.cursor_pacing.deferring(output.actualAdaptiveSync())) {
+            const ts = util.timestamp();
+            const now_ns: i64 = @as(i64, @intCast(ts.sec)) * std.time.ns_per_s + @as(i64, @intCast(ts.nsec));
+            if (output.cursor_pacing.cursorOnlyDelayMs(now_ns)) |delay_ms| {
+                output.armCursorTimer(delay_ms);
+                return .skipped;
+            }
+        }
+    }
+
     const wlr_output = output.wlr_output.?;
     if (output.current.mirror_of.empty()) server.fifo.prepare(wlr_output);
     if (recovering) {
@@ -2647,8 +2711,10 @@ fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.
             return .{ .failed = .fallback_commit };
         }
         output.commitOverlayState(true);
+        output.tearing_active = false;
     } else {
         output.commitOverlayState(true);
+        output.tearing_active = state.tearing_page_flip;
     }
     if (comptime build_options.vulkan_effects) {
         output.blur_cache.clearPendingDamage();
@@ -3074,6 +3140,7 @@ fn processPresent(output: *Output, event: *const wlr.Output.event.Present) void 
         return;
     }
     const when_ns: i64 = @as(i64, @intCast(event.when.sec)) * std.time.ns_per_s + @as(i64, @intCast(event.when.nsec));
+    output.cursor_pacing.notePresent(when_ns);
     const reported_ns: u64 = if (event.refresh > 0) @intCast(event.refresh) else 0;
     output.refresh_tracker.feed(when_ns, @import("output_refresh.zig").reportedInterval(output.actualAdaptiveSync(), reported_ns));
     switch (output.lock_render_state) {
@@ -3129,6 +3196,41 @@ pub fn adaptiveSyncTarget(output: *const Output, state: State) bool {
         .unlocked = server.lock_manager.state == .unlocked,
         .overview = server.aqueous.overview != null,
         .fullscreen = fullscreen,
+    });
+}
+
+/// Resolve the independent tearing target for a state. Counts visible mapped
+/// fullscreen windows on the active workspace (reusing the adaptive-sync
+/// visibility predicate) and captures whether the single window requests async
+/// presentation. Unlike the old policy this does not depend on the VRR target.
+pub fn tearingTarget(output: *const Output, state: State) bool {
+    var count: usize = 0;
+    var requested_async = false;
+    if (output.active_workspace) |workspace| {
+        var windows = workspace.windows.iterator(.forward);
+        while (windows.next()) |window| {
+            if (window.state == .mapped and window.wm_requested.fullscreen == output and
+                window.policy_state.isVisible() and !window.rendering_requested.hidden and
+                !window.overview_hidden)
+            {
+                count += 1;
+                if (count == 1) requested_async = window.presentationHint() == .async;
+            }
+        }
+    }
+    var active = if (server.session) |session| session.active else true;
+    if (comptime build_options.output_retry_testing) if (output.adaptive_sync_test.inactive) {
+        active = false;
+    };
+    return @import("tearing_policy.zig").target(state.tearing, .{
+        .enabled = output.wlr_output != null and state.state == .enabled,
+        .mirror = !state.mirror_of.empty(),
+        .session_active = active,
+        .unlocked = server.lock_manager.state == .unlocked,
+        .overview = server.aqueous.overview != null,
+        .fullscreen = count > 0,
+        .fullscreen_single = count == 1,
+        .requested_async = requested_async,
     });
 }
 
