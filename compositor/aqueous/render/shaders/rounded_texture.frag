@@ -105,7 +105,8 @@ vec4 fetch_linear_premult(vec2 coord) {
 }
 
 void main() {
-    // color_rows[3].z carries the area-downscale flag (see RoundedPipeline).
+    // color_rows[3].z carries the area-downscale flag, color_rows[3].w the
+    // debug-tint flag (see RoundedPipeline).
     // When set, integrate a box of source texels covering this output pixel's
     // footprint instead of a single bilinear tap. This is the high-quality
     // resampling path for mismatched-scale surfaces (e.g. an integer-buffer
@@ -186,4 +187,10 @@ void main() {
 
     output_color = vec4(rgb * source_alpha, source_alpha);
     output_color *= push_data.alpha * coverage;
+
+    // Debug tint: blend in translucent green so overlapping composites
+    // accumulate darker green (same formula as niri's DEBUG_FLAGS tint).
+    if (push_data.color_rows[3].w > 0.5) {
+        output_color = vec4(0.0, 0.2, 0.0, 0.2) + output_color * 0.8;
+    }
 }

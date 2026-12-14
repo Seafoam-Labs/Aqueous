@@ -27,6 +27,7 @@ pub const Action = enum(u32) {
     pinboard_toggle,
     pinboard_pin,
     pinboard_unpin,
+    debug_tint,
 };
 
 pub const Status = enum(u32) {

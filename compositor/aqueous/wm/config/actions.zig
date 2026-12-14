@@ -145,6 +145,7 @@ const defaults = [_]struct { []const u8, []const u8 }{
     .{ "lock_screen", "Super+Ctrl+L" },                        .{ "untrap_pointer", "Super+grave" },
     // The pinboard toggle stays reachable under keyboard seizure (escape verb).
     .{ "toggle_pinboard", "Super+F1" },                        .{ "pin_focused_window", "Super+Shift+F1" },
+    .{ "toggle_debug_tint", "" },
 };
 
 pub fn initDefaults(snapshot: *Snapshot) void {
