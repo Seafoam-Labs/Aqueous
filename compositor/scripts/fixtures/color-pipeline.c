@@ -438,6 +438,89 @@ static void gamma22_pq_scanout(void) {
 	puts("PASS: AMD gamma22->PQ SDR-on-HDR direct scanout plans with SDR-white luminance, gamut clamp and PQ encode");
 }
 
+/* Replicas of the production curve formulas (render/color.c) for precision
+ * measurement only; the scanout test above exercises the real compiler. */
+static float band_pq_encode(float x) {
+	const float c1 = 0.8359375f, c2 = 18.8515625f, c3 = 18.6875f;
+	const float m = 78.84375f, n = 0.1593017578125f;
+	if (x < 0) x = 0;
+	if (x > 1) x = 1;
+	float pn = powf(x, n);
+	return powf((c1 + c2 * pn) / (1 + c3 * pn), m);
+}
+static float band_pq_eotf(float y) {
+	const float c1 = 0.8359375f, c2 = 18.8515625f, c3 = 18.6875f;
+	const float m = 78.84375f, n = 0.1593017578125f;
+	float yp = powf(y, 1.0f / m);
+	float num = fmaxf(yp - c1, 0.0f);
+	float den = c2 - c3 * yp;
+	return 10000.0f * powf(num / den, 1.0f / n);
+}
+
+static void gamma22_pq_banding(void) {
+	/* Quantify gamma22->PQ SDR-on-HDR precision for a smooth ramp: distinct
+	 * 10-bit output levels and the largest near-black luminance step, for the
+	 * ideal curve and a 1024-entry linear-indexed encode LUT (the synthesized
+	 * path). Prints metrics for visible grading correlation. */
+	const float sdr_white = 200.0f, pq_peak = 10000.0f;
+	const float gain = sdr_white / pq_peak; /* SDR white 1.0 -> PQ input 0.02 */
+	const size_t N = 65536;
+	const size_t LUT = 1024;
+
+	/* Build the linear-indexed PQ encode LUT (input linear [0, gain] mapped to
+	 * [0,1] index, output PQ normalized). Mirrors color_pipeline_encode_lut. */
+	float lut[LUT];
+	for (size_t i = 0; i < LUT; i++) {
+		float lin = (float)i / (LUT - 1) * gain;
+		lut[i] = band_pq_encode(lin);
+	}
+
+	int ideal_seen[1024] = {0}, lut_seen[1024] = {0};
+	size_t ideal_distinct = 0, lut_distinct = 0;
+	float max_lut_err = 0;
+	for (size_t i = 0; i < N; i++) {
+		float enc = (float)i / (N - 1);
+		float lin_sdr = powf(enc, 2.2f); /* gamma22 EOTF */
+		float lin_pq = lin_sdr * gain;
+		float ideal = band_pq_encode(lin_pq);
+		/* LUT path: index by normalized linear, interpolate. */
+		float pos = (lin_pq / gain) * (LUT - 1);
+		size_t lo = (size_t)floorf(pos);
+		size_t hi = lo + 1 < LUT ? lo + 1 : lo;
+		float synth = lut[lo] + (lut[hi] - lut[lo]) * (pos - lo);
+		float err = fabsf(synth - ideal);
+		if (err > max_lut_err) max_lut_err = err;
+		int ic = (int)lroundf(ideal * 1023.0f);
+		int lc = (int)lroundf(synth * 1023.0f);
+		if (!ideal_seen[ic]) { ideal_seen[ic] = 1; ideal_distinct++; }
+		if (!lut_seen[lc]) { lut_seen[lc] = 1; lut_distinct++; }
+	}
+
+	/* Largest near-black luminance step between adjacent 10-bit PQ codes
+	 * (cd/m²): the visible banding granularity at the dark end. */
+	float max_black_step = 0;
+	for (int c = 0; c < 16; c++) {
+		float l0 = band_pq_eotf((float)c / 1023.0f);
+		float l1 = band_pq_eotf((float)(c + 1) / 1023.0f);
+		float step = l1 - l0;
+		if (step > max_black_step) max_black_step = step;
+	}
+
+	fprintf(stderr, "  banding: ideal 10-bit levels=%zu, 1024-LUT levels=%zu, "
+		"max LUT error=%.6f, near-black max step=%.4f cd/m²\n",
+		ideal_distinct, lut_distinct, max_lut_err, max_black_step);
+	fflush(stderr);
+	/* Sanity bounds; the LUT error and near-black step are reported metrics for
+	 * visible grading, not hard limits — a linear-indexed encode LUT legitimately
+	 * loses precision near black (the documented banding caveat). */
+	/* SDR white 200 cd/m² maps to ~PQ 0.58, so the SDR ramp spans the lower
+	 * ~58% of the 10-bit PQ range (~593 codes), not the full range. */
+	assert(ideal_distinct > 500);
+	assert(lut_distinct > 500); /* the LUT preserves the SDR 10-bit granularity */
+	assert(max_black_step < 1.0f); /* near-black steps stay sub-cd/m² at 10-bit */
+	puts("PASS: gamma22->PQ banding precision measured (ideal vs 1024-entry LUT, near-black step)");
+}
+
 int main(void) {
 	numeric();
 	// Physical acceptance passed: auto/on (and unset) negotiate on every vendor.
@@ -638,6 +721,7 @@ int main(void) {
 	assert(destroyed_sources == 2);
 	amd_clamp();
 	gamma22_pq_scanout();
+	gamma22_pq_banding();
 	scene_resources();
 	puts("PASS: 512 speculative commits, failure cleanup, plane assignment, retained overlays, bypass, LUT resampling, PQ normalization");
 }
