@@ -1,0 +1,47 @@
+libliftoff: don't request page-flip events from plane-assignment tests
+
+liftoff_output_apply builds the layer-to-plane mapping with internal
+TEST_ONLY atomic commits using the flags the caller intends for the real
+commit. wlroots passed those flags through unchanged, including
+DRM_MODE_PAGE_FLIP_EVENT. A test commit must not request a page-flip event;
+only the real commit below should carry PAGE_FLIP_EVENT.
+
+Strip DRM_MODE_PAGE_FLIP_EVENT from the flags handed to liftoff_output_apply
+(both the libliftoff 0.5 options path and the legacy path). ALLOW_MODESET and
+the async flag are preserved, and the modeset allocation timeout options are
+untouched, so the assignment is validated against the same state as the real
+commit. This mirrors the event stripping the color-pipeline probe already
+does. The stale-event crash itself is handled by the retired-page-flip guard
+(0066); this is the matching hygiene on the test-commit side.
+
+
+diff --git a/backend/drm/libliftoff.c b/backend/drm/libliftoff.c
+index 416af883..e51faa07 100644
+
+diff --git a/backend/drm/libliftoff.c b/backend/drm/libliftoff.c
+index 416af883..e51faa07 100644
+--- a/backend/drm/libliftoff.c
++++ b/backend/drm/libliftoff.c
+@@ -559,6 +559,9 @@ static bool commit(struct wlr_drm_backend *drm,
+ 	if (!reset_device_color_pipelines(state, req)) {
+ 		goto out;
+ 	}
++	// Plane-assignment tests are TEST_ONLY commits and must not request a
++	// page-flip event; only the real commit below carries PAGE_FLIP_EVENT.
++	const uint32_t apply_flags = flags & ~DRM_MODE_PAGE_FLIP_EVENT;
+ 	for (size_t i = 0; i < state->connectors_len; i++) {
+ 		struct wlr_drm_connector *conn = state->connectors[i].connector;
+ 		struct wlr_drm_crtc *crtc = conn->crtc;
+@@ -574,10 +577,10 @@ static bool commit(struct wlr_drm_backend *drm,
+ 		const struct liftoff_output_apply_options modeset_options = {
+ 			.timeout_ns = 50 * 1000 * 1000,
+ 		};
+-		int ret = liftoff_output_apply(crtc->liftoff, req, flags,
++		int ret = liftoff_output_apply(crtc->liftoff, req, apply_flags,
+ 			state->modeset ? &modeset_options : NULL);
+ #else
+-		int ret = liftoff_output_apply(crtc->liftoff, req, flags);
++		int ret = liftoff_output_apply(crtc->liftoff, req, apply_flags);
+ #endif
+ 		if (ret != 0) {
+ 			wlr_drm_conn_log(conn, test_only ? WLR_DEBUG : WLR_ERROR,

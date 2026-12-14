@@ -170,6 +170,11 @@ let
       "${src}/compositor/patches/wlroots/0058-cursor-plane-only-commit.patch"
       "${src}/compositor/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
       "${src}/compositor/patches/wlroots/0061-scene-color-filter.patch"
+      "${src}/compositor/patches/wlroots/0062-drm-color-pipeline-nvidia-planner.patch"
+      "${src}/compositor/patches/wlroots/0063-color-pipeline-post-blend-encode.patch"
+      "${src}/compositor/patches/wlroots/0064-scene-post-blend-cursor.patch"
+      "${src}/compositor/patches/wlroots/0065-liftoff-test-no-flip-event.patch"
+      "${src}/compositor/patches/wlroots/0066-drm-retire-page-flips-stale-events.patch"
     ];
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending

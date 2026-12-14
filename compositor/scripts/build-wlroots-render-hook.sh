@@ -70,6 +70,11 @@ patch_files=(
     "$here/patches/wlroots/0058-cursor-plane-only-commit.patch"
     "$here/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
     "$here/patches/wlroots/0061-scene-color-filter.patch"
+    "$here/patches/wlroots/0062-drm-color-pipeline-nvidia-planner.patch"
+    "$here/patches/wlroots/0063-color-pipeline-post-blend-encode.patch"
+    "$here/patches/wlroots/0064-scene-post-blend-cursor.patch"
+    "$here/patches/wlroots/0065-liftoff-test-no-flip-event.patch"
+    "$here/patches/wlroots/0066-drm-retire-page-flips-stale-events.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
