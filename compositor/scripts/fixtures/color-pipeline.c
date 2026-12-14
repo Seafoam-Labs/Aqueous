@@ -267,6 +267,7 @@ static void amd_clamp(void) {
 	struct wlr_drm_crtc crtc = { .id = 31 };
 	struct wlr_drm_backend drm = { .fd = 99, .planes = &plane, .num_planes = 1 };
 	struct wlr_drm_connector conn = { .backend = &drm, .crtc = &crtc };
+	wlr_addon_set_init(&conn.output.addons);
 	struct wlr_drm_connector_state state = { .connector = &conn };
 	cap_failure = false;
 	drm_color_pipeline_init(&drm);
@@ -381,6 +382,7 @@ static void gamma22_pq_scanout(void) {
 	struct wlr_drm_crtc crtc = { .id = 31 };
 	struct wlr_drm_backend drm = { .fd = 99, .planes = &plane, .num_planes = 1 };
 	struct wlr_drm_connector conn = { .backend = &drm, .crtc = &crtc };
+	wlr_addon_set_init(&conn.output.addons);
 	struct wlr_drm_connector_state state = { .connector = &conn };
 	cap_failure = false;
 	drm_color_pipeline_init(&drm);
@@ -543,6 +545,7 @@ int main(void) {
 	struct wlr_drm_crtc crtc = { .id = 3 };
 	struct wlr_drm_backend drm = { .fd = -1, .planes = &plane, .num_planes = 1 };
 	struct wlr_drm_connector conn = { .backend = &drm, .crtc = &crtc };
+	wlr_addon_set_init(&conn.output.addons);
 	struct wlr_drm_connector_state state = { .connector = &conn };
 	setenv("AQUEOUS_DRM_COLOR_PIPELINE", "on", 1);
 	cap_failure = true;

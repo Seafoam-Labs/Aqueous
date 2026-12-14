@@ -1,0 +1,1110 @@
+drm, scene: post-blend CRTC gamma-LUT encode for SDR-on-HDR scanout
+
+Port of the NVIDIA post-blend encode path, adapted so AMD can scan out
+unmanaged 8-bit SDR buffers on an HDR (PQ) output with the cursor visible.
+
+The cursor plane advertises no COLOR_PIPELINE, so the plane color pipeline
+cannot convert it; the previous code therefore disabled color-pipeline
+scanout entirely whenever the hardware cursor was visible. The CRTC
+GAMMA_LUT applies to both the primary and cursor planes, so moving the
+final encode behind blending (post-blend) converts the cursor alongside
+the primary: the plane outputs normalized linear light (1.0 at the sink
+peak, linear_max = peak/80 in the PQ-125 scale) and the gamma LUT encodes
+PQ for the whole output.
+
+- render: color_pipeline_encode_lut / color_pipeline_retarget_linear /
+  color_pipeline_wrap_post_blend strip a recipe's terminal encode and
+  normalize the plane output to linear; the matching LUT re-applies it.
+- drm: content-stable CRTC gamma-LUT blob cache (gamma_lut_data/size on the
+  CRTC, gamma_lut_cached on the connector state) so an unchanged encode is
+  an unchanged KMS state; prepare borrows, apply transfers ownership,
+  rollback never destroys a borrowed blob.
+- scene: post-blend ownership of the gamma LUT across frames, cursor
+  rendered in matching normalized linear light, fullscreen-only scanout
+  offload (the LUT covers the whole output), mode transitions force damage.
+- The cursor-visibility gate is removed from
+  wlr_drm_output_supports_color_pipeline; instead
+  wlr_drm_output_color_pipeline_needs_post_blend returns true when the
+  cursor is visible (so the gamma LUT converts it) or when no plane
+  pipeline can express a terminal encode (NVIDIA). Includes WLR_DEBUG
+  scanout rejection logging.
+
+Derived from the niri/smithay post-blend design (knowledge only); the
+gamma22->PQ SDR-on-HDR scanout recipe and SDR-white luminance are unchanged.--- a/backend/drm/atomic.c
++++ b/backend/drm/atomic.c
+@@ -123,39 +123,6 @@
+ 	return true;
+ }
+ 
+-static bool create_gamma_lut_blob(struct wlr_drm_backend *drm,
+-		size_t size, const uint16_t *lut, uint32_t *blob_id) {
+-	if (size == 0) {
+-		*blob_id = 0;
+-		return true;
+-	}
+-
+-	struct drm_color_lut *gamma = malloc(size * sizeof(*gamma));
+-	if (gamma == NULL) {
+-		wlr_log(WLR_ERROR, "Failed to allocate gamma table");
+-		return false;
+-	}
+-
+-	const uint16_t *r = lut;
+-	const uint16_t *g = lut + size;
+-	const uint16_t *b = lut + 2 * size;
+-	for (size_t i = 0; i < size; i++) {
+-		gamma[i].red = r[i];
+-		gamma[i].green = g[i];
+-		gamma[i].blue = b[i];
+-	}
+-
+-	if (drmModeCreatePropertyBlob(drm->fd, gamma,
+-			size * sizeof(*gamma), blob_id) != 0) {
+-		wlr_log_errno(WLR_ERROR, "Unable to create gamma LUT property blob");
+-		free(gamma);
+-		return false;
+-	}
+-	free(gamma);
+-
+-	return true;
+-}
+-
+ bool create_fb_damage_clips_blob(struct wlr_drm_backend *drm,
+ 		int width, int height, const pixman_region32_t *damage, uint32_t *blob_id) {
+ 	pixman_region32_t clipped;
+@@ -341,6 +308,7 @@
+ 	// roll back every connector, including one whose preparation failed.
+ 	state->mode_id = crtc->mode_id;
+ 	state->gamma_lut = crtc->gamma_lut;
++	state->gamma_lut_cached = false;
+ 	state->hdr_output_metadata = conn->hdr_output_metadata;
+ 	if (modeset) {
+ 		if (!create_mode_blob(conn, state, &state->mode_id)) {
+@@ -366,7 +334,8 @@
+ 				return false;
+ 			}
+ 		} else {
+-			if (!create_gamma_lut_blob(drm, dim, lut, &state->gamma_lut)) {
++			if (!drm_color_gamma_lut_blob(drm, crtc, dim, lut, &state->gamma_lut,
++				&state->gamma_lut_cached)) {
+ 				return false;
+ 			}
+ 		}
+@@ -432,7 +401,19 @@
+ 	}
+ 	crtc->own_mode_id = true;
+ 	commit_blob(drm, &crtc->mode_id, state->mode_id);
+-	commit_blob(drm, &crtc->gamma_lut, state->gamma_lut);
++	if (state->base->committed & WLR_OUTPUT_STATE_COLOR_TRANSFORM) {
++		size_t dim = 0;
++		const uint16_t *lut = NULL;
++		if (crtc->props.gamma_lut != 0 && state->base->color_transform != NULL) {
++			struct wlr_color_transform_lut_3x1d *tr =
++				color_transform_lut_3x1d_from_base(state->base->color_transform);
++			dim = tr->dim;
++			lut = tr->lut_3x1d;
++		}
++		drm_color_gamma_lut_apply(drm, crtc, state->gamma_lut, state->gamma_lut_cached, dim, lut);
++	} else {
++		commit_blob(drm, &crtc->gamma_lut, state->gamma_lut);
++	}
+ 	commit_blob(drm, &conn->hdr_output_metadata, state->hdr_output_metadata);
+ 
+ 	conn->output.adaptive_sync_status = state->vrr_enabled ?
+@@ -454,7 +435,11 @@
+ 	struct wlr_drm_backend *drm = conn->backend;
+ 
+ 	rollback_blob(drm, &crtc->mode_id, state->mode_id);
+-	rollback_blob(drm, &crtc->gamma_lut, state->gamma_lut);
++	if (state->base->committed & WLR_OUTPUT_STATE_COLOR_TRANSFORM) {
++		drm_color_gamma_lut_rollback(drm, crtc, state->gamma_lut, state->gamma_lut_cached);
++	} else {
++		rollback_blob(drm, &crtc->gamma_lut, state->gamma_lut);
++	}
+ 	rollback_blob(drm, &conn->hdr_output_metadata, state->hdr_output_metadata);
+ 
+ 	destroy_blob(drm, state->fb_damage_clips);
+@@ -540,7 +525,10 @@
+ 	atomic_add(atom, crtc->id, crtc->props.mode_id, state->mode_id);
+ 	atomic_add(atom, crtc->id, crtc->props.active, active);
+ 	if (active) {
+-		if (crtc->props.gamma_lut != 0) {
++		/* Re-setting GAMMA_LUT even to the same blob reloads the LUT on some
++		 * drivers (AMD) and flashes the whole output; cursor-driven commits
++		 * must not reprogram an unchanged encode. */
++		if (crtc->props.gamma_lut != 0 && state->gamma_lut != crtc->gamma_lut) {
+ 			atomic_add(atom, crtc->id, crtc->props.gamma_lut, state->gamma_lut);
+ 		}
+ 		if (crtc->props.vrr_enabled != 0) {
+--- a/backend/drm/color_pipeline.c
++++ b/backend/drm/color_pipeline.c
+@@ -7,6 +7,7 @@
+ #include <math.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <wlr/types/wlr_output.h>
+ #include <wlr/util/log.h>
+ #include <xf86drm.h>
+ 
+@@ -230,6 +231,29 @@
+ 	return false;
+ }
+ 
++/* Whether hardware conversion needs the encode behind blending: no discovered
++ * pipeline can express a terminal encode curve (nvidia's all end in linear
++ * light). A pipeline whose last op is a curve advertising an inverse EOTF can
++ * take the encode directly. */
++bool drm_color_pipeline_needs_post_blend(struct wlr_drm_backend *drm, struct wlr_drm_plane *plane) {
++	struct color_plane *cp = plane ? plane->color_pipeline : NULL;
++	if (!drm->color_pipeline_enabled || !cp || !cp->len) {
++		return false;
++	}
++	for (size_t i = 0; i < cp->len; i++) {
++		const struct color_pipeline *p = &cp->pipelines[i];
++		const struct colorop *last = &p->nodes[p->len - 1];
++		if (last->type == DRM_COLOROP_1D_CURVE && last->curves) {
++			for (int e = 0; e < last->curves->count_enums; e++) {
++				if (strstr(last->curves->enums[e].name, "Inverse") != NULL) {
++					return false;
++				}
++			}
++		}
++	}
++	return true;
++}
++
+ void drm_color_pipeline_finish(struct wlr_drm_plane *plane) {
+ 	struct color_plane *cp = plane->color_pipeline;
+ 	if (!cp) {
+@@ -486,7 +510,15 @@
+ 	if (!recipe) {
+ 		return !cp || add(req, plane->id, cp->property, 0);
+ 	}
+-	if (!drm->color_pipeline_enabled || !cp || drm_connector_is_cursor_visible(s->connector)) {
++	if (!drm->color_pipeline_enabled || !cp) {
++		return false;
++	}
++	/* The CRTC gamma LUT of a post-blend frame applies to the cursor plane
++	 * too, so the cursor must be in the matching linear-light mode; a
++	 * plane-only conversion leaves the wire-encoded cursor untouched. */
++	if (drm_connector_is_cursor_visible(s->connector) &&
++		(!color_pipeline_is_post_blend(buffer) ||
++			!wlr_output_cursor_post_blend(&s->connector->output))) {
+ 		return false;
+ 	}
+ 	struct color_pipeline_recipe clamped;
+@@ -582,3 +614,93 @@
+ }
+ void drm_color_pipeline_state_finish(struct wlr_drm_connector_state *s, bool committed) {}
+ #endif
++
++/* Content-stable CRTC gamma LUT blobs for the supplied-transform path. The
++ * committed blob plus its contents snapshot is the cache: prepare borrows the
++ * committed ID while the contents match, apply transfers ownership of a new
++ * blob and refreshes the snapshot, rollback never destroys a borrowed ID.
++ * A fresh ID per commit would make drivers treat every flip as a gamma
++ * update, the same churn the colorop DATA blobs avoid. */
++
++struct drm_color_lut *drm_color_gamma_lut_contents(size_t dim, const uint16_t *lut) {
++	if (dim == 0) {
++		return NULL;
++	}
++	struct drm_color_lut *gamma = malloc(dim * sizeof(*gamma));
++	if (!gamma) {
++		return NULL;
++	}
++	for (size_t i = 0; i < dim; i++) {
++		gamma[i].red = lut[i];
++		gamma[i].green = lut[dim + i];
++		gamma[i].blue = lut[2 * dim + i];
++		gamma[i].reserved = 0;
++	}
++	return gamma;
++}
++
++bool drm_color_gamma_lut_blob(struct wlr_drm_backend *drm, struct wlr_drm_crtc *crtc,
++	size_t dim, const uint16_t *lut, uint32_t *blob_id, bool *cached) {
++	*cached = false;
++	if (dim == 0) {
++		*blob_id = 0;
++		return true;
++	}
++	struct drm_color_lut *gamma = drm_color_gamma_lut_contents(dim, lut);
++	if (!gamma) {
++		return false;
++	}
++	size_t size = dim * sizeof(*gamma);
++	if (crtc->gamma_lut && crtc->gamma_lut_data && crtc->gamma_lut_size == size &&
++		memcmp(crtc->gamma_lut_data, gamma, size) == 0) {
++		free(gamma);
++		*blob_id = crtc->gamma_lut;
++		*cached = true;
++		return true;
++	}
++	uint32_t created = 0;
++	if (drmModeCreatePropertyBlob(drm->fd, gamma, size, &created) != 0) {
++		free(gamma);
++		return false;
++	}
++	free(gamma);
++	*blob_id = created;
++	return true;
++}
++
++void drm_color_gamma_lut_apply(struct wlr_drm_backend *drm, struct wlr_drm_crtc *crtc,
++	uint32_t blob_id, bool cached, size_t dim, const uint16_t *lut) {
++	if (cached) {
++		/* Borrowed committed blob; the contents snapshot already matches. */
++		return;
++	}
++	if (crtc->gamma_lut != blob_id) {
++		if (crtc->gamma_lut) {
++			drmModeDestroyPropertyBlob(drm->fd, crtc->gamma_lut);
++		}
++		crtc->gamma_lut = blob_id;
++	}
++	free(crtc->gamma_lut_data);
++	crtc->gamma_lut_data = drm_color_gamma_lut_contents(dim, lut);
++	crtc->gamma_lut_size = crtc->gamma_lut_data ? dim * sizeof(struct drm_color_lut) : 0;
++}
++
++void drm_color_gamma_lut_rollback(struct wlr_drm_backend *drm, struct wlr_drm_crtc *crtc,
++	uint32_t blob_id, bool cached) {
++	if (cached) {
++		return;
++	}
++	if (blob_id && crtc->gamma_lut != blob_id) {
++		drmModeDestroyPropertyBlob(drm->fd, blob_id);
++	}
++}
++
++void drm_color_gamma_lut_finish(struct wlr_drm_backend *drm, struct wlr_drm_crtc *crtc) {
++	if (crtc->gamma_lut) {
++		drmModeDestroyPropertyBlob(drm->fd, crtc->gamma_lut);
++		crtc->gamma_lut = 0;
++	}
++	free(crtc->gamma_lut_data);
++	crtc->gamma_lut_data = NULL;
++	crtc->gamma_lut_size = 0;
++}
+--- a/backend/drm/drm.c
++++ b/backend/drm/drm.c
+@@ -440,9 +440,7 @@
+ 		if (crtc->mode_id && crtc->own_mode_id) {
+ 			drmModeDestroyPropertyBlob(drm->fd, crtc->mode_id);
+ 		}
+-		if (crtc->gamma_lut) {
+-			drmModeDestroyPropertyBlob(drm->fd, crtc->gamma_lut);
+-		}
++		drm_color_gamma_lut_finish(drm, crtc);
+ 	}
+ 
+ 	free(drm->crtcs);
+@@ -472,8 +470,40 @@
+ 		return false;
+ 	}
+ 	struct wlr_drm_connector *conn = get_drm_connector_from_output(output);
+-	return drm_color_pipeline_supported(conn->backend) && !conn->backend->parent &&
+-		   conn->backend->iface != &legacy_iface && !drm_connector_is_cursor_visible(conn);
++	bool supported = drm_color_pipeline_supported(conn->backend);
++	bool ok = supported && !conn->backend->parent &&
++		conn->backend->iface != &legacy_iface;
++	if (!ok) {
++		wlr_log(WLR_DEBUG, "color pipeline unavailable: supported=%d parent=%d legacy=%d",
++			supported, !!conn->backend->parent, conn->backend->iface == &legacy_iface);
++	}
++	return ok;
++}
++
++bool wlr_drm_output_color_pipeline_needs_post_blend(struct wlr_output *output) {
++	if (!wlr_output_is_drm(output)) {
++		return false;
++	}
++	struct wlr_drm_connector *conn = get_drm_connector_from_output(output);
++	struct wlr_drm_backend *drm = conn->backend;
++	if (!conn->crtc || conn->crtc->props.gamma_lut == 0) {
++		return false;
++	}
++	/* Keep the post-blend encode engaged for HDR (PQ) outputs so the gamma
++	 * LUT is not reprogrammed as the cursor moves on/off screen (which would
++	 * flash the whole output). The cursor plane advertises no COLOR_PIPELINE
++	 * and needs the LUT to convert, so post-blend is used even on planes that
++	 * could encode directly. */
++	if (output->image_description != NULL &&
++			output->image_description->transfer_function ==
++				WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ) {
++		return true;
++	}
++	bool cursor_visible = drm_connector_is_cursor_visible(conn);
++	if (cursor_visible) {
++		return true;
++	}
++	return drm_color_pipeline_needs_post_blend(drm, conn->crtc->primary);
+ }
+ 
+ static void layer_handle_addon_destroy(struct wlr_addon *addon) {
+@@ -829,6 +859,7 @@
+ 			struct wlr_drm_connector *conn = conn_state->connector;
+ 			conn_state->mode_id = conn->crtc->mode_id;
+ 			conn_state->gamma_lut = conn->crtc->gamma_lut;
++			conn_state->gamma_lut_cached = conn->crtc->gamma_lut != 0;
+ 			conn_state->hdr_output_metadata = conn->hdr_output_metadata;
+ 			conn_state->fb_damage_clips = 0;
+ 			conn_state->primary_in_fence_fd = -1;
+--- a/include/backend/drm/color_pipeline.h
++++ b/include/backend/drm/color_pipeline.h
+@@ -3,6 +3,7 @@
+ 
+ #include <xf86drmMode.h>
+ struct wlr_drm_backend;
++struct wlr_drm_crtc;
+ struct wlr_drm_plane;
+ struct wlr_drm_connector_state;
+ struct wlr_buffer;
+@@ -10,10 +11,22 @@
+ void drm_color_pipeline_init(struct wlr_drm_backend *drm);
+ bool drm_color_pipeline_discover(struct wlr_drm_backend *drm, struct wlr_drm_plane *plane);
+ bool drm_color_pipeline_supported(struct wlr_drm_backend *drm);
++bool drm_color_pipeline_needs_post_blend(struct wlr_drm_backend *drm, struct wlr_drm_plane *plane);
+ void drm_color_pipeline_finish(struct wlr_drm_plane *plane);
+ bool drm_color_pipeline_reset(struct wlr_drm_connector_state *state, drmModeAtomicReq *req);
+ bool drm_color_pipeline_add(struct wlr_drm_connector_state *state, drmModeAtomicReq *req,
+ 	struct wlr_drm_plane *plane, struct wlr_buffer *buffer);
+ void drm_color_pipeline_state_finish(struct wlr_drm_connector_state *state, bool committed);
+ 
++/* Content-stable CRTC gamma LUT blobs for the supplied-transform (post-blend
++ * encode) path. Independent of the colorop UAPI. */
++struct drm_color_lut *drm_color_gamma_lut_contents(size_t dim, const uint16_t *lut);
++bool drm_color_gamma_lut_blob(struct wlr_drm_backend *drm, struct wlr_drm_crtc *crtc,
++	size_t dim, const uint16_t *lut, uint32_t *blob_id, bool *cached);
++void drm_color_gamma_lut_apply(struct wlr_drm_backend *drm, struct wlr_drm_crtc *crtc,
++	uint32_t blob_id, bool cached, size_t dim, const uint16_t *lut);
++void drm_color_gamma_lut_rollback(struct wlr_drm_backend *drm, struct wlr_drm_crtc *crtc,
++	uint32_t blob_id, bool cached);
++void drm_color_gamma_lut_finish(struct wlr_drm_backend *drm, struct wlr_drm_crtc *crtc);
++
+ #endif
+--- a/include/backend/drm/drm.h
++++ b/include/backend/drm/drm.h
+@@ -86,6 +86,10 @@
+ 	bool own_mode_id;
+ 	uint32_t mode_id;
+ 	uint32_t gamma_lut;
++	/* Contents of the committed gamma_lut blob; reusing the blob ID while
++	 * these are unchanged keeps an unchanged encode an unchanged KMS state. */
++	void *gamma_lut_data;
++	size_t gamma_lut_size;
+ 
+ 	// Legacy only
+ 	int legacy_gamma_size;
+@@ -176,6 +180,7 @@
+ 	// used by atomic
+ 	uint32_t mode_id;
+ 	uint32_t gamma_lut;
++	bool gamma_lut_cached; // borrows crtc->gamma_lut; rollback must not destroy it
+ 	uint32_t fb_damage_clips;
+ 	int primary_in_fence_fd;
+ 	bool vrr_enabled;
+--- a/include/render/color_pipeline.h
++++ b/include/render/color_pipeline.h
+@@ -29,6 +29,21 @@
+ /* The wrapper owns references to source and recipe transforms. Drop after use. */
+ struct wlr_buffer *color_pipeline_wrap(
+ 	struct wlr_buffer *source, const struct color_pipeline_recipe *recipe);
++/* Marks a linear-retargeted recipe whose encode moves behind blending onto the
++ * CRTC GAMMA_LUT; the cursor must be in the matching linear-light mode. */
++struct wlr_buffer *color_pipeline_wrap_post_blend(
++	struct wlr_buffer *source, const struct color_pipeline_recipe *recipe);
++bool color_pipeline_is_post_blend(struct wlr_buffer *buffer);
+ const struct color_pipeline_recipe *color_pipeline_get(struct wlr_buffer *buffer);
+ 
++/* Post-blend encode for pipelines that end in linear light (nvidia): strip
++ * the trailing encode curve and normalize the plane output to 1.0 at
++ * linear_max, then encode behind blending on the CRTC GAMMA_LUT. linear_max
++ * uses the encode curve's input scale (PQ 125: 1.0 = 80 cd/m²; SDR curves:
++ * 1.0 = reference white), e.g. peak_nits / 80. */
++bool color_pipeline_retarget_linear(struct color_pipeline_recipe *recipe,
++	double linear_max, enum wlr_color_transfer_function *encode_tf);
++struct wlr_color_transform *color_pipeline_encode_lut(
++	enum wlr_color_transfer_function tf, double linear_max, size_t dim);
++
+ #endif
+--- a/include/wlr/backend/drm.h
++++ b/include/wlr/backend/drm.h
+@@ -43,6 +43,9 @@
+ bool wlr_output_is_drm(struct wlr_output *output);
+ /** Negotiated capability; false for nested, legacy and multi-GPU outputs. */
+ bool wlr_drm_output_supports_color_pipeline(struct wlr_output *output);
++/** True when no plane pipeline can express a terminal encode curve, so color
++ * conversion needs the encode behind blending on the CRTC GAMMA_LUT. */
++bool wlr_drm_output_color_pipeline_needs_post_blend(struct wlr_output *output);
+ 
+ /**
+  * Get the parent DRM backend, if any.
+--- a/include/wlr/types/wlr_output.h
++++ b/include/wlr/types/wlr_output.h
+@@ -539,6 +539,15 @@
+ void wlr_output_cursor_destroy(struct wlr_output_cursor *cursor);
+ 
+ /**
++ * Post-blend color pipeline mode: render cursors in normalized linear light
++ * (1.0 = output peak) instead of the output's wire encoding, matching plane
++ * content whose encode moved behind blending onto the CRTC GAMMA_LUT.
++ * Refreshes and re-renders cursor buffers on mode changes.
++ */
++void wlr_output_set_cursor_post_blend(struct wlr_output *output, bool post_blend);
++bool wlr_output_cursor_post_blend(struct wlr_output *output);
++
++/**
+  * Initialize an output state.
+  */
+ void wlr_output_state_init(struct wlr_output_state *state);
+--- a/include/wlr/types/wlr_scene.h
++++ b/include/wlr/types/wlr_scene.h
+@@ -342,6 +342,14 @@
+ 		bool color_filter_enabled;
+ 		uint64_t color_filter_generation;
+ 		uint64_t prev_color_filter_generation;
++		/* Post-blend encode: the frame's encode lives on the CRTC GAMMA_LUT. */
++		bool color_pipeline_post_blend;
++		bool color_pipeline_scanout_post_blend;
++		bool color_pipeline_gamma_owned;
++		struct wlr_color_transform *color_pipeline_encode_lut;
++		enum wlr_color_transfer_function color_pipeline_encode_tf;
++		double color_pipeline_encode_linear_max;
++		size_t color_pipeline_encode_dim;
+ 	} WLR_PRIVATE;
+ };
+ 
+--- a/render/color_pipeline.c
++++ b/render/color_pipeline.c
+@@ -184,6 +184,7 @@
+ 	struct wlr_buffer base;
+ 	struct wlr_buffer *source;
+ 	struct color_pipeline_recipe recipe;
++	bool post_blend;
+ };
+ 
+ static void destroy(struct wlr_buffer *buffer) {
+@@ -205,8 +206,29 @@
+ 	.get_dmabuf = get_dmabuf,
+ };
+ 
++static struct wlr_buffer *wrap(
++	struct wlr_buffer *source, const struct color_pipeline_recipe *recipe, bool post_blend);
++
+ struct wlr_buffer *color_pipeline_wrap(
+ 	struct wlr_buffer *source, const struct color_pipeline_recipe *recipe) {
++	return wrap(source, recipe, false);
++}
++
++struct wlr_buffer *color_pipeline_wrap_post_blend(
++	struct wlr_buffer *source, const struct color_pipeline_recipe *recipe) {
++	return wrap(source, recipe, true);
++}
++
++bool color_pipeline_is_post_blend(struct wlr_buffer *buffer) {
++	if (!buffer || buffer->impl != &impl) {
++		return false;
++	}
++	struct pipeline_buffer *b = wl_container_of(buffer, b, base);
++	return b->post_blend;
++}
++
++static struct wlr_buffer *wrap(
++	struct wlr_buffer *source, const struct color_pipeline_recipe *recipe, bool post_blend) {
+ 	if (!source || !recipe->len || recipe->len > COLOR_PIPELINE_MAX_OPS) {
+ 		return NULL;
+ 	}
+@@ -216,6 +238,7 @@
+ 	}
+ 	b->source = wlr_buffer_lock(source);
+ 	b->recipe = *recipe;
++	b->post_blend = post_blend;
+ 	normalize(&b->recipe);
+ 	for (size_t i = 0; i < b->recipe.len; i++) {
+ 		if (b->recipe.ops[i].transform) {
+@@ -237,3 +260,99 @@
+ bool wlr_buffer_has_color_pipeline(struct wlr_buffer *buffer) {
+ 	return color_pipeline_get(buffer) != NULL;
+ }
++
++/* Kernel encode curves for the post-blend gamma LUT. PQ 125 Inverse EOTF
++ * takes linear light in the PQ 125 scale (1.0 = 80 cd/m², 125.0 = 10000);
++ * the SDR curves take [0,1] relative to reference white. */
++static bool curve_encode_eval(const char *name, double x, double *out) {
++	if (strcmp(name, "sRGB Inverse EOTF") == 0) {
++		x = fmin(fmax(x, 0.0), 1.0);
++		*out = x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
++		return true;
++	}
++	if (strcmp(name, "Gamma 2.2 Inverse") == 0) {
++		*out = pow(fmin(fmax(x, 0.0), 1.0), 1.0 / 2.2);
++		return true;
++	}
++	if (strcmp(name, "PQ 125 Inverse EOTF") == 0) {
++		const double m1 = 2610.0 / 16384.0, m2 = 2523.0 / 4096.0 * 128.0;
++		const double c1 = 3424.0 / 4096.0, c2 = 2413.0 / 4096.0 * 32.0;
++		const double c3 = 2392.0 / 4096.0 * 32.0;
++		double y = pow(fmin(fmax(x / 125.0, 0.0), 1.0), m1);
++		*out = pow((c1 + c2 * y) / (1.0 + c3 * y), m2);
++		return true;
++	}
++	return false;
++}
++
++static bool encode_curve(enum wlr_color_transfer_function tf, const char **name) {
++	switch (tf) {
++	case WLR_COLOR_TRANSFER_FUNCTION_SRGB:
++		*name = "sRGB Inverse EOTF";
++		return true;
++	case WLR_COLOR_TRANSFER_FUNCTION_GAMMA22:
++		*name = "Gamma 2.2 Inverse";
++		return true;
++	case WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ:
++		*name = "PQ 125 Inverse EOTF";
++		return true;
++	default:
++		return false;
++	}
++}
++
++struct wlr_color_transform *color_pipeline_encode_lut(
++	enum wlr_color_transfer_function tf, double linear_max, size_t dim) {
++	const char *name;
++	if (!encode_curve(tf, &name) || !isfinite(linear_max) || linear_max <= 0.0 ||
++		dim < 2 || dim > 65536) {
++		return NULL;
++	}
++	uint16_t *lut = malloc(3 * dim * sizeof(*lut));
++	if (!lut) {
++		return NULL;
++	}
++	for (size_t i = 0; i < dim; i++) {
++		double v;
++		if (!curve_encode_eval(name, (double)i / (dim - 1) * linear_max, &v)) {
++			free(lut);
++			return NULL;
++		}
++		uint16_t q = (uint16_t)llround(fmin(fmax(v, 0.0), 1.0) * UINT16_MAX);
++		lut[i] = lut[dim + i] = lut[2 * dim + i] = q;
++	}
++	struct wlr_color_transform *tr =
++		wlr_color_transform_init_lut_3x1d(dim, lut, lut + dim, lut + 2 * dim);
++	free(lut);
++	return tr;
++}
++
++bool color_pipeline_retarget_linear(struct color_pipeline_recipe *r, double linear_max,
++	enum wlr_color_transfer_function *encode_tf) {
++	if (!isfinite(linear_max) || linear_max <= 0.0 || r->len == 0 ||
++		r->ops[r->len - 1].type != CP_CURVE) {
++		return false;
++	}
++	const char *name = r->ops[r->len - 1].curve;
++	enum wlr_color_transfer_function tf;
++	if (strcmp(name, "sRGB Inverse EOTF") == 0) {
++		tf = WLR_COLOR_TRANSFER_FUNCTION_SRGB;
++	} else if (strcmp(name, "Gamma 2.2 Inverse") == 0) {
++		tf = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
++	} else if (strcmp(name, "PQ 125 Inverse EOTF") == 0) {
++		tf = WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ;
++	} else {
++		return false;
++	}
++	/* Keep the PQ 125 normalization ahead of the stripped curve: the plane
++	 * then outputs linear light in the encode curve's input scale, divided
++	 * by linear_max. The matching CRTC LUT re-applies the encode. */
++	r->len--;
++	struct color_pipeline_op *op = append(r, CP_MULTIPLIER);
++	if (!op) {
++		return false;
++	}
++	op->multiplier = 1.0 / linear_max;
++	*encode_tf = tf;
++	return true;
++}
+--- a/types/output/cursor.c
++++ b/types/output/cursor.c
+@@ -9,6 +9,7 @@
+ #include <wlr/render/drm_syncobj.h>
+ #include <wlr/render/wlr_renderer.h>
+ #include <wlr/types/wlr_compositor.h>
++#include <wlr/util/addon.h>
+ #include <wlr/util/log.h>
+ #include <wlr/util/region.h>
+ #include <wlr/util/transform.h>
+@@ -604,23 +605,103 @@
+ 	// Source is sRGB, which has reference == max
+ 	struct wlr_color_luminances dst_lum;
+ 	wlr_color_transfer_function_get_default_luminance(img_desc->transfer_function, &dst_lum);
+-	float luminance_multiplier = dst_lum.reference / dst_lum.max;
++
++	/* Post-blend frames encode behind blending on the CRTC GAMMA_LUT, which
++	 * applies to the cursor plane too: the cursor must stay in normalized
++	 * linear light instead of the wire encoding. The encode LUT maps input
++	 * 1.0 to the output peak, so land cursor white at the same luminance as
++	 * scene SDR diffuse white (sdr_white_level, else the transfer reference)
++	 * — not at the wire scale reference/max, which the LUT would display
++	 * ~25x too dark. */
++	bool post_blend = wlr_output_cursor_post_blend(output_cursor->output);
++	float luminance_multiplier;
++	if (post_blend) {
++		double peak = img_desc->max_cll > 0 ? img_desc->max_cll : dst_lum.max;
++		double white = img_desc->sdr_white_level > 0 ?
++			img_desc->sdr_white_level : dst_lum.reference;
++		luminance_multiplier = (float)(white / peak);
++	} else {
++		luminance_multiplier = dst_lum.reference / dst_lum.max;
++	}
+ 	for (int i = 0; i < 9; ++i) {
+ 		matrix[i] *= luminance_multiplier;
+ 	}
+-
+ 	struct wlr_color_transform *transforms[] = {
+ 		wlr_color_transform_init_matrix(matrix),
+-		wlr_color_transform_init_linear_to_inverse_eotf(img_desc->transfer_function),
++		post_blend ? NULL :
++			wlr_color_transform_init_linear_to_inverse_eotf(img_desc->transfer_function),
+ 	};
+-	if (transforms[0] == NULL || transforms[1] == NULL) {
++	if (transforms[0] == NULL || (!post_blend && transforms[1] == NULL)) {
+ 		wlr_color_transform_unref(transforms[0]);
+ 		wlr_color_transform_unref(transforms[1]);
+ 		return false;
+ 	}
+ 	output_cursor->color_transform = wlr_color_transform_init_pipeline(transforms,
+-		sizeof(transforms) / sizeof(transforms[0]));
++		post_blend ? 1 : sizeof(transforms) / sizeof(transforms[0]));
+ 	wlr_color_transform_unref(transforms[0]);
+ 	wlr_color_transform_unref(transforms[1]);
+ 	return output_cursor->color_transform != NULL;
+ }
++
++struct output_cursor_post_blend {
++	struct wlr_addon addon;
++	bool active;
++};
++
++static void post_blend_addon_destroy(struct wlr_addon *addon) {
++	struct output_cursor_post_blend *pb = wl_container_of(addon, pb, addon);
++	wlr_addon_finish(addon);
++	free(pb);
++}
++
++static const struct wlr_addon_interface post_blend_addon_impl = {
++	.name = "wlr_output_cursor_post_blend",
++	.destroy = post_blend_addon_destroy,
++};
++
++static struct output_cursor_post_blend *output_get_post_blend(struct wlr_output *output) {
++	struct wlr_addon *addon = wlr_addon_find(&output->addons, output, &post_blend_addon_impl);
++	if (!addon) {
++		return NULL;
++	}
++	struct output_cursor_post_blend *pb = wl_container_of(addon, pb, addon);
++	return pb;
++}
++
++bool wlr_output_cursor_post_blend(struct wlr_output *output) {
++	struct output_cursor_post_blend *pb = output_get_post_blend(output);
++	return pb != NULL && pb->active;
++}
++
++void wlr_output_set_cursor_post_blend(struct wlr_output *output, bool post_blend) {
++	struct output_cursor_post_blend *pb = output_get_post_blend(output);
++	if (pb != NULL && pb->active == post_blend) {
++		return;
++	}
++	if (pb == NULL) {
++		pb = calloc(1, sizeof(*pb));
++		if (!pb) {
++			return;
++		}
++		wlr_addon_init(&pb->addon, &output->addons, output, &post_blend_addon_impl);
++	}
++	pb->active = post_blend;
++
++	struct wlr_output_cursor *cursor;
++	wl_list_for_each(cursor, &output->cursors, link) {
++		output_cursor_refresh_color_transform(cursor, output->image_description);
++		if (!cursor->enabled) {
++			continue;
++		}
++		if (cursor->visible && output->hardware_cursor == cursor) {
++			if (!output_cursor_attempt_hardware(cursor)) {
++				output_cursor_damage_whole(cursor);
++			}
++		} else if (cursor->texture != NULL) {
++			/* Refresh the cached buffer without changing hardware visibility. */
++			struct wlr_buffer *buffer = render_cursor_buffer(cursor);
++			wlr_buffer_unlock(buffer);
++			output_cursor_damage_whole(cursor);
++		}
++	}
++}
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -2332,6 +2332,7 @@
+ 	wlr_color_transform_unref(scene_output->combined_color_transform);
+ 	wl_array_release(&scene_output->render_list);
+ 	wlr_color_transform_unref(scene_output->color_pipeline_identity);
++	wlr_color_transform_unref(scene_output->color_pipeline_encode_lut);
+ 	wlr_swapchain_destroy(scene_output->color_pipeline_swapchain);
+ 	free(scene_output);
+ }
+@@ -2701,19 +2702,85 @@
+ #endif
+ }
+ 
+-static struct wlr_buffer *scene_buffer_color_pipeline(struct wlr_scene_buffer *buffer,
+-	struct wlr_output *output, const struct wlr_output_image_description *desc,
+-	const float *filter) {
+-	if (!scene_color_pipeline_available(output) || buffer->opacity != 1.0f || buffer->force_blend) {
++static bool scene_color_pipeline_needs_post_blend(struct wlr_output *output) {
++#if WLR_HAS_DRM_BACKEND
++	return wlr_drm_output_color_pipeline_needs_post_blend(output);
++#else
++	return false;
++#endif
++}
++
++/* Encode LUT for post-blend frames, cached per output description. linear_max
++ * is the sink peak in the encode curve's input scale (PQ 125: 1.0 = 80 cd/m²);
++ * content above it clamps exactly like the wire encode would. */
++static struct wlr_color_transform *scene_output_encode_lut(struct wlr_scene_output *so,
++		const struct wlr_output_image_description *desc, double *linear_max_out) {
++	if (desc == NULL) {
++		return NULL;
++	}
++	enum wlr_color_transfer_function tf = desc->transfer_function;
++	if (tf != WLR_COLOR_TRANSFER_FUNCTION_SRGB && tf != WLR_COLOR_TRANSFER_FUNCTION_GAMMA22 &&
++			tf != WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ) {
++		return NULL;
++	}
++	struct wlr_color_luminances lum;
++	wlr_color_transfer_function_get_default_luminance(tf, &lum);
++	double peak = desc->max_cll > 0 ? desc->max_cll : lum.max;
++	double linear_max = peak / 80.0;
++	size_t dim = wlr_output_get_gamma_size(so->output);
++	if (dim < 2) {
++		return NULL;
++	}
++	if (so->color_pipeline_encode_lut != NULL && so->color_pipeline_encode_tf == tf &&
++			so->color_pipeline_encode_linear_max == linear_max &&
++			so->color_pipeline_encode_dim == dim) {
++		*linear_max_out = linear_max;
++		return so->color_pipeline_encode_lut;
++	}
++	struct wlr_color_transform *lut = color_pipeline_encode_lut(tf, linear_max, dim);
++	if (lut == NULL) {
+ 		return NULL;
+ 	}
++	wlr_color_transform_unref(so->color_pipeline_encode_lut);
++	so->color_pipeline_encode_lut = lut;
++	so->color_pipeline_encode_tf = tf;
++	so->color_pipeline_encode_linear_max = linear_max;
++	so->color_pipeline_encode_dim = dim;
++	*linear_max_out = linear_max;
++	return lut;
++}
++
++/* Track post-blend ownership of the CRTC gamma LUT across frames: while a
++ * frame offloads the encode the compositor owns the LUT; the first frame
++ * without the offload commits the reset. Gamma-control ramps deferred by the
++ * skipped gamma attempt apply on that same frame. */
++static void scene_output_post_blend_state(struct wlr_scene_output *so,
++		struct wlr_output_state *state, bool post_blend) {
++	if (post_blend != so->color_pipeline_post_blend) {
++		scene_output_damage_whole(so);
++		wlr_log(WLR_DEBUG, "Output '%s': post-blend encode %s (linear_max %.3f)",
++			so->output->name, post_blend ? "engaged" : "disengaged",
++			so->color_pipeline_encode_linear_max);
++	}
++	if (post_blend) {
++		so->color_pipeline_gamma_owned = true;
++	} else if (so->color_pipeline_gamma_owned) {
++		wlr_output_state_set_color_transform(state, NULL);
++		so->color_pipeline_gamma_owned = false;
++	}
++	so->color_pipeline_post_blend = post_blend;
++	wlr_output_set_cursor_post_blend(so->output, post_blend);
++}
++
++static bool scene_buffer_color_recipe(struct wlr_scene_buffer *buffer,
++	struct wlr_output *output, const struct wlr_output_image_description *desc,
++	const float *filter, struct color_pipeline_recipe *recipe) {
+ 	enum wlr_color_transfer_function src_tf =
+ 		buffer->transfer_function ? buffer->transfer_function : WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
+ 	enum wlr_color_transfer_function dst_tf =
+ 		desc ? desc->transfer_function : WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
+-	struct color_pipeline_recipe recipe = {0};
+-	if (!color_pipeline_add_decode(&recipe, src_tf)) {
+-		return NULL;
++	if (!color_pipeline_add_decode(recipe, src_tf)) {
++		return false;
+ 	}
+ 	struct wlr_color_primaries src, working, dst;
+ 	wlr_color_primaries_from_named(
+@@ -2726,13 +2793,13 @@
+ 	for (size_t i = 0; i < 9; i++) {
+ 		matrix[i] *= gain;
+ 	}
+-	if (!color_pipeline_add_matrix(&recipe, matrix)) {
+-		return NULL;
++	if (!color_pipeline_add_matrix(recipe, matrix)) {
++		return false;
+ 	}
+ 	/* Daltonize in linear-light sRGB (the working space), bracketed by the
+ 	 * src->sRGB and sRGB->dst primaries matrices; normalize() folds them. */
+-	if (filter != NULL && !color_pipeline_add_matrix(&recipe, filter)) {
+-		return NULL;
++	if (filter != NULL && !color_pipeline_add_matrix(recipe, filter)) {
++		return false;
+ 	}
+ 	wlr_color_primaries_transform_absolute_colorimetric(&working, &dst, matrix);
+ 	struct wlr_color_luminances working_lum, dst_lum;
+@@ -2743,16 +2810,46 @@
+ 	for (size_t i = 0; i < 9; i++) {
+ 		matrix[i] *= gain;
+ 	}
+-	if (!color_pipeline_add_matrix(&recipe, matrix)) {
+-		return NULL;
++	if (!color_pipeline_add_matrix(recipe, matrix)) {
++		return false;
+ 	}
+ 	struct wlr_color_transform *encode = wlr_color_transform_init_linear_to_inverse_eotf(dst_tf);
+ 	if (!encode) {
+-		return NULL;
++		return false;
+ 	}
+-	bool ok = color_pipeline_add_transform(&recipe, encode);
++	bool ok = color_pipeline_add_transform(recipe, encode);
+ 	wlr_color_transform_unref(encode);
+-	return ok ? color_pipeline_wrap(scene_buffer_get_scanout_source(buffer), &recipe) : NULL;
++	return ok;
++}
++
++static struct wlr_buffer *scene_buffer_color_pipeline(struct wlr_scene_buffer *buffer,
++	struct wlr_output *output, const struct wlr_output_image_description *desc,
++	const float *filter) {
++	if (!scene_color_pipeline_available(output) || buffer->opacity != 1.0f || buffer->force_blend) {
++		return NULL;
++	}
++	struct color_pipeline_recipe recipe = {0};
++	if (!scene_buffer_color_recipe(buffer, output, desc, filter, &recipe)) {
++		return NULL;
++	}
++	return color_pipeline_wrap(scene_buffer_get_scanout_source(buffer), &recipe);
++}
++
++/* Linear-retargeted variant for pipelines that cannot express the encode:
++ * the plane outputs normalized linear light and the CRTC GAMMA_LUT encodes. */
++static struct wlr_buffer *scene_buffer_color_pipeline_linear(struct wlr_scene_buffer *buffer,
++	struct wlr_output *output, const struct wlr_output_image_description *desc,
++	const float *filter, double linear_max) {
++	if (!scene_color_pipeline_available(output) || buffer->opacity != 1.0f || buffer->force_blend) {
++		return NULL;
++	}
++	struct color_pipeline_recipe recipe = {0};
++	enum wlr_color_transfer_function encode_tf;
++	if (!scene_buffer_color_recipe(buffer, output, desc, filter, &recipe) ||
++		!color_pipeline_retarget_linear(&recipe, linear_max, &encode_tf)) {
++		return NULL;
++	}
++	return color_pipeline_wrap_post_blend(scene_buffer_get_scanout_source(buffer), &recipe);
+ }
+ 
+ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
+@@ -2803,6 +2900,7 @@
+ 	bool needs_color_pipeline = !color_management_is_scanout_allowed(img_desc, buffer) ||
+ 		scene_output->color_filter_enabled;
+ 	if (needs_color_pipeline && !scene_color_pipeline_available(scene_output->output)) {
++		wlr_log(WLR_DEBUG, "color pipeline scanout: capability unavailable");
+ 		return SCANOUT_INELIGIBLE;
+ 	}
+ 
+@@ -2849,10 +2947,38 @@
+ 	struct wlr_buffer *wlr_buffer = scene_buffer_get_scanout_source(buffer);
+ 
+ 	struct wlr_buffer *color_buffer = NULL;
++	scene_output->color_pipeline_scanout_post_blend = false;
+ 	if (needs_color_pipeline) {
+-		color_buffer = scene_buffer_color_pipeline(buffer, scene_output->output, img_desc,
+-			scene_output->color_filter_enabled ? scene_output->color_filter : NULL);
++		const float *filter = scene_output->color_filter_enabled ? scene_output->color_filter : NULL;
++		bool post_blend = scene_color_pipeline_needs_post_blend(scene_output->output);
++		if (post_blend) {
++			/* The gamma LUT covers the whole output: only a fullscreen buffer
++			 * may offload the encode behind blending. */
++			post_blend = pending.buffer_dst_box.x == 0 && pending.buffer_dst_box.y == 0 &&
++				pending.buffer_dst_box.width == scene_output->output->width &&
++				pending.buffer_dst_box.height == scene_output->output->height;
++		}
++		if (post_blend) {
++			double linear_max;
++			struct wlr_color_transform *lut =
++				scene_output_encode_lut(scene_output, img_desc, &linear_max);
++			color_buffer = lut != NULL ?
++				scene_buffer_color_pipeline_linear(buffer, scene_output->output, img_desc, filter, linear_max) :
++				NULL;
++			if (color_buffer != NULL) {
++				wlr_output_state_set_color_transform(&pending, lut);
++				/* The cursor must match before the atomic test checks it. */
++				wlr_output_set_cursor_post_blend(scene_output->output, true);
++				scene_output->color_pipeline_scanout_post_blend = true;
++			}
++		} else {
++			color_buffer = scene_buffer_color_pipeline(buffer, scene_output->output, img_desc, filter);
++		}
+ 		if (!color_buffer) {
++			struct wlr_dmabuf_attributes dbg_attrs;
++			uint32_t dbg_fmt = wlr_buffer_get_dmabuf(buffer->buffer, &dbg_attrs) ? dbg_attrs.format : 0;
++			wlr_log(WLR_DEBUG, "color pipeline scanout: no recipe for format 0x%08x (tf=%d primaries=%d)",
++				dbg_fmt, buffer->transfer_function, buffer->primaries);
+ 			wlr_output_state_finish(&pending);
+ 			return SCANOUT_INELIGIBLE;
+ 		}
+@@ -2887,8 +3013,12 @@
+ 	}
+ 
+ 	if (!wlr_output_test_state(scene_output->output, &pending)) {
+-		if (needs_color_pipeline)
++		if (needs_color_pipeline) {
++			struct wlr_dmabuf_attributes dbg_attrs;
++			uint32_t dbg_fmt = wlr_buffer_get_dmabuf(wlr_buffer, &dbg_attrs) ? dbg_attrs.format : 0;
++			wlr_log(WLR_DEBUG, "color pipeline scanout: atomic test rejected format 0x%08x", dbg_fmt);
+ 			scene_output->color_pipeline_scanout_retry_frames = 120;
++		}
+ 		wlr_output_state_finish(&pending);
+ 		return SCANOUT_CANDIDATE;
+ 	}
+@@ -3234,7 +3364,8 @@
+ /* Keep scene effects in their existing linear working space. The scanout
+  * wrapper describes only the final output transform, never capture metadata. */
+ static struct wlr_buffer *scene_output_try_color_pipeline(
+-	struct wlr_scene_output *so, struct wlr_output_state *state, int width, int height) {
++	struct wlr_scene_output *so, struct wlr_output_state *state, int width, int height,
++	bool *post_blend_out) {
+ #if WLR_HAS_VULKAN_RENDERER
+ 	struct wlr_output *output = so->output;
+ 	if (!scene_color_pipeline_available(output) || !wlr_renderer_is_vk(output->renderer) ||
+@@ -3251,6 +3382,20 @@
+ 	if (!color_pipeline_add_transform(&recipe, so->combined_color_transform) || !recipe.len) {
+ 		return NULL;
+ 	}
++	bool post_blend = scene_color_pipeline_needs_post_blend(output);
++	struct wlr_color_transform *encode_lut = NULL;
++	if (post_blend) {
++		const struct wlr_output_image_description *desc =
++			output_pending_image_description(output, state);
++		double linear_max;
++		enum wlr_color_transfer_function encode_tf;
++		encode_lut = scene_output_encode_lut(so, desc, &linear_max);
++		if (encode_lut == NULL ||
++			!color_pipeline_retarget_linear(&recipe, linear_max, &encode_tf) ||
++			encode_tf != desc->transfer_function) {
++			return NULL;
++		}
++	}
+ 	if (!so->color_pipeline_identity) {
+ 		so->color_pipeline_identity =
+ 			wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR);
+@@ -3278,7 +3423,8 @@
+ 	if (!buffer) {
+ 		return NULL;
+ 	}
+-	struct wlr_buffer *wrapped = color_pipeline_wrap(buffer, &recipe);
++	struct wlr_buffer *wrapped = post_blend ?
++		color_pipeline_wrap_post_blend(buffer, &recipe) : color_pipeline_wrap(buffer, &recipe);
+ 	uint64_t key = color_pipeline_fingerprint(&recipe);
+ 	key ^= (uint64_t)swapchain->format.format << 32;
+ 	struct wlr_dmabuf_attributes attrs;
+@@ -3303,6 +3449,10 @@
+ 		ok = wlr_output_state_copy(&pending, state);
+ 		if (ok) {
+ 			wlr_output_state_set_buffer(&pending, wrapped);
++			if (post_blend) {
++				wlr_output_state_set_color_transform(&pending, encode_lut);
++				wlr_output_set_cursor_post_blend(output, true);
++			}
+ 			ok = wlr_output_test_state(output, &pending);
+ 		}
+ 	}
+@@ -3310,6 +3460,11 @@
+ 	so->color_pipeline_verified_key = key;
+ 	if (ok) {
+ 		wlr_output_state_set_buffer(state, wrapped);
++		if (post_blend) {
++			wlr_output_state_set_color_transform(state, encode_lut);
++			wlr_output_set_cursor_post_blend(output, true);
++			*post_blend_out = true;
++		}
+ 		so->color_pipeline_retry_frames = 0;
+ 	}
+ 	wlr_output_state_finish(&pending);
+@@ -3362,7 +3517,20 @@
+ 	}
+ 
+ 	if ((state->committed & WLR_OUTPUT_STATE_ENABLED) && !state->enabled) {
+-		// if the state is being disabled, do nothing.
++		/* Drop post-blend bookkeeping and the cached encode LUT/previous
++		 * transforms so a later wake rebuilds gamma from scratch instead of
++		 * borrowing a blob the disable commit frees. Reset internal state
++		 * only: setting a color transform on the disabled output state is
++		 * rejected and would fail the disable commit. */
++		scene_output->color_pipeline_post_blend = false;
++		scene_output->color_pipeline_gamma_owned = false;
++		wlr_color_transform_unref(scene_output->color_pipeline_encode_lut);
++		scene_output->color_pipeline_encode_lut = NULL;
++		scene_output->color_pipeline_encode_linear_max = 0;
++		wlr_color_transform_unref(scene_output->prev_gamma_lut_color_transform);
++		scene_output->prev_gamma_lut_color_transform = NULL;
++		wlr_color_transform_unref(scene_output->prev_supplied_color_transform);
++		scene_output->prev_supplied_color_transform = NULL;
+ 		return true;
+ 	}
+ 
+@@ -3539,7 +3707,11 @@
+ 		if (layer_candidate != NULL && layer_candidate->previously_promoted) {
+ 			scene_output_damage_whole(scene_output);
+ 		}
+-		scene_output_state_attempt_gamma(scene_output, state);
++		scene_output_post_blend_state(scene_output, state,
++			scene_output->color_pipeline_scanout_post_blend);
++		if (!scene_output->color_pipeline_post_blend) {
++			scene_output_state_attempt_gamma(scene_output, state);
++		}
+ 
+ 		if (timer) {
+ 			struct timespec end_time, duration;
+@@ -3568,16 +3740,18 @@
+ 	}
+ 
+ 	struct wlr_buffer *buffer = NULL;
++	bool composed_post_blend = false;
+ 	if (!options->swapchain && !render_gamma_lut &&
+ 		(!layer_candidate || !layer_candidate->buffer) && !options->color_transform) {
+ 		buffer = scene_output_try_color_pipeline(
+-			scene_output, state, resolution_width, resolution_height);
++			scene_output, state, resolution_width, resolution_height, &composed_post_blend);
+ 	}
+ 	bool color_offload = buffer != NULL;
+ 	if (scene_output->color_pipeline_composed != color_offload) {
+ 		scene_output_damage_whole(scene_output);
+ 		scene_output->color_pipeline_composed = color_offload;
+ 	}
++	scene_output_post_blend_state(scene_output, state, composed_post_blend);
+ 	if (!color_offload) {
+ 		struct wlr_swapchain *swapchain = options->swapchain;
+ 		if (!swapchain) {
+@@ -3807,7 +3981,7 @@
+ 			scene_output->out_point);
+ 	}
+ 
+-	if (!render_gamma_lut) {
++	if (!render_gamma_lut && !scene_output->color_pipeline_post_blend) {
+ 		scene_output_state_attempt_gamma(scene_output, state);
+ 	}
+ 
+

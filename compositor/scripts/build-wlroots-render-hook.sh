@@ -71,7 +71,7 @@ patch_files=(
     "$here/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
     "$here/patches/wlroots/0061-scene-color-filter.patch"
     "$here/patches/wlroots/0062-drm-pq-link-bpc-8bit-scanout.patch"
-    "$here/patches/wlroots/0063-scanout-color-debug.patch"
+    "$here/patches/wlroots/0063-drm-post-blend-gamma-lut.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
