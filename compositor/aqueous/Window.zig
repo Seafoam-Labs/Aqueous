@@ -1157,10 +1157,10 @@ fn recoverWorkspace(window: *Window, workspace: *Workspace) void {
 }
 
 pub fn setDimensionsHint(window: *Window, hint: DimensionsHint) void {
+    // XDG reports these on every commit. Only external policy updates wm_sent.
+    if (meta.eql(window.wm_scheduled.dimensions_hint, hint)) return;
     window.wm_scheduled.dimensions_hint = hint;
-    if (!meta.eql(window.wm_sent.dimensions_hint, hint)) {
-        server.wm.dirtyWindowing();
-    }
+    server.wm.dirtyWindowing();
 }
 
 pub fn setDimensions(window: *Window, width: u31, height: u31) void {

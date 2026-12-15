@@ -163,6 +163,19 @@ focus_follows_mouse = false
         client = launch([work / 'client', 'aqueous.fifo', names[0], '8'], 'client')
         wait(lambda: any(e['event'] == 'presented' for e in events()), 'initial frame not presented')
         time.sleep(.3)
+        # A client with a minimum size still needs only one flip per draw.
+        def single_frame(command):
+            seq = request(op='test_output_retry', name=names[0])['commit_seq']
+            previous = max(e['frame'] for e in events() if e['event'] == 'submitted')
+            client.stdin.write(command); client.stdin.flush()
+            wait(lambda: any(e['event'] == 'presented' and e['frame'] > previous for e in events()),
+                 'single FIFO frame did not present')
+            time.sleep(.1)
+            commits = request(op='test_output_retry', name=names[0])['commit_seq'] - seq
+            assert commits == 1, (command, commits)
+
+        single_frame(b'd')
+        record('unchanged-size-hints')
         samples = burst(client, 'client')
         # Headless is a simulated refresh clock, not proof of DRM latch timing.
         assert samples[-1]['ms'] - samples[0]['ms'] >= 50, samples

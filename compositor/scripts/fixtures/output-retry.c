@@ -291,6 +291,9 @@ int main(int argc, char **argv) {
     struct xdg_toplevel *top = xdg_surface_get_toplevel(xdg);
     xdg_toplevel_add_listener(top, &top_listener, NULL);
     xdg_toplevel_set_title(top, argv[1]); xdg_toplevel_set_app_id(top, argv[1]);
+#ifdef TEST_FIFO_V1
+    xdg_toplevel_set_min_size(top, 240, 100);
+#endif
     xdg_toplevel_set_fullscreen(top, target); wl_surface_commit(surface);
 #ifdef TEST_OUTPUT_TEARDOWN
     }
