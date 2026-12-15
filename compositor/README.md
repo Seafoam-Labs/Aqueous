@@ -83,6 +83,26 @@ policy above only applies when no external WM is bound.
 last committed frame used an async flip). `zig build test-tearing-policy` exercises
 the pure mode/gate policy.
 
+## VRR frame pacing
+
+With adaptive sync active, each output follows its active fullscreen window
+even when the keyboard moves to another monitor. Otherwise Aqueous considers
+the focused window. It picks the fastest visible surface updating at least
+30 times per second on a single output. For Wine this can be the game
+subsurface. After 100 ms without content updates the surface stops qualifying.
+
+Only fullscreen applications can delay other repaint requests until their
+next frame. A timer allows those requests to proceed after 33 ms if the game
+stops. Desktop windows and pointer motion can update independently of the
+focused window. The game can still request a frame
+callback or a FIFO latch without changing its content. Aqueous clears FIFO
+barriers after successful submission and reports `variable_rate` only for
+new content from the selected surface on a synchronized VRR flip.
+
+Rebuild both Aqueous and its private wlroots library with patch 0070.
+`scripts/test-fifo.py` exercises the scheduling policy with a virtual VRR
+output. Physical refresh timing requires a display with VRR support.
+
 ## Cursor refresh pacing (VRR)
 
 When VRR is active, hardware-cursor motion alone can spike the panel to the mode
@@ -99,7 +119,8 @@ vrr_cursor_hz = 90     # cursor-only updates at <= 90 Hz while VRR is active
 A positive value limits cursor-only commits to that rate, measured from the last
 presented frame. Application-driven frames still latch the cursor immediately, so
 the cursor updates faster whenever the application is already driving frames above
-that rate. Omit the field (or leave it unset) for unbounded cursor updates. The
+that rate. Without this setting, cursor updates follow the normal repaint
+policy, including the 33 ms fallback when a fullscreen surface drives VRR. The
 limiter only engages while VRR is actually active; it never delays content frames,
 animations, cursor shake, or FIFO-latched frames. Software cursors are composited
 into the scene and are not paced separately.
@@ -360,13 +381,11 @@ See the [performance and validation record](../docs/commit-timing-v1-performance
 for the immediate transaction path, bounded snapshot reuse, scheduling changes,
 queue/subsurface and explicit-sync checks, and remaining performance/DRM gaps.
 
-FIFO v1 is available in both builds. Private wlroots patch 0039 paces surfaces
-with no active, non-suspended output at 40 Hz (one dependent commit per 25 ms).
-Visible surfaces return to output-driven pacing when revealed. This is a fixed
-FIFO policy, not a universal background FPS cap: clients that omit FIFO waits
-are unaffected. Independent acquire synchronization and commit timestamps still
-apply. Rebuild and ship the private wlroots library, then restart Aqueous to use
-this change; editing or rebuilding only the compositor is insufficient.
+FIFO v1 is available in both builds. With private wlroots patches 0040 and
+0054, covered surfaces can still latch barriers on an enabled output they
+have entered. Surfaces without such an output use a 40 Hz timer (one
+dependent commit per 25 ms). This timer only affects clients that wait on
+FIFO barriers. Acquire synchronization and commit timestamps still apply.
 
 The [hidden FIFO implementation record](../docs/hidden-fifo-40hz-plan.md) describes
 the timer, regression coverage, and remaining hardware qualification. Run both

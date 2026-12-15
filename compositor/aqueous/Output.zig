@@ -270,6 +270,9 @@ retry_timer_armed: bool = false,
 cursor_pacing: @import("cursor_pacing.zig").State = .{},
 cursor_timer: ?*wl.EventSource = null,
 cursor_timer_armed: bool = false,
+repaint_timer: ?*wl.EventSource = null,
+repaint_delay: enum { idle, waiting, due } = .idle,
+last_frame_ns: i64 = 0,
 render_commit_active: bool = false,
 early_present: ?wlr.Output.event.Present = null,
 /// Live refresh-rate estimation from presented-commit intervals (VRR tracking).
@@ -634,6 +637,8 @@ pub fn create(wlr_output: *wlr.Output) !void {
     errdefer retry_timer.remove();
     const cursor_timer = try server.wl_server.getEventLoop().addTimer(*Output, handleCursorTimer, output);
     errdefer cursor_timer.remove();
+    const repaint_timer = try server.wl_server.getEventLoop().addTimer(*Output, handleRepaintTimer, output);
+    errdefer repaint_timer.remove();
 
     {
         const title = try fmt.allocPrintSentinel(util.gpa, "river - {s}", .{wlr_output.name}, 0);
@@ -675,6 +680,7 @@ pub fn create(wlr_output: *wlr.Output) !void {
         .scene_output = scene_output,
         .retry_timer = retry_timer,
         .cursor_timer = cursor_timer,
+        .repaint_timer = repaint_timer,
         .scheduled = initial,
         .sent = initial,
         .current = initial,
@@ -1942,6 +1948,7 @@ fn handleCommit(
     if (committed.mode or committed.enabled) output.refresh_tracker.reset();
     if (!(committed.scale or committed.mode or committed.transform or committed.enabled or
         committed.adaptive_sync_enabled)) return;
+    output.cancelRepaintDelay();
     output.overlay_state.invalidateCapabilities();
     // VRR-only commits do not change layout or require another WM transaction.
     if (!(committed.scale or committed.mode or committed.transform or committed.enabled)) return;
@@ -2020,6 +2027,8 @@ fn handleDestroy(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
     output.retry_timer = null;
     if (output.cursor_timer) |timer| timer.remove();
     output.cursor_timer = null;
+    if (output.repaint_timer) |timer| timer.remove();
+    output.repaint_timer = null;
 
     log.debug("wlr_output '{s}' destroyed", .{wlr_output.name});
     server.aqueous.forgetOutput(output.policyId());
@@ -2451,6 +2460,7 @@ fn handleFrame(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) voi
 
     const outcome = output.renderAndCommit(animation_changed_scene or recovering, recovering);
     switch (outcome) {
+        .deferred => return,
         .skipped => {},
         .committed => {
             const failures = output.retry.failures;
@@ -2600,6 +2610,82 @@ fn hasActiveCursorShake(output: *Output) bool {
     return false;
 }
 
+const RepaintDriver = struct {
+    scene_output: *wlr.SceneOutput,
+    now_ns: i64,
+    surface: ?*wlr.Surface = null,
+    last_damage_ns: i64 = 0,
+    interval_ns: i64 = std.time.ns_per_s / 30,
+
+    fn canWait(driver: *const RepaintDriver, last_frame_ns: i64) bool {
+        const surface = driver.surface orelse return false;
+        // The driver can request a callback or a FIFO latch without changing pixels.
+        return driver.last_damage_ns <= last_frame_ns and surface.current.frame_callback_list.empty() and
+            !c.wlr_fifo_v1_surface_has_barrier(@ptrCast(surface));
+    }
+
+    fn considerWindow(driver: *RepaintDriver, window: *Window) void {
+        if (window.state != .mapped or !window.tree.node.enabled or window.overview_hidden) return;
+        window.surfaces.tree.node.forEachBuffer(*RepaintDriver, RepaintDriver.consider, driver);
+    }
+
+    fn consider(buffer: *wlr.SceneBuffer, _: c_int, _: c_int, driver: *RepaintDriver) void {
+        if (buffer.primary_output != driver.scene_output or buffer.opacity <= 0) return;
+        const native: *c.struct_wlr_scene_buffer = @ptrCast(buffer);
+        if (@popCount(native.WLR_PRIVATE.active_outputs) != 1) return;
+        const scene_surface = wlr.SceneSurface.tryFromBuffer(buffer) orelse return;
+        const surface: *c.struct_wlr_scene_surface = @ptrCast(scene_surface);
+        const timing = &surface.WLR_PRIVATE;
+        // Visit in stacking order so the topmost surface wins ties.
+        if (timing.frame_interval_ns <= 0 or timing.frame_interval_ns > driver.interval_ns or
+            driver.now_ns - timing.last_damage_ns > 100 * std.time.ns_per_ms) return;
+        driver.surface = scene_surface.surface;
+        driver.interval_ns = timing.frame_interval_ns;
+        driver.last_damage_ns = timing.last_damage_ns;
+    }
+};
+
+fn repaintDriver(output: *Output, now_ns: i64, fullscreen: ?*Window) RepaintDriver {
+    var driver: RepaintDriver = .{ .scene_output = output.scene_output.?, .now_ns = now_ns };
+    if (fullscreen) |window| {
+        driver.considerWindow(window);
+    } else {
+        var seats = server.input_manager.seats.iterator(.forward);
+        while (seats.next()) |seat| {
+            if (seat.focused == .window) driver.considerWindow(seat.focused.window);
+        }
+    }
+    return driver;
+}
+
+fn cancelRepaintDelay(output: *Output) void {
+    if (output.repaint_delay == .waiting) {
+        output.repaint_timer.?.timerUpdate(0) catch log.err("cannot cancel VRR repaint timer", .{});
+    }
+    output.repaint_delay = .idle;
+}
+
+fn handleRepaintTimer(output: *Output) c_int {
+    if (output.repaint_delay == .waiting) {
+        output.repaint_delay = .due;
+        if (output.wlr_output) |w| w.scheduleFrame();
+    }
+    return 0;
+}
+
+// Keep the first deadline even if another client keeps requesting frames.
+fn delayRepaint(output: *Output) bool {
+    switch (output.repaint_delay) {
+        .due => return false,
+        .waiting => return true,
+        .idle => {
+            output.repaint_timer.?.timerUpdate(std.time.ms_per_s / 30) catch return false;
+            output.repaint_delay = .waiting;
+            return true;
+        },
+    }
+}
+
 fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.Outcome {
     const wlr_output = output.wlr_output.?;
     const timed = output.current.mirror_of.empty() and server.commit_timing.prepare(wlr_output);
@@ -2607,19 +2693,40 @@ fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.
     const fifo_pending = output.current.mirror_of.empty() and server.fifo.pending(wlr_output);
     if (output.current.mirror_of.empty() and !force and !fifo_pending and !output.scene_output.?.needsFrame()) return .skipped;
 
+    const ts = util.timestamp();
+    const now_ns: i64 = @as(i64, @intCast(ts.sec)) * std.time.ns_per_s + @as(i64, @intCast(ts.nsec));
+    const vrr = output.actualAdaptiveSync();
+    const can_delay = vrr and output.current.mirror_of.empty() and !force and !recovering and !timed and
+        server.lock_manager.state == .unlocked and server.aqueous.overview == null and
+        !output.hasActiveAnimations() and !output.hasActiveCursorShake();
+    const cursor_only = can_delay and !fifo_pending and output.sceneContentDamageEmpty();
+    if (vrr and output.current.mirror_of.empty()) {
+        const fullscreen = output.activeFullscreenWindow();
+        const driver = output.repaintDriver(now_ns, fullscreen);
+        const pace_cursor = cursor_only and output.current.vrr_cursor_hz != null;
+        // On the desktop other visible windows and pointer motion must
+        // progress independently of the focused application's frame rate.
+        if (fullscreen != null and can_delay and !pace_cursor and
+            driver.canWait(output.last_frame_ns) and output.delayRepaint())
+        {
+            return .deferred;
+        }
+
+        // A FIFO idle or another surface can request the frame before the game.
+        // Only a new content update from the pacing surface can claim the refresh.
+        const updated = driver.last_damage_ns > output.last_frame_ns;
+        c.wlr_presentation_output_set_repaint_driver(@ptrCast(wlr_output), if (updated) @ptrCast(driver.surface.?) else null);
+    }
+    output.cancelRepaintDelay();
+
     // Cursor-only VRR pacing (jay `vrr.cursor-hz`): when VRR is engaged and the
     // only pending change is hardware-cursor motion (output needs-frame but no
     // scene content damage), defer the commit to the configured rate measured
     // from the last present. Content frames fall through and latch the cursor,
     // so the cursor still updates faster when the application drives frames.
-    if (output.current.mirror_of.empty() and !force and !recovering and !fifo_pending and !timed and
-        !output.hasActiveAnimations() and !output.hasActiveCursorShake() and
-        output.sceneContentDamageEmpty())
-    {
+    if (cursor_only) {
         output.cursor_pacing.setCursorHz(output.current.vrr_cursor_hz);
-        if (output.cursor_pacing.deferring(output.actualAdaptiveSync())) {
-            const ts = util.timestamp();
-            const now_ns: i64 = @as(i64, @intCast(ts.sec)) * std.time.ns_per_s + @as(i64, @intCast(ts.nsec));
+        if (output.cursor_pacing.deferring(vrr)) {
             if (output.cursor_pacing.cursorOnlyDelayMs(now_ns)) |delay_ms| {
                 output.armCursorTimer(delay_ms);
                 return .skipped;
@@ -2720,6 +2827,13 @@ fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.
     } else {
         output.commitOverlayState(true);
         output.tearing_active = state.tearing_page_flip;
+    }
+    output.last_frame_ns = now_ns;
+    // The cursor was included in this submission. Its old timer must not
+    // request another refresh while the game is rendering the next frame.
+    if (output.cursor_timer_armed) {
+        output.cursor_timer.?.timerUpdate(0) catch log.err("cannot cancel cursor pacing timer", .{});
+        output.cursor_timer_armed = false;
     }
     if (comptime build_options.vulkan_effects) {
         output.blur_cache.clearPendingDamage();
@@ -3177,20 +3291,23 @@ pub fn actualAdaptiveSync(output: *const Output) bool {
     return w.adaptive_sync_status == .enabled;
 }
 
-pub fn adaptiveSyncTarget(output: *const Output, state: State) bool {
-    var fullscreen = false;
-    if (output.active_workspace) |workspace| {
-        var windows = workspace.windows.iterator(.forward);
-        while (windows.next()) |window| {
-            if (window.state == .mapped and window.wm_requested.fullscreen == output and
-                window.policy_state.isVisible() and !window.rendering_requested.hidden and
-                !window.overview_hidden)
-            {
-                fullscreen = true;
-                break;
-            }
-        }
+fn isActiveFullscreen(output: *const Output, window: *Window) bool {
+    return window.state == .mapped and window.wm_requested.fullscreen == output and
+        window.policy_state.isVisible() and !window.rendering_requested.hidden and
+        !window.overview_hidden;
+}
+
+fn activeFullscreenWindow(output: *const Output) ?*Window {
+    const workspace = output.active_workspace orelse return null;
+    var windows = workspace.windows.iterator(.forward);
+    while (windows.next()) |window| {
+        if (output.isActiveFullscreen(window)) return window;
     }
+    return null;
+}
+
+pub fn adaptiveSyncTarget(output: *const Output, state: State) bool {
+    const fullscreen = output.activeFullscreenWindow() != null;
     var active = if (server.session) |session| session.active else true;
     if (comptime build_options.output_retry_testing) if (output.adaptive_sync_test.inactive) {
         active = false;
@@ -3215,10 +3332,7 @@ pub fn tearingTarget(output: *const Output, state: State) bool {
     if (output.active_workspace) |workspace| {
         var windows = workspace.windows.iterator(.forward);
         while (windows.next()) |window| {
-            if (window.state == .mapped and window.wm_requested.fullscreen == output and
-                window.policy_state.isVisible() and !window.rendering_requested.hidden and
-                !window.overview_hidden)
-            {
+            if (output.isActiveFullscreen(window)) {
                 count += 1;
                 if (count == 1) requested_async = window.presentationHint() == .async;
             }

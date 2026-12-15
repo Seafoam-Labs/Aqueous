@@ -173,6 +173,7 @@ let
       "${src}/compositor/patches/wlroots/0061-presentation-time-v3.patch"
       "${src}/compositor/patches/wlroots/0061-scene-color-filter.patch"
       "${src}/compositor/patches/wlroots/0069-commit-timing-next-refresh.patch"
+      "${src}/compositor/patches/wlroots/0070-vrr-repaint-driver.patch"
     ];
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending

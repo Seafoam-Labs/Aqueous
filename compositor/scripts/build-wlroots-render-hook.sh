@@ -73,6 +73,7 @@ patch_files=(
     "$here/patches/wlroots/0061-presentation-time-v3.patch"
     "$here/patches/wlroots/0061-scene-color-filter.patch"
     "$here/patches/wlroots/0069-commit-timing-next-refresh.patch"
+    "$here/patches/wlroots/0070-vrr-repaint-driver.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
@@ -240,6 +241,8 @@ for symbol in \
     wlr_xdg_toplevel_set_suspended \
     wlr_xdg_toplevel_set_constrained \
     wlr_aqueous_capture_color_manager_v1_create \
+    wlr_presentation_output_set_repaint_driver \
+    wlr_fifo_v1_surface_has_barrier \
     wlr_fifo_manager_v1_create \
     wlr_commit_timing_manager_v1_create \
     wlr_commit_timing_manager_v1_get_global \

@@ -222,6 +222,36 @@ int main(void) {
 		check(&r[3], interval, sync);
 	}
 
+	/* A deferred background request must not take the game's refresh. */
+	for (unsigned driver = 0; driver < 2; driver++) {
+		request(0, 3, &r[0]);
+		request(1, 3, &r[1]);
+		wl_surface_commit(windows[1 - driver]);
+		wl_surface_commit(windows[driver]);
+		roundtrip();
+		wlr_presentation_output_set_repaint_driver(output, surfaces[driver].surface);
+		flip(true, false, interval);
+		check(&r[0], interval, sync | direct | (driver == 0 ? variable : 0));
+		check(&r[1], interval, sync | (driver == 1 ? variable : 0));
+	}
+
+	/* An idle timeout has no driver. Neither does a stale selection after
+	 * the client replaces the selected commit before sampling. */
+	for (unsigned replace = 0; replace < 2; replace++) {
+		request(0, 3, r);
+		wl_surface_commit(windows[0]);
+		roundtrip();
+		wlr_presentation_output_set_repaint_driver(output, replace ? surfaces[0].surface : NULL);
+		if (replace) {
+			request(0, 3, &r[1]);
+			wl_surface_commit(windows[0]);
+			roundtrip();
+			assert(r[0].discarded);
+		}
+		flip(true, false, interval);
+		check(&r[replace], interval, sync | direct);
+	}
+
 	/* A compositor repaint already pending cannot be claimed by either surface. */
 	wlr_output_schedule_frame(output);
 	request(0, 3, r);

@@ -278,6 +278,68 @@ focus_follows_mouse = false
         idle = request(op='test_output_retry', name=names[0])
         assert idle['commit_seq'] == before_seq and not idle['timer_armed'], idle
         record('client-and-output-idle')
+
+        # Use the diagnostic VRR backend with a fully covered toplevel and a
+        # desynchronized game subsurface. Only the child is producing content.
+        def probe(action='status', **args):
+            return request(op='test_output_retry', name=names[0], action=action, **args)
+
+        probe('vrr_backend', enabled=True)
+        request(op='set', changes=[dict(name=names[0], adaptive_sync=True)])
+        wait(lambda: probe()['actual_vrr'], 'virtual VRR backend did not activate')
+        game = launch([work / 'client', 'aqueous.game', names[0], '8'], 'game')
+        wait(lambda: any(e['event'] == 'presented' for e in events('game')), 'game did not present')
+        game_id = next(w['id'] for w in ctl('windows') if w.get('app_id') == 'aqueous.game')
+        ctl('window', 'activate', '--id', game_id, '--seat', 'default')
+        game.stdin.write(b's'); game.stdin.flush()
+        wait(lambda: sum(e['event'] == 'presented' for e in events('game')) >= 2, 'subsurface did not present')
+        time.sleep(.2)
+        burst(game, 'game')
+        seq = probe()['commit_seq']
+        client.stdin.write(b'd'); client.stdin.flush()
+        wait(lambda: probe()['repaint_delay'] == 'waiting', 'covered FIFO did not wait for the game')
+        assert probe()['commit_seq'] == seq
+        burst(game, 'game')
+        time.sleep(.06)
+        assert probe()['commit_seq'] == seq + 8, 'background request forced another refresh'
+        record('vrr-covered-fifo-shares-game-frames')
+
+        # The game still owns its output when the keyboard moves elsewhere.
+        def app_window(app_id):
+            return next(w for w in ctl('windows') if w.get('app_id') == app_id)
+
+        def activate(app_id):
+            ctl('window', 'activate', '--id', app_window(app_id)['id'], '--seat', 'default')
+            wait(lambda: 'focused' in app_window(app_id)['states'], f'{app_id} did not receive focus')
+
+        activate('aqueous.fifo-fast')
+        assert app_window('aqueous.fifo-fast')['output'] == names[1]
+        assert 'fullscreen' in app_window('aqueous.game')['states']
+        time.sleep(.2)
+        burst(game, 'game')
+        seq = probe('damage')['commit_seq']
+        wait(lambda: probe()['repaint_delay'] == 'waiting', 'background damage was not deferred')
+        wait(lambda: probe()['commit_seq'] > seq, 'idle driver blocked the fallback frame')
+        time.sleep(.1)
+        assert probe()['commit_seq'] == seq + 1 and probe()['repaint_delay'] == 'idle'
+        record('vrr-idle-driver-fallback')
+
+        # The same client in a normal window must not throttle the desktop.
+        activate('aqueous.game')
+        ctl('window', 'state', '--id', app_window('aqueous.game')['id'], '--fullscreen', 'false')
+        wait(lambda: 'fullscreen' not in app_window('aqueous.game')['states'], 'game stayed fullscreen')
+        time.sleep(.2)
+        assert probe()['actual_vrr']
+        burst(game, 'game')
+        seq = probe('damage')['commit_seq']
+
+        def desktop_repaint():
+            status = probe()
+            assert status['repaint_delay'] == 'idle', 'desktop repaint waited for the focused window'
+            return status['commit_seq'] > seq
+
+        wait(desktop_repaint, 'desktop damage did not repaint')
+        record('vrr-independent-desktop-repaint')
     finally:
         for child in reversed(children):
             if child.poll() is None:

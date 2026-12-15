@@ -573,6 +573,7 @@ fn handleRetryTest(service: *Service, client: *Client, request: std.json.ObjectM
             .ok = true,
             .mirror_pixels = pixels,
             .vrr_attempts = output.adaptive_sync_policy.attempts,
+            .repaint_delay = @tagName(output.repaint_delay),
             .effective_adaptive_sync = output.adaptiveSyncTarget(output.current),
             .actual_vrr = output.actualAdaptiveSync(),
             .adaptive_sync_error = output.adaptiveSyncError(),
