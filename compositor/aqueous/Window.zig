@@ -1157,10 +1157,10 @@ fn recoverWorkspace(window: *Window, workspace: *Workspace) void {
 }
 
 pub fn setDimensionsHint(window: *Window, hint: DimensionsHint) void {
+    // XDG reports these on every commit. Only external policy updates wm_sent.
+    if (meta.eql(window.wm_scheduled.dimensions_hint, hint)) return;
     window.wm_scheduled.dimensions_hint = hint;
-    if (!meta.eql(window.wm_sent.dimensions_hint, hint)) {
-        server.wm.dirtyWindowing();
-    }
+    server.wm.dirtyWindowing();
 }
 
 pub fn setDimensions(window: *Window, width: u31, height: u31) void {
@@ -2915,21 +2915,23 @@ pub fn resolveModalHandle(handle: u64) u64 {
     return @import("wm/focus/dialog.zig").resolve(ModalContext{}, handle, server.wm.windows.count);
 }
 
-/// Dialogs share a fullscreen ancestor's scene layer only along live dialog
-/// edges on the same workspace. This must also enter the scene-order hash.
-pub fn inFullscreenLayer(window: *Window) bool {
-    if (window.wm_requested.fullscreen != null) return true;
-    if (!server.aqueous.mode.runsInternal()) return false;
+/// Follow live transient parents on this workspace, including X11 dialogs.
+/// Bound the walk in case a client creates a parent cycle.
+pub fn fullscreenOwner(window: *Window) ?*Window {
     var current = window;
     for (0..server.wm.windows.count) |_| {
-        if (!current.isDialog()) return false;
-        const parent = current.getParent() orelse return false;
+        if (current.wm_requested.fullscreen != null) return current;
+        const parent = current.getParent() orelse return null;
         if (parent.workspace != window.workspace or parent.state != .mapped or
-            !parent.policy_state.isVisible() or parent.rendering_requested.hidden) return false;
-        if (parent.wm_requested.fullscreen != null) return true;
+            !parent.policy_state.isVisible() or parent.rendering_requested.hidden) return null;
         current = parent;
     }
-    return false;
+    return null;
+}
+
+pub fn inFullscreenLayer(window: *Window) bool {
+    if (!server.aqueous.mode.runsInternal()) return window.wm_requested.fullscreen != null;
+    return window.fullscreenOwner() != null;
 }
 
 /// PiP windows render in a dedicated scene layer above fullscreen windows (and

@@ -35,6 +35,7 @@ static struct zwlr_layer_shell_v1 *layer_shell;
 static struct wp_fifo_manager_v1 *fifo_manager;
 static struct wp_fifo_v1 *fifo;
 static unsigned burst;
+static struct wl_subcompositor *subcompositor;
 #endif
 
 static struct wl_display *display;
@@ -217,6 +218,8 @@ static void global(void *data, struct wl_registry *registry, uint32_t id, const 
 #endif
     if (!strcmp(interface, "wl_compositor")) compositor = wl_registry_bind(registry, id, &wl_compositor_interface, 4);
     #ifdef TEST_FIFO_V1
+    if (!strcmp(interface, "wl_subcompositor"))
+        subcompositor = wl_registry_bind(registry, id, &wl_subcompositor_interface, 1);
     if (!strcmp(interface, "wp_fifo_manager_v1")) {
         assert(version == 1);
         fifo_manager = wl_registry_bind(registry, id, &wp_fifo_manager_v1_interface, 1);
@@ -291,6 +294,9 @@ int main(int argc, char **argv) {
     struct xdg_toplevel *top = xdg_surface_get_toplevel(xdg);
     xdg_toplevel_add_listener(top, &top_listener, NULL);
     xdg_toplevel_set_title(top, argv[1]); xdg_toplevel_set_app_id(top, argv[1]);
+#ifdef TEST_FIFO_V1
+    xdg_toplevel_set_min_size(top, 240, 100);
+#endif
     xdg_toplevel_set_fullscreen(top, target); wl_surface_commit(surface);
 #ifdef TEST_OUTPUT_TEARDOWN
     }
@@ -334,6 +340,22 @@ int main(int argc, char **argv) {
             }
             #else
             if (command == 'b') for (unsigned i = 0; i < burst; i++) draw();
+            if (command == 's') {
+                // Wine renders into a subsurface covering its fullscreen window.
+                assert(subcompositor);
+                struct wl_surface *parent = surface;
+                surface = wl_compositor_create_surface(compositor);
+                struct wl_subsurface *child = wl_subcompositor_get_subsurface(subcompositor, surface, parent);
+                wl_subsurface_set_desync(child);
+                wl_surface_commit(parent);
+                fifo = wp_fifo_manager_v1_get_fifo(fifo_manager, surface);
+                draw();
+            }
+            if (command == 'w') {
+                draw();
+                wp_fifo_v1_wait_barrier(fifo);
+                wl_surface_commit(surface);
+            }
             #endif
             if (command == 'h') { wl_surface_attach(surface, NULL, 0, 0); wl_surface_commit(surface); configured = false; }
             if (command == 'm') {

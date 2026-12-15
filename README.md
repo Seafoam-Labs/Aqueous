@@ -269,7 +269,7 @@ remain a separate follow-on. Existing aqueousctl commands remain supported.
 
 ## Build
 
-Building requires Zig 0.17 or newer, Wayland, wayland-protocols 1.49 or newer, libxkbcommon,
+Building requires Zig 0.17 or newer, Wayland, wayland-protocols 1.50 or newer, libxkbcommon,
 libinput, libevdev, pixman, Vulkan headers and loader, pkg-config, Meson, Ninja,
 glslang, and the dependencies listed by wlroots 0.20. `-Dxwayland` builds
 additionally require the `Xwayland` server executable (`xorg-xwayland` on Arch

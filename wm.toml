@@ -145,7 +145,7 @@ rollback_seconds = 0
 # Hover and click focus do not move the pointer.
 # Output navigation still moves the pointer when this is disabled.
 # mouse_follows_focus = false
-# focus_new_windows = false
+# focus_new_windows = true
 # What directional focus does past the last window: "workspace" (Super+H/L
 # continue into the previous/next workspace, wrapping between the last
 # workspace and workspace 1), "stop", "cycle" (wrap within the workspace

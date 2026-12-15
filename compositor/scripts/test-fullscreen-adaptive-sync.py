@@ -371,8 +371,8 @@ def main():
         cli=ctl('outputs');assert all('fullscreen_only_adaptive_sync' in o and 'actual_vrr' in o for o in cli)
         print('PASS profile/partial-edit persistence, invalid values, destruction and CLI observations',flush=True)
         print('PASS mirror destination rejection and independent source policy',flush=True)
-        # Output destruction exits fullscreen under existing policy. Reevaluate
-        # the surviving output and permit a fresh fullscreen request there.
+        # Workspace recovery preserves fullscreen on the surviving output.
+        # Check that VRR follows the window and still responds to new requests.
         replacement=launch([work/'client',7,'vrr-hotplug'],'vrr-hotplug')
         wait(lambda:window('vrr-hotplug'),'hotplug client')
         ctl('window','move','--id',window('vrr-hotplug')['id'],'--output',right)
@@ -380,11 +380,13 @@ def main():
         activate('vrr-hotplug');command(replacement,'vrr-hotplug','f');expect(right,True,True)
         probe(right,'destroy')
         wait(lambda:right not in outputs(),'output removal')
-        activate('vrr-hotplug');expect(left,False,False)
+        activate('vrr-hotplug');expect(left,True,True)
+        assert 'fullscreen' in window('vrr-hotplug')['states']
+        command(replacement,'vrr-hotplug','F');expect(left,False,False)
         command(replacement,'vrr-hotplug','f');expect(left,True,True)
         replacement.stdin.write(b'q');replacement.stdin.flush();assert replacement.wait(timeout=5)==0
         expect(left,False,False)
-        print('PASS fullscreen exit and re-entry on the surviving output after hot-unplug',flush=True)
+        print('PASS fullscreen VRR survives output removal and follows subsequent requests',flush=True)
     finally:
         for child in reversed(children):
             if child.poll() is None:

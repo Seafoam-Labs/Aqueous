@@ -5,7 +5,7 @@ const std = @import("std");
 const linux = std.os.linux;
 
 pub const Stage = enum { scene_build, output_commit, fallback_build, fallback_commit };
-pub const Outcome = union(enum) { skipped, committed, failed: Stage };
+pub const Outcome = union(enum) { skipped, deferred, committed, failed: Stage };
 
 pub const State = struct {
     pub const scene_build_recover_threshold: u8 = 8;

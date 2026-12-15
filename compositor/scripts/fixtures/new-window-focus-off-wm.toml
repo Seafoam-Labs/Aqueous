@@ -15,3 +15,4 @@ enabled = false
 
 [input]
 focus_follows_mouse = false
+focus_new_windows = false

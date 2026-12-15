@@ -1,0 +1,35 @@
+libinput: Ignore switch types and states added by newer libinput
+
+libinput 1.33 added LIBINPUT_SWITCH_CAMERA_LENS_COVER. The conversion
+switches had no default case, so -Werror=switch fails the build against
+newer libinput even though handle_switch_toggle already ignores
+unhandled types. Add default cases so unknown values keep being ignored
+at compile time and at runtime.
+
+diff --git a/backend/libinput/switch.c b/backend/libinput/switch.c
+--- a/backend/libinput/switch.c
++++ b/backend/libinput/switch.c
+@@ -37,8 +37,11 @@
+ 		*out = WLR_SWITCH_TYPE_KEYPAD_SLIDE;
+ 		return true;
+ #endif
++	default:
++		// Newer libinput adds switch types (e.g. camera lens cover); the
++		// toggle handler ignores unhandled types instead of failing -Werror=switch.
++		return false;
+ 	}
+-	return false;
+ }
+ 
+ static bool switch_state_from_libinput(enum libinput_switch_state state, enum wlr_switch_state *out) {
+@@ -49,8 +52,9 @@
+ 	case LIBINPUT_SWITCH_STATE_ON:
+ 		*out = WLR_SWITCH_STATE_ON;
+ 		return true;
++	default:
++		return false;
+ 	}
+-	return false;
+ }
+ 
+ void handle_switch_toggle(struct libinput_event *event,

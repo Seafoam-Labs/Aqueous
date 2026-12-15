@@ -1,0 +1,132 @@
+Track visible surface updates and let the compositor select the commit
+that drove a variable refresh before sampling presentation feedback.
+
+Keep slow steady cadences: scale the frame-interval reset window with
+the surface's own cadence (two intervals, floored at 100 ms, capped at
+1 s) so a low-fps fullscreen driver keeps its estimate while genuinely
+idle surfaces still drop out.
+
+diff --git a/include/wlr/types/wlr_scene.h b/include/wlr/types/wlr_scene.h
+--- a/include/wlr/types/wlr_scene.h
++++ b/include/wlr/types/wlr_scene.h
+@@ -170,6 +170,8 @@
+ 		struct wl_listener frame_done;
+ 		struct wl_listener surface_destroy;
+ 		struct wl_listener surface_commit;
++
++		int64_t last_damage_ns, frame_interval_ns;
+ 	} WLR_PRIVATE;
+ };
+ 
+diff --git a/types/scene/surface.c b/types/scene/surface.c
+--- a/types/scene/surface.c
++++ b/types/scene/surface.c
+@@ -16,6 +16,7 @@
+ #include <wlr/util/transform.h>
+ #include "types/wlr_presentation_time.h"
+ #include "types/wlr_scene.h"
++#include "util/time.h"
+ 
+ struct scene_surface_destination_scale {
+ 	struct wlr_addon addon;
+@@ -434,6 +435,34 @@
+ 
+ 	surface_reconfigure(surface);
+ 
++	// Measure applied content updates. Frame callbacks and empty FIFO waits
++	// must not make a static parent appear as fast as its subsurface.
++	if (!scene_buffer->primary_output) {
++		surface->last_damage_ns = surface->frame_interval_ns = 0;
++	} else if (pixman_region32_not_empty(&surface->surface->buffer_damage)) {
++		struct timespec now;
++		clock_gettime(CLOCK_MONOTONIC, &now);
++		int64_t ns = timespec_to_nsec(&now);
++		int64_t delta = ns - surface->last_damage_ns;
++		// A slow but steady cadence keeps its interval; only a real stall
++		// resets it. Bound the window so idle surfaces still drop out.
++		int64_t reset_ns = NSEC_PER_SEC / 10;
++		if (surface->frame_interval_ns > 0 && 2 * surface->frame_interval_ns > reset_ns) {
++			reset_ns = 2 * surface->frame_interval_ns;
++		}
++		if (reset_ns > NSEC_PER_SEC) {
++			reset_ns = NSEC_PER_SEC;
++		}
++		if (!surface->last_damage_ns || delta > reset_ns) {
++			surface->frame_interval_ns = 0;
++		} else if (delta > 0) {
++			// Give the newest interval a quarter of the weight.
++			surface->frame_interval_ns = surface->frame_interval_ns ?
++				(3 * surface->frame_interval_ns + delta) / 4 : delta;
++		}
++		surface->last_damage_ns = ns;
++	}
++
+ 	// If the surface has requested a frame done event, honour that. The
+ 	// frame_callback_list will be populated in this case. We should only
+ 	// schedule the frame however if the node is enabled and there is an
+diff --git a/include/wlr/types/wlr_presentation_time.h b/include/wlr/types/wlr_presentation_time.h
+--- a/include/wlr/types/wlr_presentation_time.h
++++ b/include/wlr/types/wlr_presentation_time.h
+@@ -60,6 +60,13 @@
+ 
+ struct wlr_backend;
+ 
++/**
++ * Override automatic attribution before sampling a frame. Pass NULL if
++ * the compositor is submitting the frame without a pacing surface.
++ */
++void wlr_presentation_output_set_repaint_driver(struct wlr_output *output,
++	struct wlr_surface *surface);
++
+ struct wlr_presentation *wlr_presentation_create(struct wl_display *display,
+ 	struct wlr_backend *backend, uint32_t version);
+ /**
+diff --git a/types/wlr_presentation_time.c b/types/wlr_presentation_time.c
+--- a/types/wlr_presentation_time.c
++++ b/types/wlr_presentation_time.c
+@@ -191,6 +191,19 @@
+ 	return addon ? wl_container_of(addon, p_surface, addon) : NULL;
+ }
+ 
++void wlr_presentation_output_set_repaint_driver(struct wlr_output *output,
++		struct wlr_surface *surface) {
++	struct wlr_presentation_surface *p_surface = surface ? get_presentation_surface(surface) : NULL;
++	struct wlr_presentation_feedback *feedback = p_surface ? p_surface->current.feedback : NULL;
++	struct presentation_output *p_output = get_presentation_output(output, feedback != NULL);
++	if (!p_output) {
++		return;
++	}
++	// Snapshot the applied commit so replacement and destruction remain safe.
++	struct presentation_feedback *f = feedback ? wl_container_of(feedback, f, base) : NULL;
++	p_output->driver_commit = f ? f->commit_id : 0;
++}
++
+ struct presentation_commit_scope presentation_begin_commit(
+ 		struct wlr_surface *surface, struct wlr_surface_state *state) {
+ 	struct wl_event_loop *loop = wl_display_get_event_loop(
+diff --git a/include/wlr/types/wlr_fifo_v1.h b/include/wlr/types/wlr_fifo_v1.h
+--- a/include/wlr/types/wlr_fifo_v1.h
++++ b/include/wlr/types/wlr_fifo_v1.h
+@@ -13,6 +13,8 @@
+ 
+ struct wlr_fifo_manager_v1 *wlr_fifo_manager_v1_create(struct wl_display *display);
+ struct wl_global *wlr_fifo_manager_v1_get_global(struct wlr_fifo_manager_v1 *manager);
++/* Whether this surface still needs to latch a FIFO barrier. */
++bool wlr_fifo_v1_surface_has_barrier(struct wlr_surface *surface);
+ /* Whether this output must submit a non-tearing frame even without damage. */
+ bool wlr_fifo_manager_v1_output_pending(struct wlr_fifo_manager_v1 *manager,
+     struct wlr_output *output);
+diff --git a/types/wlr_fifo_v1.c b/types/wlr_fifo_v1.c
+--- a/types/wlr_fifo_v1.c
++++ b/types/wlr_fifo_v1.c
+@@ -217,6 +217,10 @@
+         if (!fifo->idle) wl_resource_post_no_memory(fifo->synced.surface->resource);
+     }
+ }
++bool wlr_fifo_v1_surface_has_barrier(struct wlr_surface *surface) {
++    struct fifo_surface *fifo = get_surface(surface);
++    return fifo && fifo->barrier;
++}
+ void wlr_fifo_v1_surface_changed(struct wlr_surface *surface) {
+     struct fifo_surface *fifo = get_surface(surface);
+     if (fifo) schedule(fifo);

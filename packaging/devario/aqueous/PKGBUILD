@@ -13,7 +13,7 @@ depends=('wayland' 'libxkbcommon' 'libinput' 'pixman' 'libdrm' 'libevdev'
          'libxcb' 'xcb-util-errors' 'xcb-util-wm' 'xcb-util-renderutil'
          'brightnessctl' 'playerctl')
 makedepends=('patchelf' 'git' 'curl' 'patch' 'scdoc' 'python' 'shaderc' 'clang' 'lld' 'llvm'
-             'wayland-protocols>=1.49' 'pkgconf' 'meson' 'ninja' 'glslang'
+             'wayland-protocols>=1.50' 'pkgconf' 'meson' 'ninja' 'glslang'
              'vulkan-headers' 'hwdata' 'zig=0.17.1')
 provides=("aqueous=$pkgver")
 # These packages own the same unsuffixed binary/private library.

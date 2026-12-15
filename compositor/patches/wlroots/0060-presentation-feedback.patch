@@ -1,0 +1,898 @@
+presentation-time: Report feedback for the frame that was displayed
+
+A rejected output commit can otherwise claim the next frame's flip,
+even if it displays another surface. Keep samples with the prepared
+output state and report zero_copy for the path that was submitted.
+Use the submitted sequence when an overlay is confirmed after commit.
+
+Apply and report each multi-backend output exactly once: the multi
+backend used to apply the caller's states a second time after the
+sub-backend group had already applied them, bumping commit_seq twice
+and duplicating commit events so feedback and commit-timing prediction
+saw a sequence the sub-backend never submitted.
+
+diff --git a/include/backend/backend.h b/include/backend/backend.h
+new file mode 100644
+--- /dev/null
++++ b/include/backend/backend.h
+@@ -0,0 +1,13 @@
++#ifndef BACKEND_BACKEND_H
++#define BACKEND_BACKEND_H
++
++#include <stddef.h>
++#include <wlr/backend.h>
++
++/* Prepare, submit, apply and report one backend's output states exactly once.
++ * The multi backend calls this per sub-backend group so the caller's states
++ * are not applied a second time. */
++bool backend_commit_one(struct wlr_backend *backend,
++	const struct wlr_backend_output_state *states, size_t states_len);
++
++#endif
+diff --git a/backend/backend.c b/backend/backend.c
+--- a/backend/backend.c
++++ b/backend/backend.c
+@@ -12,6 +12,8 @@
+ #include <wlr/render/wlr_renderer.h>
+ #include <wlr/util/log.h>
+ #include "types/wlr_output.h"
++#include "backend/backend.h"
++#include "types/wlr_presentation_time.h"
+ #include "util/env.h"
+ #include "util/time.h"
+ 
+@@ -458,6 +460,21 @@
+ 
+ bool wlr_backend_commit(struct wlr_backend *backend,
+ 		const struct wlr_backend_output_state *states, size_t states_len) {
++	if (wlr_backend_is_multi(backend)) {
++		/* The multi backend prepares, submits, applies and reports each
++		 * sub-backend group itself. Re-applying the caller's states here
++		 * would bump commit_seq twice and duplicate the commit event,
++		 * desynchronizing presentation feedback and commit-timing. */
++		return backend->impl->commit(backend, states, states_len);
++	}
++	return backend_commit_one(backend, states, states_len);
++}
++
++bool backend_commit_one(struct wlr_backend *backend,
++		const struct wlr_backend_output_state *states, size_t states_len) {
++	for (size_t i = 0; i < states_len; i++) {
++		presentation_output_prepare(states[i].output, &states[i].base);
++	}
+ 	if (!backend->impl->commit) {
+ 		for (size_t i = 0; i < states_len; i++) {
+ 			const struct wlr_backend_output_state *state = &states[i];
+@@ -482,6 +499,7 @@
+ 
+ 	for (size_t i = 0; i < states_len; i++) {
+ 		const struct wlr_backend_output_state *state = &states[i];
++		presentation_output_committed(state->output, &state->base);
+ 		output_apply_commit(state->output, &state->base);
+ 	}
+ 
+diff --git a/backend/multi/backend.c b/backend/multi/backend.c
+--- a/backend/multi/backend.c
++++ b/backend/multi/backend.c
+@@ -6,6 +6,8 @@
+ #include <wlr/types/wlr_buffer.h>
+ #include <wlr/types/wlr_output.h>
+ #include <wlr/util/log.h>
++#include "types/wlr_presentation_time.h"
++#include "backend/backend.h"
+ #include "backend/multi.h"
+ 
+ struct subbackend_state {
+@@ -105,8 +107,8 @@
+ 	memcpy(by_backend, states, states_len * sizeof(by_backend[0]));
+ 	qsort(by_backend, states_len, sizeof(by_backend[0]), compare_output_state_backend);
+ 
+-	bool ok = true;
+-	for (size_t i = 0; i < states_len;) {
++	bool ok = test_only || presentation_copy_backend_states(by_backend, states, states_len);
++	for (size_t i = 0; ok && i < states_len;) {
+ 		struct wlr_backend *sub = by_backend[i].output->backend;
+ 
+ 		size_t len = 1;
+@@ -118,7 +120,7 @@
+ 		if (test_only) {
+ 			ok = wlr_backend_test(sub, &by_backend[i], len);
+ 		} else {
+-			ok = wlr_backend_commit(sub, &by_backend[i], len);
++			ok = backend_commit_one(sub, &by_backend[i], len);
+ 		}
+ 		if (!ok) {
+ 			break;
+@@ -126,6 +128,11 @@
+ 		i += len;
+ 	}
+ 
++	if (!test_only) {
++		for (size_t i = 0; i < states_len; i++) {
++			presentation_state_finish(&by_backend[i].base);
++		}
++	}
+ 	free(by_backend);
+ 	return ok;
+ }
+diff --git a/include/types/wlr_presentation_time.h b/include/types/wlr_presentation_time.h
+new file mode 100644
+--- /dev/null
++++ b/include/types/wlr_presentation_time.h
+@@ -0,0 +1,22 @@
++#ifndef TYPES_WLR_PRESENTATION_TIME_H
++#define TYPES_WLR_PRESENTATION_TIME_H
++
++#include <stdbool.h>
++#include <stddef.h>
++
++struct wlr_surface;
++struct wlr_output;
++struct wlr_output_state;
++struct wlr_backend_output_state;
++
++void presentation_output_prepare(struct wlr_output *output,
++	const struct wlr_output_state *state);
++void presentation_state_finish(const struct wlr_output_state *state);
++bool presentation_state_copy(const struct wlr_output_state *dst, const struct wlr_output_state *src);
++bool presentation_copy_backend_states(const struct wlr_backend_output_state *dst,
++	const struct wlr_backend_output_state *src, size_t len);
++void presentation_output_committed(struct wlr_output *output, const struct wlr_output_state *state);
++void presentation_surface_sample_on_output(struct wlr_surface *surface,
++	struct wlr_output *output, const struct wlr_output_state *state, bool zero_copy, bool committed);
++
++#endif
+diff --git a/include/wlr/types/wlr_scene.h b/include/wlr/types/wlr_scene.h
+--- a/include/wlr/types/wlr_scene.h
++++ b/include/wlr/types/wlr_scene.h
+@@ -194,6 +194,10 @@
+ 	uint64_t release_point;
+ 	// Scene composition retains the surface release merger until submission.
+ 	bool release_deferred;
++	// The overlay was sampled after its successful output commit.
++	bool output_committed;
++	// Output state containing the sample before submission.
++	const struct wlr_output_state *output_state;
+ };
+ 
+ struct wlr_scene_frame_done_event {
+diff --git a/types/output/output.c b/types/output/output.c
+--- a/types/output/output.c
++++ b/types/output/output.c
+@@ -9,6 +9,7 @@
+ #include <wlr/types/wlr_output_layer.h>
+ #include <wlr/util/log.h>
+ #include "types/wlr_output.h"
++#include "types/wlr_presentation_time.h"
+ #include "util/env.h"
+ #include "util/global.h"
+ 
+@@ -850,6 +851,7 @@
+ 
+ bool wlr_output_commit_state(struct wlr_output *output,
+ 		const struct wlr_output_state *state) {
++	presentation_output_prepare(output, state);
+ 	uint32_t unchanged = output_compare_state(output, state);
+ 
+ 	// Create a shallow copy of the state with only the fields which have been
+@@ -881,6 +883,7 @@
+ 		return false;
+ 	}
+ 
++	presentation_output_committed(output, state);
+ 	output_apply_commit(output, &pending);
+ 	output_send_commit_event(output, &pending);
+ 
+diff --git a/types/output/state.c b/types/output/state.c
+--- a/types/output/state.c
++++ b/types/output/state.c
+@@ -4,13 +4,14 @@
+ #include <wlr/render/color.h>
+ #include <wlr/util/log.h>
+ #include "types/wlr_output.h"
++#include "types/wlr_presentation_time.h"
+ 
+ void wlr_output_state_init(struct wlr_output_state *state) {
+ 	*state = (struct wlr_output_state){0};
+ 	pixman_region32_init(&state->damage);
+ }
+ 
+-void wlr_output_state_finish(struct wlr_output_state *state) {
++static void finish_state_fields(struct wlr_output_state *state) {
+ 	wlr_buffer_unlock(state->buffer);
+ 	// struct wlr_buffer is ref'counted, so the pointer may remain valid after
+ 	// wlr_buffer_unlock(). Reset the field to NULL to ensure nobody mistakenly
+@@ -23,6 +24,11 @@
+ 	free(state->image_description);
+ }
+ 
++void wlr_output_state_finish(struct wlr_output_state *state) {
++	presentation_state_finish(state);
++	finish_state_fields(state);
++}
++
+ void wlr_output_state_set_enabled(struct wlr_output_state *state,
+ 		bool enabled) {
+ 	state->committed |= WLR_OUTPUT_STATE_ENABLED;
+@@ -80,6 +86,10 @@
+ void wlr_output_state_set_buffer(struct wlr_output_state *state,
+ 		struct wlr_buffer *buffer) {
+ 	state->committed |= WLR_OUTPUT_STATE_BUFFER;
++	if (state->buffer == buffer) {
++		return;
++	}
++	presentation_state_finish(state);
+ 	wlr_buffer_unlock(state->buffer);
+ 	state->buffer = wlr_buffer_lock(buffer);
+ }
+@@ -143,6 +153,9 @@
+ 
+ bool wlr_output_state_copy(struct wlr_output_state *dst,
+ 		const struct wlr_output_state *src) {
++	if (dst == src) {
++		return true;
++	}
+ 	struct wlr_output_state copy = *src;
+ 	copy.committed &= ~(WLR_OUTPUT_STATE_BUFFER |
+ 		WLR_OUTPUT_STATE_DAMAGE |
+@@ -187,11 +200,14 @@
+ 		}
+ 	}
+ 
+-	wlr_output_state_finish(dst);
++	if (!presentation_state_copy(dst, src)) {
++		goto err;
++	}
++	finish_state_fields(dst);
+ 	*dst = copy;
+ 	return true;
+ 
+ err:
+-	wlr_output_state_finish(dst);
++	finish_state_fields(&copy);
+ 	return false;
+ }
+diff --git a/types/scene/surface.c b/types/scene/surface.c
+--- a/types/scene/surface.c
++++ b/types/scene/surface.c
+@@ -11,10 +11,10 @@
+ #include <wlr/types/wlr_fractional_scale_v1.h>
+ #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
+ #include <wlr/types/wlr_output.h>
+-#include <wlr/types/wlr_presentation_time.h>
+ #include <wlr/types/wlr_single_pixel_buffer_v1.h>
+ #include <wlr/util/region.h>
+ #include <wlr/util/transform.h>
++#include "types/wlr_presentation_time.h"
+ #include "types/wlr_scene.h"
+ 
+ struct scene_surface_destination_scale {
+@@ -211,11 +211,8 @@
+ 		return;
+ 	}
+ 
+-	if (event->direct_scanout) {
+-		wlr_presentation_surface_scanned_out_on_output(surface->surface, output);
+-	} else {
+-		wlr_presentation_surface_textured_on_output(surface->surface, output);
+-	}
++	presentation_surface_sample_on_output(surface->surface, output, event->output_state,
++		event->direct_scanout, event->output_committed);
+ 
+ 	struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
+ 		wlr_linux_drm_syncobj_v1_get_surface_state(surface->surface);
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -1,4 +1,5 @@
+ #include "types/wlr_scene.h"
++#include "types/wlr_presentation_time.h"
+ #include "render/color.h"
+ #include "render/drm_syncobj_merger.h"
+ #include <inttypes.h>
+@@ -452,6 +453,7 @@
+ 	struct wlr_scene_output *output;
+ 
+ 	struct wlr_render_pass *render_pass;
++	const struct wlr_output_state *output_state;
+ 	pixman_region32_t damage;
+ 
+ 	// Aqueous: pending image description of the output being rendered.
+@@ -2008,6 +2010,7 @@
+ 
+ 		struct wlr_scene_output_sample_event sample_event = {
+ 			.output = data->output,
++			.output_state = data->output_state,
+ 			.direct_scanout = false,
+ 			.release_timeline = data->output->in_timeline,
+ 			.release_point = data->output->in_point,
+@@ -2864,11 +2867,16 @@
+ 		return SCANOUT_CANDIDATE;
+ 	}
+ 
+-	wlr_output_state_copy(state, &pending);
++	bool copied = wlr_output_state_copy(state, &pending);
+ 	wlr_output_state_finish(&pending);
++	if (!copied) {
++		return SCANOUT_CANDIDATE;
++	}
+ 
++	presentation_state_finish(state);
+ 	struct wlr_scene_output_sample_event sample_event = {
+ 		.output = scene_output,
++		.output_state = state,
+ 		.direct_scanout = true,
+ 		.release_timeline = data->output->out_timeline,
+ 		.release_point = data->output->out_point,
+@@ -3622,6 +3630,8 @@
+ 	}
+ 
+ 	render_data.render_pass = render_pass;
++	presentation_state_finish(state);
++	render_data.output_state = state;
+ 
+ 	if (scene_output->render_begin_hook != NULL) {
+ 		uint32_t damage_expansion = scene_output->render_begin_hook(
+@@ -3784,6 +3794,7 @@
+ 	struct wlr_scene_output_sample_event sample_event = {
+ 		.output = candidate->scene_output,
+ 		.direct_scanout = true,
++		.output_committed = true,
+ 		.release_timeline = candidate->state.signal_timeline,
+ 		.release_point = candidate->state.signal_point,
+ 	};
+diff --git a/types/wlr_presentation_time.c b/types/wlr_presentation_time.c
+--- a/types/wlr_presentation_time.c
++++ b/types/wlr_presentation_time.c
+@@ -2,9 +2,11 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <wlr/backend.h>
++#include <wlr/types/wlr_buffer.h>
+ #include <wlr/types/wlr_compositor.h>
+ #include <wlr/types/wlr_presentation_time.h>
+ #include <wlr/util/addon.h>
++#include "types/wlr_presentation_time.h"
+ #include "presentation-time-protocol.h"
+ 
+ #define PRESENTATION_VERSION 2
+@@ -20,6 +22,68 @@
+ 	struct wlr_surface_synced synced;
+ };
+ 
++/* Keep the 0.20 layouts and the feedback sender ABI used by zig-wlroots. */
++struct presentation_feedback {
++	struct wlr_presentation_feedback base;
++	struct wlr_presentation_surface_state *sampled_state;
++	struct wl_list samples; // presentation_sample.feedback_link
++};
++
++struct presentation_output {
++	struct wlr_addon addon;
++	uint32_t submitted_seq;
++	bool sampled_without_state;
++	struct wl_list unbound; // presentation_sample.frame_link
++};
++
++struct presentation_sample {
++	struct presentation_feedback *feedback;
++	struct wl_list *frame;
++	struct wl_list frame_link, feedback_link;
++	bool zero_copy;
++};
++
++/* The pinned Zig bindings allocate wlr_output_state themselves. Keep its
++ * prepared frame on the buffer, keyed by the address of the owning state. */
++struct presentation_frame {
++	size_t refs;
++	bool attempted;
++	struct wl_list samples;
++};
++
++struct presentation_frame_ref {
++	struct wlr_addon addon;
++	struct presentation_frame *frame;
++};
++
++static void presentation_output_destroy(struct wlr_addon *addon) {
++	struct presentation_output *output = wl_container_of(addon, output, addon);
++	assert(wl_list_empty(&output->unbound));
++	wlr_addon_finish(addon);
++	free(output);
++}
++
++static const struct wlr_addon_interface presentation_output_impl = {
++	.name = "presentation-time output",
++	.destroy = presentation_output_destroy,
++};
++
++static struct presentation_output *get_presentation_output(struct wlr_output *output, bool create) {
++	struct wlr_addon *addon = wlr_addon_find(&output->addons, NULL, &presentation_output_impl);
++	struct presentation_output *p_output = NULL;
++	if (addon) {
++		return wl_container_of(addon, p_output, addon);
++	}
++	if (create) {
++		p_output = calloc(1, sizeof(*p_output));
++		if (p_output) {
++			wl_list_init(&p_output->unbound);
++			wlr_addon_init(&p_output->addon, &output->addons, NULL, &presentation_output_impl);
++		}
++	}
++	return p_output;
++}
++
+ static void feedback_handle_resource_destroy(struct wl_resource *resource) {
+ 	wl_list_remove(wl_resource_get_link(resource));
+ }
+@@ -40,9 +104,13 @@
+ 	uint32_t tv_sec_lo = event->tv_sec & 0xFFFFFFFF;
+ 	uint32_t seq_hi = event->seq >> 32;
+ 	uint32_t seq_lo = event->seq & 0xFFFFFFFF;
++	uint32_t version = wl_resource_get_version(feedback_resource);
++	uint32_t refresh = event->refresh;
++	if (version == 1 && event->output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED) {
++		refresh = 0;
++	}
+ 	wp_presentation_feedback_send_presented(feedback_resource,
+-		tv_sec_hi, tv_sec_lo, event->tv_nsec, event->refresh,
+-		seq_hi, seq_lo, event->flags);
++		tv_sec_hi, tv_sec_lo, event->tv_nsec, refresh, seq_hi, seq_lo, event->flags);
+ 
+ 	wl_resource_destroy(feedback_resource);
+ }
+@@ -70,9 +138,28 @@
+ 	.destroy = presentation_surface_addon_destroy,
+ };
+ 
++static struct wlr_presentation_surface *get_presentation_surface(struct wlr_surface *surface) {
++	struct wlr_addon *addon = wlr_addon_find(&surface->addons, NULL, &presentation_surface_addon_impl);
++	struct wlr_presentation_surface *p_surface = NULL;
++	return addon ? wl_container_of(addon, p_surface, addon) : NULL;
++}
++
++static void forget_sample(struct wlr_presentation_feedback *feedback) {
++	struct presentation_feedback *f = wl_container_of(feedback, f, base);
++	if (f->sampled_state) {
++		f->sampled_state->feedback = NULL;
++		f->sampled_state = NULL;
++	}
++}
++
+ static void surface_synced_finish_state(void *_state) {
+ 	struct wlr_presentation_surface_state *state = _state;
+-	wlr_presentation_feedback_destroy(state->feedback);
++	if (state->feedback && state->feedback->output) {
++		/* A prepared frame can outlive the surface state it sampled. */
++		forget_sample(state->feedback);
++	} else {
++		wlr_presentation_feedback_destroy(state->feedback);
++	}
+ }
+ 
+ static void surface_synced_move_state(void *_dst, void *_src) {
+@@ -93,35 +180,33 @@
+ 		struct wl_resource *surface_resource, uint32_t id) {
+ 	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+ 
+-	struct wlr_addon *addon =
+-		wlr_addon_find(&surface->addons, NULL, &presentation_surface_addon_impl);
+-	struct wlr_presentation_surface *p_surface = NULL;
+-	if (addon != NULL) {
+-		p_surface = wl_container_of(addon, p_surface, addon);
+-	} else {
++	struct wlr_presentation_surface *p_surface = get_presentation_surface(surface);
++	if (p_surface == NULL) {
+ 		p_surface = calloc(1, sizeof(*p_surface));
+ 		if (p_surface == NULL) {
+ 			wl_client_post_no_memory(client);
+ 			return;
+ 		}
+-		wlr_addon_init(&p_surface->addon, &surface->addons,
+-			NULL, &presentation_surface_addon_impl);
+ 		if (!wlr_surface_synced_init(&p_surface->synced, surface,
+ 				&surface_synced_impl, &p_surface->pending, &p_surface->current)) {
+ 			free(p_surface);
+ 			wl_client_post_no_memory(client);
+ 			return;
+ 		}
++		wlr_addon_init(&p_surface->addon, &surface->addons,
++			NULL, &presentation_surface_addon_impl);
+ 	}
+ 
+ 	struct wlr_presentation_feedback *feedback = p_surface->pending.feedback;
+ 	if (feedback == NULL) {
+-		feedback = calloc(1, sizeof(*feedback));
+-		if (feedback == NULL) {
++		struct presentation_feedback *f = calloc(1, sizeof(*f));
++		if (f == NULL) {
+ 			wl_client_post_no_memory(client);
+ 			return;
+ 		}
+ 
++		feedback = &f->base;
++		wl_list_init(&f->samples);
+ 		wl_list_init(&feedback->resources);
+ 		p_surface->pending.feedback = feedback;
+ 	}
+@@ -209,21 +294,41 @@
+ 
+ struct wlr_presentation_feedback *wlr_presentation_surface_sampled(
+ 		struct wlr_surface *surface) {
+-	struct wlr_addon *addon =
+-		wlr_addon_find(&surface->addons, NULL, &presentation_surface_addon_impl);
+-	if (addon != NULL) {
+-		struct wlr_presentation_surface *p_surface =
+-			wl_container_of(addon, p_surface, addon);
+-		struct wlr_presentation_feedback *sampled =
+-			p_surface->current.feedback;
+-		p_surface->current.feedback = NULL;
+-		return sampled;
++	struct wlr_presentation_surface *p_surface = get_presentation_surface(surface);
++	if (!p_surface || !p_surface->current.feedback || p_surface->current.feedback->output) {
++		return NULL;
+ 	}
+-	return NULL;
++	struct wlr_presentation_feedback *feedback = p_surface->current.feedback;
++	p_surface->current.feedback = NULL;
++	return feedback;
+ }
+ 
+ static void feedback_unset_output(struct wlr_presentation_feedback *feedback);
+ 
++static struct presentation_sample *find_sample(struct presentation_feedback *f,
++		struct wl_list *frame) {
++	struct presentation_sample *sample;
++	wl_list_for_each(sample, &f->samples, feedback_link) {
++		if (sample->frame == frame) {
++			return sample;
++		}
++	}
++	return NULL;
++}
++
++static void sample_destroy(struct presentation_sample *sample) {
++	wl_list_remove(&sample->frame_link);
++	wl_list_remove(&sample->feedback_link);
++	free(sample);
++}
++
++static void clear_samples(struct presentation_feedback *f) {
++	struct presentation_sample *sample, *tmp;
++	wl_list_for_each_safe(sample, tmp, &f->samples, feedback_link) {
++		sample_destroy(sample);
++	}
++}
++
+ void wlr_presentation_feedback_destroy(
+ 		struct wlr_presentation_feedback *feedback) {
+ 	if (feedback == NULL) {
+@@ -236,8 +341,11 @@
+ 	}
+ 	assert(wl_list_empty(&feedback->resources));
+ 
++	struct presentation_feedback *f = wl_container_of(feedback, f, base);
++	clear_samples(f);
++	forget_sample(feedback);
+ 	feedback_unset_output(feedback);
+-	free(feedback);
++	free(f);
+ }
+ 
+ void wlr_presentation_event_from_output(struct wlr_presentation_event *event,
+@@ -246,32 +354,203 @@
+ 		.output = output_event->output,
+ 		.tv_sec = (uint64_t)output_event->when.tv_sec,
+ 		.tv_nsec = (uint32_t)output_event->when.tv_nsec,
+-		.refresh = (uint32_t)output_event->refresh,
++		.refresh = output_event->refresh > 0 ? (uint32_t)output_event->refresh : 0,
+ 		.seq = (uint64_t)output_event->seq,
+ 		.flags = output_event->flags,
+ 	};
+ }
+ 
+ static void feedback_unset_output(struct wlr_presentation_feedback *feedback) {
+-	if (feedback->output == NULL) {
++	if (feedback->output) {
++		feedback->output = NULL;
++		wl_list_remove(&feedback->output_present.link);
++		wl_list_remove(&feedback->output_destroy.link);
++	}
++}
++
++static void abandon_samples(struct wl_list *samples) {
++	struct presentation_sample *sample, *tmp;
++	wl_list_for_each_safe(sample, tmp, samples, frame_link) {
++		struct presentation_feedback *f = sample->feedback;
++		sample_destroy(sample);
++		if (wl_list_empty(&f->samples)) {
++			if (f->sampled_state) {
++				/* The surface can still be sampled for a later frame. */
++				f->sampled_state = NULL;
++				feedback_unset_output(&f->base);
++			} else {
++				wlr_presentation_feedback_destroy(&f->base);
++			}
++		}
++	}
++}
++
++static void frame_ref_destroy(struct wlr_addon *addon) {
++	struct presentation_frame_ref *ref = wl_container_of(addon, ref, addon);
++	wlr_addon_finish(addon);
++	if (--ref->frame->refs == 0) {
++		abandon_samples(&ref->frame->samples);
++		free(ref->frame);
++	}
++	free(ref);
++}
++
++static const struct wlr_addon_interface frame_ref_impl = {
++	.name = "presentation-time frame",
++	.destroy = frame_ref_destroy,
++};
++
++static struct presentation_frame_ref *state_ref(const struct wlr_output_state *state) {
++	if (!state->buffer) {
++		return NULL;
++	}
++	struct wlr_addon *addon = wlr_addon_find(&state->buffer->addons, state, &frame_ref_impl);
++	struct presentation_frame_ref *ref = NULL;
++	return addon ? wl_container_of(addon, ref, addon) : NULL;
++}
++
++static void attach_frame_ref(struct presentation_frame_ref *ref, struct presentation_frame *frame,
++		struct wlr_buffer *buffer, const struct wlr_output_state *owner) {
++	ref->frame = frame;
++	frame->refs++;
++	wlr_addon_init(&ref->addon, &buffer->addons, owner, &frame_ref_impl);
++}
++
++static struct presentation_frame *get_frame(const struct wlr_output_state *state) {
++	struct presentation_frame_ref *ref = state_ref(state);
++	if (ref) {
++		return ref->frame;
++	}
++	struct presentation_frame *frame = calloc(1, sizeof(*frame));
++	ref = calloc(1, sizeof(*ref));
++	if (!frame || !ref) {
++		free(frame);
++		free(ref);
++		return NULL;
++	}
++	wl_list_init(&frame->samples);
++	attach_frame_ref(ref, frame, state->buffer, state);
++	return frame;
++}
++
++void presentation_state_finish(const struct wlr_output_state *state) {
++	struct presentation_frame_ref *ref = state_ref(state);
++	if (ref) {
++		frame_ref_destroy(&ref->addon);
++	}
++}
++
++bool presentation_state_copy(const struct wlr_output_state *dst, const struct wlr_output_state *src) {
++	struct presentation_frame_ref *from = state_ref(src), *to = state_ref(dst);
++	if (!from) {
++		if (to) {
++			frame_ref_destroy(&to->addon);
++		}
++		return true;
++	}
++	if (to && from->frame == to->frame) {
++		return true;
++	}
++	struct presentation_frame_ref *ref = calloc(1, sizeof(*ref));
++	if (!ref) {
++		return false;
++	}
++	if (to) {
++		frame_ref_destroy(&to->addon);
++	}
++	attach_frame_ref(ref, from->frame, src->buffer, dst);
++	return true;
++}
++
++bool presentation_copy_backend_states(const struct wlr_backend_output_state *dst,
++		const struct wlr_backend_output_state *src, size_t len) {
++	/* Multi-backend groups shallow copies by backend. Each subbackend can
++	 * succeed independently and supplies the actual flip sequence. */
++	for (size_t i = 0; i < len; i++) {
++		if (!state_ref(&src[i].base)) {
++			continue;
++		}
++		for (size_t j = 0; j < len; j++) {
++			if (src[i].output == dst[j].output) {
++				if (!presentation_state_copy(&dst[j].base, &src[i].base)) {
++					return false;
++				}
++				break;
++			}
++		}
++	}
++	return true;
++}
++
++void presentation_output_prepare(struct wlr_output *output, const struct wlr_output_state *state) {
++	if (!(state->committed & WLR_OUTPUT_STATE_BUFFER)) {
++		return;
++	}
++	/* The public helpers supply only the output. Bind those samples before
++	 * validation so a failed submission stays with the state that carried it. */
++	struct presentation_output *p_output = get_presentation_output(output, false);
++	struct presentation_frame_ref *ref = state_ref(state);
++	if (p_output && p_output->sampled_without_state) {
++		p_output->sampled_without_state = false;
++		if (ref && ref->frame->attempted) {
++			/* The caller rebuilt the contents of a previously submitted state. */
++			frame_ref_destroy(&ref->addon);
++			ref = NULL;
++		}
++	}
++	if (!p_output || wl_list_empty(&p_output->unbound)) {
++		if (ref) {
++			ref->frame->attempted = true;
++		}
+ 		return;
+ 	}
++	struct presentation_frame *frame = get_frame(state);
++	if (!frame) {
++		abandon_samples(&p_output->unbound);
++		return;
++	}
++	frame->attempted = true;
++	struct presentation_sample *sample;
++	wl_list_for_each(sample, &p_output->unbound, frame_link) {
++		struct presentation_sample *old = find_sample(sample->feedback, &frame->samples);
++		if (old) {
++			sample_destroy(old);
++		}
++		sample->frame = &frame->samples;
++	}
++	wl_list_insert_list(&frame->samples, &p_output->unbound);
++	wl_list_init(&p_output->unbound);
++}
+ 
+-	feedback->output = NULL;
+-	wl_list_remove(&feedback->output_commit.link);
+-	wl_list_remove(&feedback->output_present.link);
+-	wl_list_remove(&feedback->output_destroy.link);
++static void accept_sample(struct presentation_feedback *f, uint32_t seq, bool zero_copy) {
++	clear_samples(f);
++	forget_sample(&f->base);
++	f->base.output_committed = true;
++	f->base.output_commit_seq = seq;
++	f->base.zero_copy = zero_copy;
+ }
+ 
+-static void feedback_handle_output_commit(struct wl_listener *listener,
+-		void *data) {
+-	struct wlr_presentation_feedback *feedback =
+-		wl_container_of(listener, feedback, output_commit);
+-	if (feedback->output_committed) {
++void presentation_output_committed(struct wlr_output *output, const struct wlr_output_state *state) {
++	/* The subbackend supplies the flip sequence before output_apply_commit(). */
++	uint32_t seq = output->commit_seq + 1;
++	struct presentation_output *p_output = get_presentation_output(output, true);
++	if (p_output) {
++		p_output->submitted_seq = seq;
++	}
++	if (!(state->committed & WLR_OUTPUT_STATE_BUFFER)) {
++		return;
++	}
++	struct presentation_frame_ref *ref = state_ref(state);
++	if (!ref) {
+ 		return;
+ 	}
+-	feedback->output_committed = true;
+-	feedback->output_commit_seq = feedback->output->commit_seq;
++	/* Accepting a sample also removes its copies in other prepared frames. */
++	struct presentation_sample *sample, *tmp;
++	wl_list_for_each_safe(sample, tmp, &ref->frame->samples, frame_link) {
++		if (sample->feedback->base.output == output) {
++			accept_sample(sample->feedback, seq, sample->zero_copy);
++		}
++	}
+ }
+ 
+ static void feedback_handle_output_present(struct wl_listener *listener,
+@@ -288,11 +567,6 @@
+ 	if (output_event->presented) {
+ 		struct wlr_presentation_event event = {0};
+ 		wlr_presentation_event_from_output(&event, output_event);
+-		struct wl_resource *resource = wl_resource_from_link(feedback->resources.next);
+-		if (wl_resource_get_version(resource) == 1 &&
+-				event.output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED) {
+-			event.refresh = 0;
+-		}
+ 		if (!feedback->zero_copy) {
+ 			event.flags &= ~WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY;
+ 		}
+@@ -308,32 +582,69 @@
+ 	wlr_presentation_feedback_destroy(feedback);
+ }
+ 
+-static void presentation_surface_queued_on_output(struct wlr_surface *surface,
+-		struct wlr_output *output, bool zero_copy) {
+-	struct wlr_presentation_feedback *feedback =
+-		wlr_presentation_surface_sampled(surface);
+-	if (feedback == NULL) {
++void presentation_surface_sample_on_output(struct wlr_surface *surface,
++		struct wlr_output *output, const struct wlr_output_state *state, bool zero_copy, bool committed) {
++	struct wlr_presentation_surface *p_surface = get_presentation_surface(surface);
++	struct wlr_presentation_feedback *feedback = p_surface ? p_surface->current.feedback : NULL;
++	bool public_sample = !state && !committed;
++	if (!feedback && !public_sample) {
+ 		return;
+ 	}
++	struct presentation_output *p_output = get_presentation_output(output, public_sample && feedback);
++	if (p_output && public_sample) {
++		p_output->sampled_without_state = true;
++	}
++	if (!feedback || (feedback->output && feedback->output != output)) {
++		return;
++	}
++	struct presentation_feedback *f = wl_container_of(feedback, f, base);
+ 
+-	assert(feedback->output == NULL);
+-	feedback->output = output;
+-	feedback->zero_copy = zero_copy;
+-
+-	feedback->output_commit.notify = feedback_handle_output_commit;
+-	wl_signal_add(&output->events.commit, &feedback->output_commit);
+-	feedback->output_present.notify = feedback_handle_output_present;
+-	wl_signal_add(&output->events.present, &feedback->output_present);
+-	feedback->output_destroy.notify = feedback_handle_output_destroy;
+-	wl_signal_add(&output->events.destroy, &feedback->output_destroy);
++	if (!committed) {
++		struct wl_list *samples;
++		if (state) {
++			struct presentation_frame *frame = get_frame(state);
++			if (!frame) {
++				return;
++			}
++			samples = &frame->samples;
++		} else if (p_output) {
++			samples = &p_output->unbound;
++		} else {
++			return;
++		}
++		struct presentation_sample *sample = find_sample(f, samples);
++		if (!sample) {
++			sample = calloc(1, sizeof(*sample));
++			if (!sample) {
++				return;
++			}
++			sample->frame = samples;
++			sample->feedback = f;
++			wl_list_insert(samples, &sample->frame_link);
++			wl_list_insert(&f->samples, &sample->feedback_link);
++		}
++		sample->zero_copy = zero_copy;
++	}
++	if (!feedback->output) {
++		feedback->output = output;
++		feedback->output_present.notify = feedback_handle_output_present;
++		wl_signal_add(&output->events.present, &feedback->output_present);
++		feedback->output_destroy.notify = feedback_handle_output_destroy;
++		wl_signal_add(&output->events.destroy, &feedback->output_destroy);
++	}
++	f->sampled_state = &p_surface->current;
++	if (committed) {
++		/* Overlay promotion is confirmed after the output commit signal. */
++		accept_sample(f, p_output ? p_output->submitted_seq : output->commit_seq, zero_copy);
++	}
+ }
+ 
+ void wlr_presentation_surface_textured_on_output(struct wlr_surface *surface,
+ 		struct wlr_output *output) {
+-	return presentation_surface_queued_on_output(surface, output, false);
++	presentation_surface_sample_on_output(surface, output, NULL, false, false);
+ }
+ 
+ void wlr_presentation_surface_scanned_out_on_output(struct wlr_surface *surface,
+ 		struct wlr_output *output) {
+-	return presentation_surface_queued_on_output(surface, output, true);
++	presentation_surface_sample_on_output(surface, output, NULL, true, false);
+ }

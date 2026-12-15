@@ -22,7 +22,7 @@
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_scene.h>
-#include <wlr/types/wlr_presentation_time.h>
+#include "types/wlr_presentation_time.h"
 #include <wlr/util/log.h>
 #include "render/drm_syncobj_merger.h"
 
@@ -63,8 +63,8 @@ bool wlr_render_pass_submit(struct wlr_render_pass *pass) {
 static struct wlr_output *get_surface_frame_pacing_output(struct wlr_surface *s) {
     return &sampled_output;
 }
-void wlr_presentation_surface_scanned_out_on_output(struct wlr_surface *s, struct wlr_output *o) {}
-void wlr_presentation_surface_textured_on_output(struct wlr_surface *s, struct wlr_output *o) {}
+void presentation_surface_sample_on_output(struct wlr_surface *surface,
+        struct wlr_output *output, const struct wlr_output_state *state, bool zero_copy, bool committed) {}
 struct wlr_linux_drm_syncobj_surface_v1_state *wlr_linux_drm_syncobj_v1_get_surface_state(struct wlr_surface *s) {
     return &sampled_state;
 }

@@ -69,7 +69,12 @@ patch_files=(
     "$here/patches/wlroots/0057-cursor-sprite-scale.patch"
     "$here/patches/wlroots/0058-cursor-plane-only-commit.patch"
     "$here/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
-    "$here/patches/wlroots/0061-scene-color-filter.patch"
+    "$here/patches/wlroots/0060-presentation-feedback.patch"
+    "$here/patches/wlroots/0061-presentation-time-v3.patch"
+    "$here/patches/wlroots/0062-scene-color-filter.patch"
+    "$here/patches/wlroots/0069-commit-timing-next-refresh.patch"
+    "$here/patches/wlroots/0070-vrr-repaint-driver.patch"
+    "$here/patches/wlroots/0073-libinput-switch-default-case.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
@@ -79,8 +84,8 @@ die() { echo "FAIL: $*" >&2; exit 1; }
 for tool in cc curl meson ninja patch pkg-config python3 sha256sum tar; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
 done
-pkg-config --atleast-version=1.49 wayland-protocols ||
-    die "wayland-protocols 1.49 or newer is required"
+pkg-config --atleast-version=1.50 wayland-protocols ||
+    die "wayland-protocols 1.50 or newer is required"
 for patch_file in "${patch_files[@]}"; do
     [ -r "$patch_file" ] || die "missing wlroots patch: $patch_file"
 done
@@ -237,9 +242,13 @@ for symbol in \
     wlr_xdg_toplevel_set_suspended \
     wlr_xdg_toplevel_set_constrained \
     wlr_aqueous_capture_color_manager_v1_create \
+    wlr_presentation_output_set_repaint_driver \
+    wlr_fifo_v1_surface_has_barrier \
     wlr_fifo_manager_v1_create \
     wlr_commit_timing_manager_v1_create \
     wlr_commit_timing_manager_v1_get_global \
+    wlr_commit_timing_v1_present \
+    wlr_commit_timing_manager_v1_prepare \
     wlr_xdg_toplevel_drag_manager_v1_create \
     wlr_xdg_toplevel_drag_v1_try_from_data_source \
     wlr_xdg_wm_dialog_v1_create \

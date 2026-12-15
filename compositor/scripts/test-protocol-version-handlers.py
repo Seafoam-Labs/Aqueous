@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise versioned text-input and DMA-BUF handlers with Wayland resources."""
+"""Exercise versioned protocol handlers with Wayland resources."""
 import os
 from pathlib import Path
 import shlex
@@ -34,3 +34,15 @@ with tempfile.TemporaryDirectory(prefix='aqueous-version-handlers-') as temporar
                         str(work / f'{name}-protocol.c'), *extra, *flags, '-o', str(work / 'test')],
                        check=True, env=env)
         subprocess.run([work / 'test'], check=True, env=env, timeout=20)
+
+    xml = protocols / 'stable/presentation-time/presentation-time.xml'
+    for mode, name in [('client-header', 'presentation-client.h'), ('private-code', 'presentation.c')]:
+        subprocess.run(['wayland-scanner', mode, xml, work / name], check=True)
+    subprocess.run(['cc', '-std=c11', '-D_GNU_SOURCE', '-DWLR_USE_UNSTABLE',
+                    '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+                    '-I' + str(source / 'include'), '-I' + str(work),
+                    Path(__file__).parent / 'fixtures/presentation-time.c',
+                    work / 'presentation.c', *flags, '-lwayland-client', '-o', work / 'presentation'],
+                   check=True, env=env)
+    subprocess.run([work / 'presentation'], check=True, env=env, timeout=15)
+    print("PASS presentation-time v1/v2/v3: refresh flags, frame attribution, retries, overlay promotion and lifetime")

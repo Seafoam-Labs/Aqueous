@@ -1,0 +1,432 @@
+presentation-time: Report fixed and variable refresh feedback
+
+Based on wlroots !5522 by llyyr <llyyr.public@gmail.com>:
+https://gitlab.freedesktop.org/wlroots/wlroots/-/merge_requests/5522
+Upstream commits: 2985ada3, 093ebdc0, 2aeb093d, 70da9c7d, 5cacfd29.
+
+For 0.20.2, track which applied commit first requested an output frame.
+Multiple surfaces can commit in one Wayland dispatch, and FIFO or timed
+commits can be applied later. Keep the tracking private to preserve the
+ABI of the pinned Zig bindings. Async DRM flips do not guarantee the
+advertised refresh interval. Filter feedback for each bound version.
+
+diff --git a/backend/drm/drm.c b/backend/drm/drm.c
+--- a/backend/drm/drm.c
++++ b/backend/drm/drm.c
+@@ -2384,7 +2384,7 @@
+ }
+ 
+ static int mhz_to_nsec(int mhz) {
+-	return 1000000000000LL / mhz;
++	return mhz > 0 ? 1000000000000LL / mhz : 0;
+ }
+ 
+ static void handle_page_flip(int fd, unsigned seq,
+@@ -2409,10 +2409,7 @@
+ 		}
+ 	}
+ 
+-	uint32_t present_flags = WLR_OUTPUT_PRESENT_HW_CLOCK | WLR_OUTPUT_PRESENT_HW_COMPLETION;
+-	if (!page_flip->async) {
+-		present_flags |= WLR_OUTPUT_PRESENT_VSYNC;
+-	}
++	bool async = page_flip->async;
+ 
+ 	if (page_flip->connectors_len == 0) {
+ 		drm_page_flip_destroy(page_flip);
+@@ -2476,6 +2473,8 @@
+ 		layer->queued_release_point = 0;
+ 	}
+ 
++	uint32_t present_flags = drm_presentation_flags(async, conn->output.adaptive_sync_status);
++
+ 	/* Don't report ZERO_COPY in multi-gpu situations, because we had to copy
+ 	 * data between the GPUs, even if we were using the direct scanout
+ 	 * interface.
+diff --git a/include/backend/drm/drm.h b/include/backend/drm/drm.h
+--- a/include/backend/drm/drm.h
++++ b/include/backend/drm/drm.h
+@@ -203,6 +203,18 @@
+ 	bool async;
+ };
+ 
++/* An asynchronous flip can occur before the next refresh interval. */
++static inline uint32_t drm_presentation_flags(bool async,
++		enum wlr_output_adaptive_sync_status adaptive_sync) {
++	uint32_t flags = WLR_OUTPUT_PRESENT_HW_CLOCK | WLR_OUTPUT_PRESENT_HW_COMPLETION;
++	if (async) {
++		return flags;
++	}
++	return flags | WLR_OUTPUT_PRESENT_VSYNC |
++		(adaptive_sync == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED ?
++			WLR_OUTPUT_PRESENT_VARIABLE_RATE : WLR_OUTPUT_PRESENT_FIXED_RATE);
++}
++
+ struct wlr_drm_page_flip_connector {
+ 	uint32_t crtc_id;
+ 	struct wlr_drm_connector *connector; // may be NULL
+diff --git a/include/types/wlr_presentation_time.h b/include/types/wlr_presentation_time.h
+--- a/include/types/wlr_presentation_time.h
++++ b/include/types/wlr_presentation_time.h
+@@ -3,12 +3,24 @@
+ 
+ #include <stdbool.h>
+ #include <stddef.h>
++#include <stdint.h>
+ 
+ struct wlr_surface;
++struct wlr_surface_state;
+ struct wlr_output;
+ struct wlr_output_state;
+ struct wlr_backend_output_state;
++struct presentation_dispatch;
+ 
++struct presentation_commit_scope {
++	struct presentation_dispatch *dispatch;
++	uint64_t previous;
++};
++
++struct presentation_commit_scope presentation_begin_commit(
++	struct wlr_surface *surface, struct wlr_surface_state *state);
++void presentation_end_commit(struct presentation_commit_scope scope);
++void presentation_output_needs_frame(struct wlr_output *output);
+ void presentation_output_prepare(struct wlr_output *output,
+ 	const struct wlr_output_state *state);
+ void presentation_state_finish(const struct wlr_output_state *state);
+diff --git a/include/wlr/types/wlr_output.h b/include/wlr/types/wlr_output.h
+--- a/include/wlr/types/wlr_output.h
++++ b/include/wlr/types/wlr_output.h
+@@ -323,6 +323,10 @@
+ 	WLR_OUTPUT_PRESENT_HW_COMPLETION = 0x4,
+ 	// The presentation of this update was done zero-copy.
+ 	WLR_OUTPUT_PRESENT_ZERO_COPY = 0x8,
++	// The presentation was aligned to a periodic display refresh.
++	WLR_OUTPUT_PRESENT_FIXED_RATE = 0x10,
++	// The display hardware was operating at a variable refresh rate.
++	WLR_OUTPUT_PRESENT_VARIABLE_RATE = 0x20,
+ };
+ 
+ /** Client-specific logical output projection. */
+diff --git a/include/wlr/types/wlr_presentation_time.h b/include/wlr/types/wlr_presentation_time.h
+--- a/include/wlr/types/wlr_presentation_time.h
++++ b/include/wlr/types/wlr_presentation_time.h
+@@ -9,6 +9,8 @@
+ #ifndef WLR_TYPES_WLR_PRESENTATION_TIME_H
+ #define WLR_TYPES_WLR_PRESENTATION_TIME_H
+ 
++#define WLR_AQUEOUS_PRESENTATION_TIME_VERSION 3
++
+ #include <stdbool.h>
+ #include <stddef.h>
+ #include <wayland-server-core.h>
+@@ -83,6 +85,8 @@
+ 
+ /**
+  * Fill a wlr_presentation_event from a struct wlr_output_event_present.
++ * A custom scheduler may set the variable_rate flag when it knows that the
++ * surface drove the refresh. The textured and scanout helpers handle this.
+  */
+ void wlr_presentation_event_from_output(struct wlr_presentation_event *event,
+ 		const struct wlr_output_event_present *output_event);
+diff --git a/protocol/meson.build b/protocol/meson.build
+--- a/protocol/meson.build
++++ b/protocol/meson.build
+@@ -1,5 +1,5 @@
+ wayland_protos = dependency('wayland-protocols',
+-	version: '>=1.49',
++	version: '>=1.50',
+ 	fallback: 'wayland-protocols',
+ 	default_options: ['tests=false'],
+ )
+diff --git a/types/output/output.c b/types/output/output.c
+--- a/types/output/output.c
++++ b/types/output/output.c
+@@ -1056,6 +1056,7 @@
+ 		return;
+ 	}
+ 	output->needs_frame = true;
++	presentation_output_needs_frame(output);
+ 	wl_signal_emit_mutable(&output->events.needs_frame, output);
+ }
+ 
+diff --git a/types/wlr_compositor.c b/types/wlr_compositor.c
+--- a/types/wlr_compositor.c
++++ b/types/wlr_compositor.c
+@@ -16,6 +16,7 @@
+ #include <wlr/util/region.h>
+ #include <wlr/util/transform.h>
+ #include "types/wlr_buffer.h"
++#include "types/wlr_presentation_time.h"
+ #include "types/wlr_region.h"
+ #include "types/wlr_subcompositor.h"
+ #include "util/array.h"
+@@ -514,7 +515,7 @@
+ 	wl_resource_post_no_memory(surface->resource);
+ }
+ 
+-static void surface_commit_state(struct wlr_surface *surface,
++static void surface_apply_commit(struct wlr_surface *surface,
+ 		struct wlr_surface_state *next, struct commit_timing_immediate *frame) {
+ 	assert(next->cached_state_locks == 0);
+ 	struct surface_guard guard;
+@@ -592,6 +593,13 @@
+ 	surface->current.buffer = NULL;
+ }
+ 
++static void surface_commit_state(struct wlr_surface *surface,
++		struct wlr_surface_state *next, struct commit_timing_immediate *frame) {
++	struct presentation_commit_scope scope = presentation_begin_commit(surface, next);
++	surface_apply_commit(surface, next, frame);
++	presentation_end_commit(scope);
++}
++
+ /* Keep the bounded stack frame off the plain-surface commit path. */
+ static bool surface_try_immediate(struct wlr_surface *surface) {
+ 	struct commit_timing_immediate frame;
+diff --git a/types/wlr_presentation_time.c b/types/wlr_presentation_time.c
+--- a/types/wlr_presentation_time.c
++++ b/types/wlr_presentation_time.c
+@@ -9,7 +9,7 @@
+ #include "types/wlr_presentation_time.h"
+ #include "presentation-time-protocol.h"
+ 
+-#define PRESENTATION_VERSION 2
++#define PRESENTATION_VERSION WLR_AQUEOUS_PRESENTATION_TIME_VERSION
+ 
+ struct wlr_presentation_surface_state {
+ 	struct wlr_presentation_feedback *feedback;
+@@ -25,12 +25,21 @@
+ /* Keep the 0.20 layouts and the feedback sender ABI used by zig-wlroots. */
+ struct presentation_feedback {
+ 	struct wlr_presentation_feedback base;
++	uint64_t commit_id;
+ 	struct wlr_presentation_surface_state *sampled_state;
+ 	struct wl_list samples; // presentation_sample.feedback_link
++	bool frame_driver;
++};
++
++struct presentation_dispatch {
++	struct wl_listener destroy;
++	uint64_t last_commit;
++	uint64_t applying;
+ };
+ 
+ struct presentation_output {
+ 	struct wlr_addon addon;
++	uint64_t driver_commit, submitted_driver;
+ 	uint32_t submitted_seq;
+ 	bool sampled_without_state;
+ 	struct wl_list unbound; // presentation_sample.frame_link
+@@ -40,7 +49,7 @@
+ 	struct presentation_feedback *feedback;
+ 	struct wl_list *frame;
+ 	struct wl_list frame_link, feedback_link;
+-	bool zero_copy;
++	bool zero_copy, frame_driver;
+ };
+ 
+ /* The pinned Zig bindings allocate wlr_output_state themselves. Keep its
+@@ -56,6 +65,28 @@
+ 	struct presentation_frame *frame;
+ };
+ 
++static void dispatch_destroy(struct wl_listener *listener, void *data) {
++	struct presentation_dispatch *dispatch = wl_container_of(listener, dispatch, destroy);
++	wl_list_remove(&dispatch->destroy.link);
++	free(dispatch);
++}
++
++static struct presentation_dispatch *get_dispatch(struct wl_event_loop *loop, bool create) {
++	struct wl_listener *listener = wl_event_loop_get_destroy_listener(loop, dispatch_destroy);
++	struct presentation_dispatch *dispatch = NULL;
++	if (listener) {
++		return wl_container_of(listener, dispatch, destroy);
++	}
++	if (create) {
++		dispatch = calloc(1, sizeof(*dispatch));
++		if (dispatch) {
++			dispatch->destroy.notify = dispatch_destroy;
++			wl_event_loop_add_destroy_listener(loop, &dispatch->destroy);
++		}
++	}
++	return dispatch;
++}
++
+ static void presentation_output_destroy(struct wlr_addon *addon) {
+ 	struct presentation_output *output = wl_container_of(addon, output, addon);
+ 	assert(wl_list_empty(&output->unbound));
+@@ -84,6 +115,19 @@
+ 	return p_output;
+ }
+ 
++/* Called only when the output first needs a frame. A later commit in the same
++ * Wayland dispatch must not inherit credit for an already scheduled refresh. */
++void presentation_output_needs_frame(struct wlr_output *output) {
++	struct presentation_dispatch *dispatch = get_dispatch(output->event_loop, false);
++	if (!dispatch) {
++		return;
++	}
++	struct presentation_output *p_output = get_presentation_output(output, dispatch->applying != 0);
++	if (p_output) {
++		p_output->driver_commit = dispatch->applying;
++	}
++}
++
+ static void feedback_handle_resource_destroy(struct wl_resource *resource) {
+ 	wl_list_remove(wl_resource_get_link(resource));
+ }
+@@ -106,11 +150,15 @@
+ 	uint32_t seq_lo = event->seq & 0xFFFFFFFF;
+ 	uint32_t version = wl_resource_get_version(feedback_resource);
+ 	uint32_t refresh = event->refresh;
++	uint32_t flags = event->flags;
+ 	if (version == 1 && event->output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED) {
+ 		refresh = 0;
+ 	}
++	if (version < WP_PRESENTATION_FEEDBACK_KIND_FIXED_RATE_SINCE_VERSION || refresh == 0) {
++		flags &= ~(WP_PRESENTATION_FEEDBACK_KIND_FIXED_RATE | WP_PRESENTATION_FEEDBACK_KIND_VARIABLE_RATE);
++	}
+ 	wp_presentation_feedback_send_presented(feedback_resource,
+-		tv_sec_hi, tv_sec_lo, event->tv_nsec, refresh, seq_hi, seq_lo, event->flags);
++		tv_sec_hi, tv_sec_lo, event->tv_nsec, refresh, seq_hi, seq_lo, flags);
+ 
+ 	wl_resource_destroy(feedback_resource);
+ }
+@@ -144,6 +192,41 @@
+ 	return addon ? wl_container_of(addon, p_surface, addon) : NULL;
+ }
+ 
++struct presentation_commit_scope presentation_begin_commit(
++		struct wlr_surface *surface, struct wlr_surface_state *state) {
++	struct wl_event_loop *loop = wl_display_get_event_loop(
++		wl_client_get_display(wl_resource_get_client(surface->resource)));
++	struct presentation_dispatch *dispatch = get_dispatch(loop, false);
++	if (!dispatch) {
++		return (struct presentation_commit_scope){0};
++	}
++	struct presentation_commit_scope scope = {
++		.dispatch = dispatch,
++		.previous = dispatch->applying,
++	};
++	dispatch->applying = 0;
++	struct wlr_presentation_surface *p_surface = get_presentation_surface(surface);
++	if (p_surface) {
++		const struct wlr_presentation_surface_state *next =
++			wlr_surface_synced_get_state(&p_surface->synced, state);
++		if (next->feedback) {
++			struct presentation_feedback *f = wl_container_of(next->feedback, f, base);
++			if (++dispatch->last_commit == 0) {
++				++dispatch->last_commit;
++			}
++			f->commit_id = dispatch->last_commit;
++			dispatch->applying = f->commit_id;
++		}
++	}
++	return scope;
++}
++
++void presentation_end_commit(struct presentation_commit_scope scope) {
++	if (scope.dispatch) {
++		scope.dispatch->applying = scope.previous;
++	}
++}
++
+ static void forget_sample(struct wlr_presentation_feedback *feedback) {
+ 	struct presentation_feedback *f = wl_container_of(feedback, f, base);
+ 	if (f->sampled_state) {
+@@ -244,6 +327,10 @@
+ 	}
+ 	wl_resource_set_implementation(resource, &presentation_impl, NULL, NULL);
+ 
++	if (version >= WP_PRESENTATION_FEEDBACK_KIND_VARIABLE_RATE_SINCE_VERSION) {
++		get_dispatch(wl_display_get_event_loop(wl_client_get_display(client)), true);
++	}
++
+ 	wp_presentation_send_clock_id(resource, CLOCK_MONOTONIC);
+ }
+ 
+@@ -356,7 +443,9 @@
+ 		.tv_nsec = (uint32_t)output_event->when.tv_nsec,
+ 		.refresh = output_event->refresh > 0 ? (uint32_t)output_event->refresh : 0,
+ 		.seq = (uint64_t)output_event->seq,
+-		.flags = output_event->flags,
++		/* The raw DRM event identifies a variable output. Only its pacing surface
++		 * can claim variable_rate in presentation feedback. */
++		.flags = output_event->flags & ~WLR_OUTPUT_PRESENT_VARIABLE_RATE,
+ 	};
+ }
+ 
+@@ -522,12 +611,13 @@
+ 	wl_list_init(&p_output->unbound);
+ }
+ 
+-static void accept_sample(struct presentation_feedback *f, uint32_t seq, bool zero_copy) {
++static void accept_sample(struct presentation_feedback *f, uint32_t seq, bool zero_copy, bool frame_driver) {
+ 	clear_samples(f);
+ 	forget_sample(&f->base);
+ 	f->base.output_committed = true;
+ 	f->base.output_commit_seq = seq;
+ 	f->base.zero_copy = zero_copy;
++	f->frame_driver = frame_driver;
+ }
+ 
+ void presentation_output_committed(struct wlr_output *output, const struct wlr_output_state *state) {
+@@ -535,6 +625,7 @@
+ 	uint32_t seq = output->commit_seq + 1;
+ 	struct presentation_output *p_output = get_presentation_output(output, true);
+ 	if (p_output) {
++		p_output->submitted_driver = output->needs_frame ? p_output->driver_commit : 0;
+ 		p_output->submitted_seq = seq;
+ 	}
+ 	if (!(state->committed & WLR_OUTPUT_STATE_BUFFER)) {
+@@ -548,7 +639,7 @@
+ 	struct presentation_sample *sample, *tmp;
+ 	wl_list_for_each_safe(sample, tmp, &ref->frame->samples, frame_link) {
+ 		if (sample->feedback->base.output == output) {
+-			accept_sample(sample->feedback, seq, sample->zero_copy);
++			accept_sample(sample->feedback, seq, sample->zero_copy, sample->frame_driver);
+ 		}
+ 	}
+ }
+@@ -570,6 +661,10 @@
+ 		if (!feedback->zero_copy) {
+ 			event.flags &= ~WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY;
+ 		}
++		struct presentation_feedback *f = wl_container_of(feedback, f, base);
++		if (f->frame_driver) {
++			event.flags |= output_event->flags & WLR_OUTPUT_PRESENT_VARIABLE_RATE;
++		}
+ 		wlr_presentation_feedback_send_presented(feedback, &event);
+ 	}
+ 	wlr_presentation_feedback_destroy(feedback);
+@@ -598,6 +693,13 @@
+ 		return;
+ 	}
+ 	struct presentation_feedback *f = wl_container_of(feedback, f, base);
++	bool frame_driver = false;
++	if (p_output && f->commit_id != 0) {
++		struct wl_display *display = wl_client_get_display(wl_resource_get_client(surface->resource));
++		uint64_t driver = committed ? p_output->submitted_driver : p_output->driver_commit;
++		frame_driver = (committed || output->needs_frame) && f->commit_id == driver &&
++			wl_display_get_event_loop(display) == output->event_loop;
++	}
+ 
+ 	if (!committed) {
+ 		struct wl_list *samples;
+@@ -624,6 +726,7 @@
+ 			wl_list_insert(&f->samples, &sample->feedback_link);
+ 		}
+ 		sample->zero_copy = zero_copy;
++		sample->frame_driver = frame_driver;
+ 	}
+ 	if (!feedback->output) {
+ 		feedback->output = output;
+@@ -635,7 +738,7 @@
+ 	f->sampled_state = &p_surface->current;
+ 	if (committed) {
+ 		/* Overlay promotion is confirmed after the output commit signal. */
+-		accept_sample(f, p_output ? p_output->submitted_seq : output->commit_seq, zero_copy);
++		accept_sample(f, p_output ? p_output->submitted_seq : output->commit_seq, zero_copy, frame_driver);
+ 	}
+ }
+ 

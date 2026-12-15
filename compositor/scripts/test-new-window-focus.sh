@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Verify that new-window focus is opt-in and independent of pointer focus.
+# Verify that the focus policy for new windows is independent of pointer focus.
 # Each case maps one window, waits for its fallback focus, then maps a second
 # window without moving the pointer.
 
@@ -163,7 +163,7 @@ run_case() {
 }
 
 run_case \
-    default-off \
+    disabled \
     "$here/scripts/fixtures/new-window-focus-off-wm.toml" \
     false
 run_case \
@@ -171,4 +171,4 @@ run_case \
     "$here/scripts/fixtures/new-window-focus-on-wm.toml" \
     true
 
-echo "PASS: new-window focus is disabled by default and focuses the newest window when enabled"
+echo "PASS: new windows respect the configured focus policy"

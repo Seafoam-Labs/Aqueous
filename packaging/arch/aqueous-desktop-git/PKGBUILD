@@ -10,7 +10,7 @@ url='https://github.com/Seafoam-Labs/Aqueous'
 license=('GPL-3.0-only' 'MIT')
 options=('!strip' '!debug' '!zipman')
 makedepends=('patchelf' 'git' 'curl' 'patch' 'scdoc' 'jq' 'python' 'shaderc' 'clang' 'lld' 'llvm'
-             'wayland-protocols>=1.49' 'pkgconf' 'meson' 'ninja' 'glslang'
+             'wayland-protocols>=1.50' 'pkgconf' 'meson' 'ninja' 'glslang'
              'vulkan-headers' 'hwdata' 'zig=0.17.1' 'libinih' 'freetype2' 'wayland'
              'libxkbcommon' 'libinput' 'pixman' 'libpng' 'libdrm' 'libevdev' 'libdecor'
              'xorg-xwayland' 'pipewire' 'glib2' 'fontconfig' 'mesa' 'systemd-libs'

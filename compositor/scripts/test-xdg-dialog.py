@@ -248,6 +248,19 @@ def main():
         g = window(1)['geometry']
         command(f'click {g["x"] + g["width"] // 2} {g["y"] + g["height"] // 2}')
         wait(lambda: focused(1), 'fullscreen dialog hit testing failed')
+        focus(0)
+        create(5)
+        assert focused(0), 'unrelated window took focus from the fullscreen parent'
+        focus(5)  # Explicit activation is still allowed.
+        focus(0)
+        command('destroy-top 5')
+        create(6, 0)
+        wait(lambda: focused(6), 'new game dialog did not receive focus')
+        create(7)
+        assert focused(6), 'unrelated window took focus from a fullscreen dialog'
+        command('destroy-top 7'); command('destroy-top 6')
+        focus(0)
+        print('PASS automatic focus protects fullscreen windows and their dialogs', flush=True)
         command('fullscreen 4 1'); focus(4); pixel(4, (255, 0, 0))
         command('fullscreen 4 0'); command('fullscreen 0 0')
         command('modal 1 1'); focus(0, 1)

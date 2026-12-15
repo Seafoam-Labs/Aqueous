@@ -47,7 +47,7 @@ pkgbase = aqueous
 	makedepends = curl
 	makedepends = patch
 	makedepends = scdoc
-	makedepends = wayland-protocols>=1.49
+	makedepends = wayland-protocols>=1.50
 	makedepends = pkgconf
 	makedepends = xorg-xwayland
 	makedepends = meson

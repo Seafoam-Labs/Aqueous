@@ -7,6 +7,7 @@ const OutputManager = @This();
 pub var test_output_name: ?[:0]const u8 = null;
 
 const build_options = @import("build_options");
+const c = @import("c");
 const std = @import("std");
 const assert = std.debug.assert;
 const math = std.math;
@@ -75,7 +76,7 @@ pub fn init(om: *OutputManager) !void {
         .output_layout = output_layout,
         .outputs = undefined,
 
-        .presentation = try wlr.Presentation.create(server.wl_server, server.backend, 2),
+        .presentation = try wlr.Presentation.create(server.wl_server, server.backend, c.WLR_AQUEOUS_PRESENTATION_TIME_VERSION),
         .xdg_output_manager = try wlr.XdgOutputManagerV1.create(server.wl_server, output_layout),
         .wlr_output_manager = try wlr.OutputManagerV1.create(server.wl_server),
         .power_manager = try wlr.OutputPowerManagerV1.create(server.wl_server),
