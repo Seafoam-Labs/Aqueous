@@ -2450,7 +2450,6 @@ fn handleFrame(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) voi
     output.finalizeTransition();
 
     const outcome = output.renderAndCommit(animation_changed_scene or recovering, recovering);
-    if (output.current.mirror_of.empty()) server.fifo.finish(wlr_output, outcome == .committed);
     switch (outcome) {
         .skipped => {},
         .committed => {
@@ -2507,6 +2506,10 @@ fn handleFrame(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) voi
             if (ref.get()) |window| if (window.state == .mapped and !window.keep_render) window.sendFrameDone();
         }
     }
+
+    // Release queued commits after sending callbacks for the submitted frame.
+    // Otherwise an empty FIFO wait can request another repaint for the same callback.
+    server.fifo.finish(wlr_output, outcome == .committed);
 
     // renderAndCommit early-returns when the scene reports no pending changes, so
     // re-arm the frame loop ourselves while any window on this output is still

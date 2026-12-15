@@ -176,6 +176,8 @@ focus_follows_mouse = false
 
         single_frame(b'd')
         record('unchanged-size-hints')
+        single_frame(b'w')
+        record('fifo-wait-without-damage')
         samples = burst(client, 'client')
         # Headless is a simulated refresh clock, not proof of DRM latch timing.
         assert samples[-1]['ms'] - samples[0]['ms'] >= 50, samples

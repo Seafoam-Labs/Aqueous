@@ -337,6 +337,11 @@ int main(int argc, char **argv) {
             }
             #else
             if (command == 'b') for (unsigned i = 0; i < burst; i++) draw();
+            if (command == 'w') {
+                draw();
+                wp_fifo_v1_wait_barrier(fifo);
+                wl_surface_commit(surface);
+            }
             #endif
             if (command == 'h') { wl_surface_attach(surface, NULL, 0, 0); wl_surface_commit(surface); configured = false; }
             if (command == 'm') {
