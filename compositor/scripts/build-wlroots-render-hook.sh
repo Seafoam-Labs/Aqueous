@@ -74,6 +74,7 @@ patch_files=(
     "$here/patches/wlroots/0062-scene-color-filter.patch"
     "$here/patches/wlroots/0069-commit-timing-next-refresh.patch"
     "$here/patches/wlroots/0070-vrr-repaint-driver.patch"
+    "$here/patches/wlroots/0073-libinput-switch-default-case.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}

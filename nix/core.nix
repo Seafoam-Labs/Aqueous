@@ -174,6 +174,7 @@ let
       "${src}/compositor/patches/wlroots/0062-scene-color-filter.patch"
       "${src}/compositor/patches/wlroots/0069-commit-timing-next-refresh.patch"
       "${src}/compositor/patches/wlroots/0070-vrr-repaint-driver.patch"
+      "${src}/compositor/patches/wlroots/0073-libinput-switch-default-case.patch"
     ];
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending
