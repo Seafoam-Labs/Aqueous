@@ -71,7 +71,7 @@ patch_files=(
     "$here/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
     "$here/patches/wlroots/0060-presentation-feedback.patch"
     "$here/patches/wlroots/0061-presentation-time-v3.patch"
-    "$here/patches/wlroots/0061-scene-color-filter.patch"
+    "$here/patches/wlroots/0062-scene-color-filter.patch"
     "$here/patches/wlroots/0069-commit-timing-next-refresh.patch"
     "$here/patches/wlroots/0070-vrr-repaint-driver.patch"
 )

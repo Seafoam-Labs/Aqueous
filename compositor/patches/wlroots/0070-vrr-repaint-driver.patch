@@ -1,6 +1,12 @@
 Track visible surface updates and let the compositor select the commit
 that drove a variable refresh before sampling presentation feedback.
 
+Keep slow steady cadences: scale the frame-interval reset window with
+the surface's own cadence (two intervals, floored at 100 ms, capped at
+1 s) so a low-fps fullscreen driver keeps its estimate while genuinely
+idle surfaces still drop out.
+
+diff --git a/include/wlr/types/wlr_scene.h b/include/wlr/types/wlr_scene.h
 --- a/include/wlr/types/wlr_scene.h
 +++ b/include/wlr/types/wlr_scene.h
 @@ -170,6 +170,8 @@
@@ -12,6 +18,7 @@ that drove a variable refresh before sampling presentation feedback.
  	} WLR_PRIVATE;
  };
  
+diff --git a/types/scene/surface.c b/types/scene/surface.c
 --- a/types/scene/surface.c
 +++ b/types/scene/surface.c
 @@ -16,6 +16,7 @@
@@ -22,7 +29,7 @@ that drove a variable refresh before sampling presentation feedback.
  
  struct scene_surface_destination_scale {
  	struct wlr_addon addon;
-@@ -432,6 +433,25 @@
+@@ -434,6 +435,34 @@
  
  	surface_reconfigure(surface);
  
@@ -35,7 +42,16 @@ that drove a variable refresh before sampling presentation feedback.
 +		clock_gettime(CLOCK_MONOTONIC, &now);
 +		int64_t ns = timespec_to_nsec(&now);
 +		int64_t delta = ns - surface->last_damage_ns;
-+		if (!surface->last_damage_ns || delta > NSEC_PER_SEC / 10) {
++		// A slow but steady cadence keeps its interval; only a real stall
++		// resets it. Bound the window so idle surfaces still drop out.
++		int64_t reset_ns = NSEC_PER_SEC / 10;
++		if (surface->frame_interval_ns > 0 && 2 * surface->frame_interval_ns > reset_ns) {
++			reset_ns = 2 * surface->frame_interval_ns;
++		}
++		if (reset_ns > NSEC_PER_SEC) {
++			reset_ns = NSEC_PER_SEC;
++		}
++		if (!surface->last_damage_ns || delta > reset_ns) {
 +			surface->frame_interval_ns = 0;
 +		} else if (delta > 0) {
 +			// Give the newest interval a quarter of the weight.
@@ -48,6 +64,7 @@ that drove a variable refresh before sampling presentation feedback.
  	// If the surface has requested a frame done event, honour that. The
  	// frame_callback_list will be populated in this case. We should only
  	// schedule the frame however if the node is enabled and there is an
+diff --git a/include/wlr/types/wlr_presentation_time.h b/include/wlr/types/wlr_presentation_time.h
 --- a/include/wlr/types/wlr_presentation_time.h
 +++ b/include/wlr/types/wlr_presentation_time.h
 @@ -60,6 +60,13 @@
@@ -64,9 +81,10 @@ that drove a variable refresh before sampling presentation feedback.
  struct wlr_presentation *wlr_presentation_create(struct wl_display *display,
  	struct wlr_backend *backend, uint32_t version);
  /**
+diff --git a/types/wlr_presentation_time.c b/types/wlr_presentation_time.c
 --- a/types/wlr_presentation_time.c
 +++ b/types/wlr_presentation_time.c
-@@ -194,6 +194,19 @@
+@@ -191,6 +191,19 @@
  	return addon ? wl_container_of(addon, p_surface, addon) : NULL;
  }
  
@@ -86,6 +104,7 @@ that drove a variable refresh before sampling presentation feedback.
  struct presentation_commit_scope presentation_begin_commit(
  		struct wlr_surface *surface, struct wlr_surface_state *state) {
  	struct wl_event_loop *loop = wl_display_get_event_loop(
+diff --git a/include/wlr/types/wlr_fifo_v1.h b/include/wlr/types/wlr_fifo_v1.h
 --- a/include/wlr/types/wlr_fifo_v1.h
 +++ b/include/wlr/types/wlr_fifo_v1.h
 @@ -13,6 +13,8 @@
@@ -97,6 +116,7 @@ that drove a variable refresh before sampling presentation feedback.
  /* Whether this output must submit a non-tearing frame even without damage. */
  bool wlr_fifo_manager_v1_output_pending(struct wlr_fifo_manager_v1 *manager,
      struct wlr_output *output);
+diff --git a/types/wlr_fifo_v1.c b/types/wlr_fifo_v1.c
 --- a/types/wlr_fifo_v1.c
 +++ b/types/wlr_fifo_v1.c
 @@ -217,6 +217,10 @@

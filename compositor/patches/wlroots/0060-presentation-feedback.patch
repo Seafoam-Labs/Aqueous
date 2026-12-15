@@ -5,54 +5,85 @@ even if it displays another surface. Keep samples with the prepared
 output state and report zero_copy for the path that was submitted.
 Use the submitted sequence when an overlay is confirmed after commit.
 
+Apply and report each multi-backend output exactly once: the multi
+backend used to apply the caller's states a second time after the
+sub-backend group had already applied them, bumping commit_seq twice
+and duplicating commit events so feedback and commit-timing prediction
+saw a sequence the sub-backend never submitted.
+
+diff --git a/include/backend/backend.h b/include/backend/backend.h
+new file mode 100644
+--- /dev/null
++++ b/include/backend/backend.h
+@@ -0,0 +1,13 @@
++#ifndef BACKEND_BACKEND_H
++#define BACKEND_BACKEND_H
++
++#include <stddef.h>
++#include <wlr/backend.h>
++
++/* Prepare, submit, apply and report one backend's output states exactly once.
++ * The multi backend calls this per sub-backend group so the caller's states
++ * are not applied a second time. */
++bool backend_commit_one(struct wlr_backend *backend,
++	const struct wlr_backend_output_state *states, size_t states_len);
++
++#endif
 diff --git a/backend/backend.c b/backend/backend.c
-index 3d84aa636fc6d70d5f129a50e6d1cc65fed9c7e5..784979a4df88d736e7087df920b828e96fa0549f 100644
 --- a/backend/backend.c
 +++ b/backend/backend.c
-@@ -12,6 +12,7 @@
+@@ -12,6 +12,8 @@
  #include <wlr/render/wlr_renderer.h>
  #include <wlr/util/log.h>
  #include "types/wlr_output.h"
++#include "backend/backend.h"
 +#include "types/wlr_presentation_time.h"
  #include "util/env.h"
  #include "util/time.h"
  
-@@ -458,6 +459,9 @@ bool wlr_backend_test(struct wlr_backend *backend,
+@@ -458,6 +460,21 @@
  
  bool wlr_backend_commit(struct wlr_backend *backend,
  		const struct wlr_backend_output_state *states, size_t states_len) {
++	if (wlr_backend_is_multi(backend)) {
++		/* The multi backend prepares, submits, applies and reports each
++		 * sub-backend group itself. Re-applying the caller's states here
++		 * would bump commit_seq twice and duplicate the commit event,
++		 * desynchronizing presentation feedback and commit-timing. */
++		return backend->impl->commit(backend, states, states_len);
++	}
++	return backend_commit_one(backend, states, states_len);
++}
++
++bool backend_commit_one(struct wlr_backend *backend,
++		const struct wlr_backend_output_state *states, size_t states_len) {
 +	for (size_t i = 0; i < states_len; i++) {
 +		presentation_output_prepare(states[i].output, &states[i].base);
 +	}
  	if (!backend->impl->commit) {
  		for (size_t i = 0; i < states_len; i++) {
  			const struct wlr_backend_output_state *state = &states[i];
-@@ -480,8 +484,12 @@ bool wlr_backend_commit(struct wlr_backend *backend,
- 		return false;
- 	}
+@@ -482,6 +499,7 @@
  
-+	bool delegated = wlr_backend_is_multi(backend);
  	for (size_t i = 0; i < states_len; i++) {
  		const struct wlr_backend_output_state *state = &states[i];
-+		if (!delegated) {
-+			presentation_output_committed(state->output, &state->base);
-+		}
++		presentation_output_committed(state->output, &state->base);
  		output_apply_commit(state->output, &state->base);
  	}
  
 diff --git a/backend/multi/backend.c b/backend/multi/backend.c
-index 3d8fb96f520bd911c45851b44a6e708735ea2454..d959aaf94e26c17db55055609e3355663a56f1ee 100644
 --- a/backend/multi/backend.c
 +++ b/backend/multi/backend.c
-@@ -6,6 +6,7 @@
+@@ -6,6 +6,8 @@
  #include <wlr/types/wlr_buffer.h>
  #include <wlr/types/wlr_output.h>
  #include <wlr/util/log.h>
 +#include "types/wlr_presentation_time.h"
++#include "backend/backend.h"
  #include "backend/multi.h"
  
  struct subbackend_state {
-@@ -105,8 +106,8 @@ static bool commit(struct wlr_backend *backend,
+@@ -105,8 +107,8 @@
  	memcpy(by_backend, states, states_len * sizeof(by_backend[0]));
  	qsort(by_backend, states_len, sizeof(by_backend[0]), compare_output_state_backend);
  
@@ -63,7 +94,16 @@ index 3d8fb96f520bd911c45851b44a6e708735ea2454..d959aaf94e26c17db55055609e335566
  		struct wlr_backend *sub = by_backend[i].output->backend;
  
  		size_t len = 1;
-@@ -126,6 +127,11 @@ static bool commit(struct wlr_backend *backend,
+@@ -118,7 +120,7 @@
+ 		if (test_only) {
+ 			ok = wlr_backend_test(sub, &by_backend[i], len);
+ 		} else {
+-			ok = wlr_backend_commit(sub, &by_backend[i], len);
++			ok = backend_commit_one(sub, &by_backend[i], len);
+ 		}
+ 		if (!ok) {
+ 			break;
+@@ -126,6 +128,11 @@
  		i += len;
  	}
  
@@ -77,7 +117,6 @@ index 3d8fb96f520bd911c45851b44a6e708735ea2454..d959aaf94e26c17db55055609e335566
  }
 diff --git a/include/types/wlr_presentation_time.h b/include/types/wlr_presentation_time.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..34dc75c744725d6516f6af1a3e896dadc6a82aaa
 --- /dev/null
 +++ b/include/types/wlr_presentation_time.h
 @@ -0,0 +1,22 @@
@@ -104,10 +143,9 @@ index 0000000000000000000000000000000000000000..34dc75c744725d6516f6af1a3e896dad
 +
 +#endif
 diff --git a/include/wlr/types/wlr_scene.h b/include/wlr/types/wlr_scene.h
-index e9f57756446569551df4c26ba98f4982721f730f..cda0d80031cde6586ac50538937e742a0029e80f 100644
 --- a/include/wlr/types/wlr_scene.h
 +++ b/include/wlr/types/wlr_scene.h
-@@ -194,6 +194,10 @@ struct wlr_scene_output_sample_event {
+@@ -194,6 +194,10 @@
  	uint64_t release_point;
  	// Scene composition retains the surface release merger until submission.
  	bool release_deferred;
@@ -119,7 +157,6 @@ index e9f57756446569551df4c26ba98f4982721f730f..cda0d80031cde6586ac50538937e742a
  
  struct wlr_scene_frame_done_event {
 diff --git a/types/output/output.c b/types/output/output.c
-index e0dfd6c3db4cdf54d4ae0b558b91ea39f8a0d248..e50c7778da34cade17b9a7505dd02728f264699a 100644
 --- a/types/output/output.c
 +++ b/types/output/output.c
 @@ -9,6 +9,7 @@
@@ -130,7 +167,7 @@ index e0dfd6c3db4cdf54d4ae0b558b91ea39f8a0d248..e50c7778da34cade17b9a7505dd02728
  #include "util/env.h"
  #include "util/global.h"
  
-@@ -850,6 +851,7 @@ void output_send_commit_event(struct wlr_output *output, const struct wlr_output
+@@ -850,6 +851,7 @@
  
  bool wlr_output_commit_state(struct wlr_output *output,
  		const struct wlr_output_state *state) {
@@ -138,7 +175,7 @@ index e0dfd6c3db4cdf54d4ae0b558b91ea39f8a0d248..e50c7778da34cade17b9a7505dd02728
  	uint32_t unchanged = output_compare_state(output, state);
  
  	// Create a shallow copy of the state with only the fields which have been
-@@ -881,6 +883,7 @@ bool wlr_output_commit_state(struct wlr_output *output,
+@@ -881,6 +883,7 @@
  		return false;
  	}
  
@@ -147,7 +184,6 @@ index e0dfd6c3db4cdf54d4ae0b558b91ea39f8a0d248..e50c7778da34cade17b9a7505dd02728
  	output_send_commit_event(output, &pending);
  
 diff --git a/types/output/state.c b/types/output/state.c
-index f2c655e2116df42eea80ca61dab20e2b8e213dbd..f03597fdb7948799744ed5aca3e11fcabd356924 100644
 --- a/types/output/state.c
 +++ b/types/output/state.c
 @@ -4,13 +4,14 @@
@@ -166,7 +202,7 @@ index f2c655e2116df42eea80ca61dab20e2b8e213dbd..f03597fdb7948799744ed5aca3e11fca
  	wlr_buffer_unlock(state->buffer);
  	// struct wlr_buffer is ref'counted, so the pointer may remain valid after
  	// wlr_buffer_unlock(). Reset the field to NULL to ensure nobody mistakenly
-@@ -23,6 +24,11 @@ void wlr_output_state_finish(struct wlr_output_state *state) {
+@@ -23,6 +24,11 @@
  	free(state->image_description);
  }
  
@@ -178,7 +214,7 @@ index f2c655e2116df42eea80ca61dab20e2b8e213dbd..f03597fdb7948799744ed5aca3e11fca
  void wlr_output_state_set_enabled(struct wlr_output_state *state,
  		bool enabled) {
  	state->committed |= WLR_OUTPUT_STATE_ENABLED;
-@@ -80,6 +86,10 @@ void wlr_output_state_set_subpixel(struct wlr_output_state *state,
+@@ -80,6 +86,10 @@
  void wlr_output_state_set_buffer(struct wlr_output_state *state,
  		struct wlr_buffer *buffer) {
  	state->committed |= WLR_OUTPUT_STATE_BUFFER;
@@ -189,7 +225,7 @@ index f2c655e2116df42eea80ca61dab20e2b8e213dbd..f03597fdb7948799744ed5aca3e11fca
  	wlr_buffer_unlock(state->buffer);
  	state->buffer = wlr_buffer_lock(buffer);
  }
-@@ -143,6 +153,9 @@ bool wlr_output_state_set_image_description(struct wlr_output_state *state,
+@@ -143,6 +153,9 @@
  
  bool wlr_output_state_copy(struct wlr_output_state *dst,
  		const struct wlr_output_state *src) {
@@ -199,7 +235,7 @@ index f2c655e2116df42eea80ca61dab20e2b8e213dbd..f03597fdb7948799744ed5aca3e11fca
  	struct wlr_output_state copy = *src;
  	copy.committed &= ~(WLR_OUTPUT_STATE_BUFFER |
  		WLR_OUTPUT_STATE_DAMAGE |
-@@ -187,11 +200,14 @@ bool wlr_output_state_copy(struct wlr_output_state *dst,
+@@ -187,11 +200,14 @@
  		}
  	}
  
@@ -217,7 +253,6 @@ index f2c655e2116df42eea80ca61dab20e2b8e213dbd..f03597fdb7948799744ed5aca3e11fca
  	return false;
  }
 diff --git a/types/scene/surface.c b/types/scene/surface.c
-index c61cd39f9acc0f964688dbdc9851cfb09f078272..8853f6b3d44fb7e4d36edae72dfba02a2fd7d46d 100644
 --- a/types/scene/surface.c
 +++ b/types/scene/surface.c
 @@ -11,10 +11,10 @@
@@ -232,7 +267,7 @@ index c61cd39f9acc0f964688dbdc9851cfb09f078272..8853f6b3d44fb7e4d36edae72dfba02a
  #include "types/wlr_scene.h"
  
  struct scene_surface_destination_scale {
-@@ -211,11 +211,8 @@ static void handle_scene_buffer_output_sample(
+@@ -211,11 +211,8 @@
  		return;
  	}
  
@@ -247,7 +282,6 @@ index c61cd39f9acc0f964688dbdc9851cfb09f078272..8853f6b3d44fb7e4d36edae72dfba02a
  	struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
  		wlr_linux_drm_syncobj_v1_get_surface_state(surface->surface);
 diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
-index 6295470a584ecd2332d631c55b5eac272b5ccc45..418c9b4fd20457cccfcbb8b9ebd89e7835ba5aeb 100644
 --- a/types/scene/wlr_scene.c
 +++ b/types/scene/wlr_scene.c
 @@ -1,4 +1,5 @@
@@ -256,7 +290,7 @@ index 6295470a584ecd2332d631c55b5eac272b5ccc45..418c9b4fd20457cccfcbb8b9ebd89e78
  #include "render/color.h"
  #include "render/drm_syncobj_merger.h"
  #include <inttypes.h>
-@@ -452,6 +453,7 @@ struct render_data {
+@@ -452,6 +453,7 @@
  	struct wlr_scene_output *output;
  
  	struct wlr_render_pass *render_pass;
@@ -264,7 +298,7 @@ index 6295470a584ecd2332d631c55b5eac272b5ccc45..418c9b4fd20457cccfcbb8b9ebd89e78
  	pixman_region32_t damage;
  
  	// Aqueous: pending image description of the output being rendered.
-@@ -2008,6 +2010,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -2008,6 +2010,7 @@
  
  		struct wlr_scene_output_sample_event sample_event = {
  			.output = data->output,
@@ -272,7 +306,7 @@ index 6295470a584ecd2332d631c55b5eac272b5ccc45..418c9b4fd20457cccfcbb8b9ebd89e78
  			.direct_scanout = false,
  			.release_timeline = data->output->in_timeline,
  			.release_point = data->output->in_point,
-@@ -2864,11 +2867,16 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
+@@ -2864,11 +2867,16 @@
  		return SCANOUT_CANDIDATE;
  	}
  
@@ -290,7 +324,7 @@ index 6295470a584ecd2332d631c55b5eac272b5ccc45..418c9b4fd20457cccfcbb8b9ebd89e78
  		.direct_scanout = true,
  		.release_timeline = data->output->out_timeline,
  		.release_point = data->output->out_point,
-@@ -3622,6 +3630,8 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+@@ -3622,6 +3630,8 @@
  	}
  
  	render_data.render_pass = render_pass;
@@ -299,7 +333,7 @@ index 6295470a584ecd2332d631c55b5eac272b5ccc45..418c9b4fd20457cccfcbb8b9ebd89e78
  
  	if (scene_output->render_begin_hook != NULL) {
  		uint32_t damage_expansion = scene_output->render_begin_hook(
-@@ -3784,6 +3794,7 @@ void wlr_scene_output_layer_candidate_finish(
+@@ -3784,6 +3794,7 @@
  	struct wlr_scene_output_sample_event sample_event = {
  		.output = candidate->scene_output,
  		.direct_scanout = true,
@@ -308,7 +342,6 @@ index 6295470a584ecd2332d631c55b5eac272b5ccc45..418c9b4fd20457cccfcbb8b9ebd89e78
  		.release_point = candidate->state.signal_point,
  	};
 diff --git a/types/wlr_presentation_time.c b/types/wlr_presentation_time.c
-index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f2209ff3b251 100644
 --- a/types/wlr_presentation_time.c
 +++ b/types/wlr_presentation_time.c
 @@ -2,9 +2,11 @@
@@ -323,7 +356,7 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
  #include "presentation-time-protocol.h"
  
  #define PRESENTATION_VERSION 2
-@@ -20,6 +22,67 @@ struct wlr_presentation_surface {
+@@ -20,6 +22,68 @@
  	struct wlr_surface_synced synced;
  };
  
@@ -363,6 +396,7 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
 +
 +static void presentation_output_destroy(struct wlr_addon *addon) {
 +	struct presentation_output *output = wl_container_of(addon, output, addon);
++	assert(wl_list_empty(&output->unbound));
 +	wlr_addon_finish(addon);
 +	free(output);
 +}
@@ -391,7 +425,7 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
  static void feedback_handle_resource_destroy(struct wl_resource *resource) {
  	wl_list_remove(wl_resource_get_link(resource));
  }
-@@ -40,9 +103,13 @@ static void feedback_resource_send_presented(
+@@ -40,9 +104,13 @@
  	uint32_t tv_sec_lo = event->tv_sec & 0xFFFFFFFF;
  	uint32_t seq_hi = event->seq >> 32;
  	uint32_t seq_lo = event->seq & 0xFFFFFFFF;
@@ -407,7 +441,7 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
  
  	wl_resource_destroy(feedback_resource);
  }
-@@ -70,9 +137,28 @@ static const struct wlr_addon_interface presentation_surface_addon_impl = {
+@@ -70,9 +138,28 @@
  	.destroy = presentation_surface_addon_destroy,
  };
  
@@ -437,7 +471,7 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
  }
  
  static void surface_synced_move_state(void *_dst, void *_src) {
-@@ -93,35 +179,33 @@ static void presentation_handle_feedback(struct wl_client *client,
+@@ -93,35 +180,33 @@
  		struct wl_resource *surface_resource, uint32_t id) {
  	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
  
@@ -481,7 +515,7 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
  		wl_list_init(&feedback->resources);
  		p_surface->pending.feedback = feedback;
  	}
-@@ -209,21 +293,41 @@ void wlr_presentation_feedback_send_presented(
+@@ -209,21 +294,41 @@
  
  struct wlr_presentation_feedback *wlr_presentation_surface_sampled(
  		struct wlr_surface *surface) {
@@ -533,7 +567,7 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
  void wlr_presentation_feedback_destroy(
  		struct wlr_presentation_feedback *feedback) {
  	if (feedback == NULL) {
-@@ -236,6 +340,9 @@ void wlr_presentation_feedback_destroy(
+@@ -236,8 +341,11 @@
  	}
  	assert(wl_list_empty(&feedback->resources));
  
@@ -541,9 +575,12 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
 +	clear_samples(f);
 +	forget_sample(feedback);
  	feedback_unset_output(feedback);
- 	free(feedback);
+-	free(feedback);
++	free(f);
  }
-@@ -246,32 +353,203 @@ void wlr_presentation_event_from_output(struct wlr_presentation_event *event,
+ 
+ void wlr_presentation_event_from_output(struct wlr_presentation_event *event,
+@@ -246,32 +354,203 @@
  		.output = output_event->output,
  		.tv_sec = (uint64_t)output_event->when.tv_sec,
  		.tv_nsec = (uint32_t)output_event->when.tv_nsec,
@@ -697,13 +734,13 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
 +		if (ref) {
 +			ref->frame->attempted = true;
 +		}
-+		return;
-+	}
+ 		return;
+ 	}
 +	struct presentation_frame *frame = get_frame(state);
 +	if (!frame) {
 +		abandon_samples(&p_output->unbound);
- 		return;
- 	}
++		return;
++	}
 +	frame->attempted = true;
 +	struct presentation_sample *sample;
 +	wl_list_for_each(sample, &p_output->unbound, frame_link) {
@@ -742,14 +779,14 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
 +		p_output->submitted_seq = seq;
 +	}
 +	if (!(state->committed & WLR_OUTPUT_STATE_BUFFER)) {
++		return;
++	}
++	struct presentation_frame_ref *ref = state_ref(state);
++	if (!ref) {
  		return;
  	}
 -	feedback->output_committed = true;
 -	feedback->output_commit_seq = feedback->output->commit_seq;
-+	struct presentation_frame_ref *ref = state_ref(state);
-+	if (!ref) {
-+		return;
-+	}
 +	/* Accepting a sample also removes its copies in other prepared frames. */
 +	struct presentation_sample *sample, *tmp;
 +	wl_list_for_each_safe(sample, tmp, &ref->frame->samples, frame_link) {
@@ -760,7 +797,7 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
  }
  
  static void feedback_handle_output_present(struct wl_listener *listener,
-@@ -288,11 +566,6 @@ static void feedback_handle_output_present(struct wl_listener *listener,
+@@ -288,11 +567,6 @@
  	if (output_event->presented) {
  		struct wlr_presentation_event event = {0};
  		wlr_presentation_event_from_output(&event, output_event);
@@ -772,7 +809,7 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
  		if (!feedback->zero_copy) {
  			event.flags &= ~WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY;
  		}
-@@ -308,32 +581,69 @@ static void feedback_handle_output_destroy(struct wl_listener *listener,
+@@ -308,32 +582,69 @@
  	wlr_presentation_feedback_destroy(feedback);
  }
  
@@ -789,7 +826,15 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
 +	if (!feedback && !public_sample) {
  		return;
  	}
--
++	struct presentation_output *p_output = get_presentation_output(output, public_sample && feedback);
++	if (p_output && public_sample) {
++		p_output->sampled_without_state = true;
++	}
++	if (!feedback || (feedback->output && feedback->output != output)) {
++		return;
++	}
++	struct presentation_feedback *f = wl_container_of(feedback, f, base);
+ 
 -	assert(feedback->output == NULL);
 -	feedback->output = output;
 -	feedback->zero_copy = zero_copy;
@@ -800,15 +845,6 @@ index c4366f0fec15405840a0ed8f7fdcdd4ed3424691..6d17cd6bb6913fb30cdceb0203e7f220
 -	wl_signal_add(&output->events.present, &feedback->output_present);
 -	feedback->output_destroy.notify = feedback_handle_output_destroy;
 -	wl_signal_add(&output->events.destroy, &feedback->output_destroy);
-+	struct presentation_output *p_output = get_presentation_output(output, public_sample && feedback);
-+	if (p_output && public_sample) {
-+		p_output->sampled_without_state = true;
-+	}
-+	if (!feedback || (feedback->output && feedback->output != output)) {
-+		return;
-+	}
-+	struct presentation_feedback *f = wl_container_of(feedback, f, base);
-+
 +	if (!committed) {
 +		struct wl_list *samples;
 +		if (state) {

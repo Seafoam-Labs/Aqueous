@@ -272,6 +272,11 @@ cursor_timer: ?*wl.EventSource = null,
 cursor_timer_armed: bool = false,
 repaint_timer: ?*wl.EventSource = null,
 repaint_delay: enum { idle, waiting, due } = .idle,
+/// Driver selection computed at the last VRR frame, exposed to the
+/// output-retry probe for tests. Persists while the output is idle and is
+/// cleared when VRR is inactive; it is not a live "this instant" signal.
+repaint_content: bool = false,
+repaint_pace: bool = false,
 last_frame_ns: i64 = 0,
 render_commit_active: bool = false,
 early_present: ?wlr.Output.event.Present = null,
@@ -2613,9 +2618,12 @@ fn hasActiveCursorShake(output: *Output) bool {
 const RepaintDriver = struct {
     scene_output: *wlr.SceneOutput,
     now_ns: i64,
+    last_frame_ns: i64,
     surface: ?*wlr.Surface = null,
     last_damage_ns: i64 = 0,
-    interval_ns: i64 = std.time.ns_per_s / 30,
+    interval_ns: i64,
+    content_surface: ?*wlr.Surface = null,
+    content_damage_ns: i64 = 0,
 
     fn canWait(driver: *const RepaintDriver, last_frame_ns: i64) bool {
         const surface = driver.surface orelse return false;
@@ -2636,9 +2644,18 @@ const RepaintDriver = struct {
         const scene_surface = wlr.SceneSurface.tryFromBuffer(buffer) orelse return;
         const surface: *c.struct_wlr_scene_surface = @ptrCast(scene_surface);
         const timing = &surface.WLR_PRIVATE;
-        // Visit in stacking order so the topmost surface wins ties.
-        if (timing.frame_interval_ns <= 0 or timing.frame_interval_ns > driver.interval_ns or
-            driver.now_ns - timing.last_damage_ns > 100 * std.time.ns_per_ms) return;
+        // Staleness scales with the surface's own cadence so a slow but steady
+        // driver stays eligible; genuinely idle surfaces still drop out.
+        const stale_ns = @min(std.time.ns_per_s, @max(100 * std.time.ns_per_ms, 2 * timing.frame_interval_ns));
+        if (driver.now_ns - timing.last_damage_ns > stale_ns) return;
+        // Attribution follows new content regardless of cadence. Visit in
+        // stacking order so the topmost surface wins ties.
+        if (timing.last_damage_ns > driver.last_frame_ns and timing.last_damage_ns >= driver.content_damage_ns) {
+            driver.content_surface = scene_surface.surface;
+            driver.content_damage_ns = timing.last_damage_ns;
+        }
+        // Pacing keeps a cadence floor so a slow window cannot throttle repaints.
+        if (timing.frame_interval_ns <= 0 or timing.frame_interval_ns > driver.interval_ns) return;
         driver.surface = scene_surface.surface;
         driver.interval_ns = timing.frame_interval_ns;
         driver.last_damage_ns = timing.last_damage_ns;
@@ -2646,7 +2663,15 @@ const RepaintDriver = struct {
 };
 
 fn repaintDriver(output: *Output, now_ns: i64, fullscreen: ?*Window) RepaintDriver {
-    var driver: RepaintDriver = .{ .scene_output = output.scene_output.?, .now_ns = now_ns };
+    // A fullscreen driver may pace down to 10 Hz; desktop focus keeps 30 Hz so
+    // a slow focused window cannot throttle unrelated repaints.
+    const min_hz: i64 = if (fullscreen != null) 10 else 30;
+    var driver: RepaintDriver = .{
+        .scene_output = output.scene_output.?,
+        .now_ns = now_ns,
+        .last_frame_ns = output.last_frame_ns,
+        .interval_ns = @divTrunc(@as(i64, std.time.ns_per_s), min_hz),
+    };
     if (fullscreen) |window| {
         driver.considerWindow(window);
     } else {
@@ -2713,9 +2738,15 @@ fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.
         }
 
         // A FIFO idle or another surface can request the frame before the game.
-        // Only a new content update from the pacing surface can claim the refresh.
-        const updated = driver.last_damage_ns > output.last_frame_ns;
-        c.wlr_presentation_output_set_repaint_driver(@ptrCast(wlr_output), if (updated) @ptrCast(driver.surface.?) else null);
+        // Only new content from the selected surface can claim the refresh;
+        // cadence gates pacing, not attribution.
+        const updated = driver.content_damage_ns > output.last_frame_ns;
+        c.wlr_presentation_output_set_repaint_driver(@ptrCast(wlr_output), if (updated) @ptrCast(driver.content_surface.?) else null);
+        output.repaint_content = driver.content_surface != null;
+        output.repaint_pace = driver.surface != null;
+    } else {
+        output.repaint_content = false;
+        output.repaint_pace = false;
     }
     output.cancelRepaintDelay();
 

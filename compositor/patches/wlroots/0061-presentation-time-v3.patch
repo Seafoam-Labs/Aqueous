@@ -11,10 +11,9 @@ ABI of the pinned Zig bindings. Async DRM flips do not guarantee the
 advertised refresh interval. Filter feedback for each bound version.
 
 diff --git a/backend/drm/drm.c b/backend/drm/drm.c
-index cddfc613795fa8e2cffa397cddb269f4ac494039..c4785fe96adeb4c1b4a6568dc56051cb36e3df73 100644
 --- a/backend/drm/drm.c
 +++ b/backend/drm/drm.c
-@@ -2384,7 +2384,7 @@ out:
+@@ -2384,7 +2384,7 @@
  }
  
  static int mhz_to_nsec(int mhz) {
@@ -23,7 +22,7 @@ index cddfc613795fa8e2cffa397cddb269f4ac494039..c4785fe96adeb4c1b4a6568dc56051cb
  }
  
  static void handle_page_flip(int fd, unsigned seq,
-@@ -2409,10 +2409,7 @@ static void handle_page_flip(int fd, unsigned seq,
+@@ -2409,10 +2409,7 @@
  		}
  	}
  
@@ -35,7 +34,7 @@ index cddfc613795fa8e2cffa397cddb269f4ac494039..c4785fe96adeb4c1b4a6568dc56051cb
  
  	if (page_flip->connectors_len == 0) {
  		drm_page_flip_destroy(page_flip);
-@@ -2476,6 +2473,8 @@ static void handle_page_flip(int fd, unsigned seq,
+@@ -2476,6 +2473,8 @@
  		layer->queued_release_point = 0;
  	}
  
@@ -45,10 +44,9 @@ index cddfc613795fa8e2cffa397cddb269f4ac494039..c4785fe96adeb4c1b4a6568dc56051cb
  	 * data between the GPUs, even if we were using the direct scanout
  	 * interface.
 diff --git a/include/backend/drm/drm.h b/include/backend/drm/drm.h
-index abe8e3cd602e85929453601bd1a440b10d23413f..1b8062f4719b6126f8a548fb627e8f160112e43d 100644
 --- a/include/backend/drm/drm.h
 +++ b/include/backend/drm/drm.h
-@@ -203,6 +203,18 @@ struct wlr_drm_page_flip {
+@@ -203,6 +203,18 @@
  	bool async;
  };
  
@@ -68,7 +66,6 @@ index abe8e3cd602e85929453601bd1a440b10d23413f..1b8062f4719b6126f8a548fb627e8f16
  	uint32_t crtc_id;
  	struct wlr_drm_connector *connector; // may be NULL
 diff --git a/include/types/wlr_presentation_time.h b/include/types/wlr_presentation_time.h
-index 34dc75c744725d6516f6af1a3e896dadc6a82aaa..4e368a4d2173594af50336bb4f20b69ebe0380d1 100644
 --- a/include/types/wlr_presentation_time.h
 +++ b/include/types/wlr_presentation_time.h
 @@ -3,12 +3,24 @@
@@ -97,10 +94,9 @@ index 34dc75c744725d6516f6af1a3e896dadc6a82aaa..4e368a4d2173594af50336bb4f20b69e
  	const struct wlr_output_state *state);
  void presentation_state_finish(const struct wlr_output_state *state);
 diff --git a/include/wlr/types/wlr_output.h b/include/wlr/types/wlr_output.h
-index 7de62c5ce91d10f395a1d8ce549b333b07dfa905..05aeea83746906c200ae8e97f650d005eb1f5570 100644
 --- a/include/wlr/types/wlr_output.h
 +++ b/include/wlr/types/wlr_output.h
-@@ -323,6 +323,10 @@ enum wlr_output_present_flag {
+@@ -323,6 +323,10 @@
  	WLR_OUTPUT_PRESENT_HW_COMPLETION = 0x4,
  	// The presentation of this update was done zero-copy.
  	WLR_OUTPUT_PRESENT_ZERO_COPY = 0x8,
@@ -112,7 +108,6 @@ index 7de62c5ce91d10f395a1d8ce549b333b07dfa905..05aeea83746906c200ae8e97f650d005
  
  /** Client-specific logical output projection. */
 diff --git a/include/wlr/types/wlr_presentation_time.h b/include/wlr/types/wlr_presentation_time.h
-index c635208e40384b327432286bd691abb400d7490e..a97fa055d850a02f3c3d74964be50f829294de23 100644
 --- a/include/wlr/types/wlr_presentation_time.h
 +++ b/include/wlr/types/wlr_presentation_time.h
 @@ -9,6 +9,8 @@
@@ -124,7 +119,7 @@ index c635208e40384b327432286bd691abb400d7490e..a97fa055d850a02f3c3d74964be50f82
  #include <stdbool.h>
  #include <stddef.h>
  #include <wayland-server-core.h>
-@@ -83,6 +85,8 @@ void wlr_presentation_feedback_destroy(
+@@ -83,6 +85,8 @@
  
  /**
   * Fill a wlr_presentation_event from a struct wlr_output_event_present.
@@ -134,7 +129,6 @@ index c635208e40384b327432286bd691abb400d7490e..a97fa055d850a02f3c3d74964be50f82
  void wlr_presentation_event_from_output(struct wlr_presentation_event *event,
  		const struct wlr_output_event_present *output_event);
 diff --git a/protocol/meson.build b/protocol/meson.build
-index 2dba4f00e6b8020d4369461778c5701523df3c79..16f9a6e438ebe4115245356c2918673bfd829dc5 100644
 --- a/protocol/meson.build
 +++ b/protocol/meson.build
 @@ -1,5 +1,5 @@
@@ -145,10 +139,9 @@ index 2dba4f00e6b8020d4369461778c5701523df3c79..16f9a6e438ebe4115245356c2918673b
  	default_options: ['tests=false'],
  )
 diff --git a/types/output/output.c b/types/output/output.c
-index e50c7778da34cade17b9a7505dd02728f264699a..ac66d72bc93354f57013e035a5d07abecbd8266d 100644
 --- a/types/output/output.c
 +++ b/types/output/output.c
-@@ -1056,6 +1056,7 @@ void wlr_output_update_needs_frame(struct wlr_output *output) {
+@@ -1056,6 +1056,7 @@
  		return;
  	}
  	output->needs_frame = true;
@@ -157,7 +150,6 @@ index e50c7778da34cade17b9a7505dd02728f264699a..ac66d72bc93354f57013e035a5d07abe
  }
  
 diff --git a/types/wlr_compositor.c b/types/wlr_compositor.c
-index 9ed3be3b42d5fc82d3caa0680661df5a37e4eba9..8b52133ba05551be91c45256f87a09e8af31c892 100644
 --- a/types/wlr_compositor.c
 +++ b/types/wlr_compositor.c
 @@ -16,6 +16,7 @@
@@ -168,7 +160,7 @@ index 9ed3be3b42d5fc82d3caa0680661df5a37e4eba9..8b52133ba05551be91c45256f87a09e8
  #include "types/wlr_region.h"
  #include "types/wlr_subcompositor.h"
  #include "util/array.h"
-@@ -514,7 +515,7 @@ error:
+@@ -514,7 +515,7 @@
  	wl_resource_post_no_memory(surface->resource);
  }
  
@@ -177,7 +169,7 @@ index 9ed3be3b42d5fc82d3caa0680661df5a37e4eba9..8b52133ba05551be91c45256f87a09e8
  		struct wlr_surface_state *next, struct commit_timing_immediate *frame) {
  	assert(next->cached_state_locks == 0);
  	struct surface_guard guard;
-@@ -592,6 +593,13 @@ static void surface_commit_state(struct wlr_surface *surface,
+@@ -592,6 +593,13 @@
  	surface->current.buffer = NULL;
  }
  
@@ -192,7 +184,6 @@ index 9ed3be3b42d5fc82d3caa0680661df5a37e4eba9..8b52133ba05551be91c45256f87a09e8
  static bool surface_try_immediate(struct wlr_surface *surface) {
  	struct commit_timing_immediate frame;
 diff --git a/types/wlr_presentation_time.c b/types/wlr_presentation_time.c
-index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263e981d25b 100644
 --- a/types/wlr_presentation_time.c
 +++ b/types/wlr_presentation_time.c
 @@ -9,7 +9,7 @@
@@ -204,7 +195,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  
  struct wlr_presentation_surface_state {
  	struct wlr_presentation_feedback *feedback;
-@@ -25,12 +25,21 @@ struct wlr_presentation_surface {
+@@ -25,12 +25,21 @@
  /* Keep the 0.20 layouts and the feedback sender ABI used by zig-wlroots. */
  struct presentation_feedback {
  	struct wlr_presentation_feedback base;
@@ -226,7 +217,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  	uint32_t submitted_seq;
  	bool sampled_without_state;
  	struct wl_list unbound; // presentation_sample.frame_link
-@@ -40,7 +49,7 @@ struct presentation_sample {
+@@ -40,7 +49,7 @@
  	struct presentation_feedback *feedback;
  	struct wl_list *frame;
  	struct wl_list frame_link, feedback_link;
@@ -235,7 +226,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  };
  
  /* The pinned Zig bindings allocate wlr_output_state themselves. Keep its
-@@ -56,6 +65,28 @@ struct presentation_frame_ref {
+@@ -56,6 +65,28 @@
  	struct presentation_frame *frame;
  };
  
@@ -263,8 +254,8 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
 +
  static void presentation_output_destroy(struct wlr_addon *addon) {
  	struct presentation_output *output = wl_container_of(addon, output, addon);
- 	wlr_addon_finish(addon);
-@@ -83,6 +114,19 @@ static struct presentation_output *get_presentation_output(struct wlr_output *ou
+ 	assert(wl_list_empty(&output->unbound));
+@@ -84,6 +115,19 @@
  	return p_output;
  }
  
@@ -284,7 +275,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  static void feedback_handle_resource_destroy(struct wl_resource *resource) {
  	wl_list_remove(wl_resource_get_link(resource));
  }
-@@ -105,11 +149,15 @@ static void feedback_resource_send_presented(
+@@ -106,11 +150,15 @@
  	uint32_t seq_lo = event->seq & 0xFFFFFFFF;
  	uint32_t version = wl_resource_get_version(feedback_resource);
  	uint32_t refresh = event->refresh;
@@ -301,7 +292,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  
  	wl_resource_destroy(feedback_resource);
  }
-@@ -143,6 +191,41 @@ static struct wlr_presentation_surface *get_presentation_surface(struct wlr_surf
+@@ -144,6 +192,41 @@
  	return addon ? wl_container_of(addon, p_surface, addon) : NULL;
  }
  
@@ -343,7 +334,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  static void forget_sample(struct wlr_presentation_feedback *feedback) {
  	struct presentation_feedback *f = wl_container_of(feedback, f, base);
  	if (f->sampled_state) {
-@@ -243,6 +326,10 @@ static void presentation_bind(struct wl_client *client, void *data,
+@@ -244,6 +327,10 @@
  	}
  	wl_resource_set_implementation(resource, &presentation_impl, NULL, NULL);
  
@@ -354,7 +345,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  	wp_presentation_send_clock_id(resource, CLOCK_MONOTONIC);
  }
  
-@@ -355,7 +442,9 @@ void wlr_presentation_event_from_output(struct wlr_presentation_event *event,
+@@ -356,7 +443,9 @@
  		.tv_nsec = (uint32_t)output_event->when.tv_nsec,
  		.refresh = output_event->refresh > 0 ? (uint32_t)output_event->refresh : 0,
  		.seq = (uint64_t)output_event->seq,
@@ -365,7 +356,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  	};
  }
  
-@@ -521,12 +610,13 @@ void presentation_output_prepare(struct wlr_output *output, const struct wlr_out
+@@ -522,12 +611,13 @@
  	wl_list_init(&p_output->unbound);
  }
  
@@ -380,7 +371,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  }
  
  void presentation_output_committed(struct wlr_output *output, const struct wlr_output_state *state) {
-@@ -534,6 +624,7 @@ void presentation_output_committed(struct wlr_output *output, const struct wlr_o
+@@ -535,6 +625,7 @@
  	uint32_t seq = output->commit_seq + 1;
  	struct presentation_output *p_output = get_presentation_output(output, true);
  	if (p_output) {
@@ -388,7 +379,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  		p_output->submitted_seq = seq;
  	}
  	if (!(state->committed & WLR_OUTPUT_STATE_BUFFER)) {
-@@ -547,7 +638,7 @@ void presentation_output_committed(struct wlr_output *output, const struct wlr_o
+@@ -548,7 +639,7 @@
  	struct presentation_sample *sample, *tmp;
  	wl_list_for_each_safe(sample, tmp, &ref->frame->samples, frame_link) {
  		if (sample->feedback->base.output == output) {
@@ -397,7 +388,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  		}
  	}
  }
-@@ -569,6 +660,10 @@ static void feedback_handle_output_present(struct wl_listener *listener,
+@@ -570,6 +661,10 @@
  		if (!feedback->zero_copy) {
  			event.flags &= ~WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY;
  		}
@@ -408,7 +399,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  		wlr_presentation_feedback_send_presented(feedback, &event);
  	}
  	wlr_presentation_feedback_destroy(feedback);
-@@ -597,6 +692,13 @@ void presentation_surface_sample_on_output(struct wlr_surface *surface,
+@@ -598,6 +693,13 @@
  		return;
  	}
  	struct presentation_feedback *f = wl_container_of(feedback, f, base);
@@ -422,7 +413,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  
  	if (!committed) {
  		struct wl_list *samples;
-@@ -623,6 +725,7 @@ void presentation_surface_sample_on_output(struct wlr_surface *surface,
+@@ -624,6 +726,7 @@
  			wl_list_insert(&f->samples, &sample->feedback_link);
  		}
  		sample->zero_copy = zero_copy;
@@ -430,7 +421,7 @@ index 6d17cd6bb6913fb30cdceb0203e7f2209ff3b251..6056d3badf7dafe000eb44f7b4e7e263
  	}
  	if (!feedback->output) {
  		feedback->output = output;
-@@ -634,7 +737,7 @@ void presentation_surface_sample_on_output(struct wlr_surface *surface,
+@@ -635,7 +738,7 @@
  	f->sampled_state = &p_surface->current;
  	if (committed) {
  		/* Overlay promotion is confirmed after the output commit signal. */

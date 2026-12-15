@@ -87,9 +87,16 @@ the pure mode/gate policy.
 
 With adaptive sync active, each output follows its active fullscreen window
 even when the keyboard moves to another monitor. Otherwise Aqueous considers
-the focused window. It picks the fastest visible surface updating at least
-30 times per second on a single output. For Wine this can be the game
-subsurface. After 100 ms without content updates the surface stops qualifying.
+the focused window. For Wine the pacing surface can be the game subsurface.
+
+Attribution and pacing use separate selections. `variable_rate` is reported
+for new content from the topmost visible surface on the output regardless of
+its frame rate, so a slow fullscreen game still claims the refresh it drives.
+Pacing keeps a cadence floor so a slow window cannot throttle unrelated
+repaints: a fullscreen driver qualifies down to 10 Hz, desktop focus down to
+30 Hz. A surface stops qualifying after a stall of two of its own frame
+intervals (at least 100 ms, at most 1 s), so steady low-fps drivers keep their
+estimate while idle surfaces drop out.
 
 Only fullscreen applications can delay other repaint requests until their
 next frame. A timer allows those requests to proceed after 33 ms if the game
@@ -99,9 +106,12 @@ callback or a FIFO latch without changing its content. Aqueous clears FIFO
 barriers after successful submission and reports `variable_rate` only for
 new content from the selected surface on a synchronized VRR flip.
 
-Rebuild both Aqueous and its private wlroots library with patch 0070.
-`scripts/test-fifo.py` exercises the scheduling policy with a virtual VRR
-output. Physical refresh timing requires a display with VRR support.
+Rebuild both Aqueous and its private wlroots library with patches 0060, 0061,
+0069 and 0070. Patch 0060 also makes a multi-backend commit apply and report
+each output exactly once so presentation feedback and commit-timing prediction
+see the sequence the sub-backend actually submitted. `scripts/test-fifo.py`
+exercises the scheduling policy with a virtual VRR output. Physical refresh
+timing requires a display with VRR support.
 
 ## Cursor refresh pacing (VRR)
 

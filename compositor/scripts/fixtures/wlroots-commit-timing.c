@@ -16,7 +16,9 @@
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <wlr/backend.h>
 #include <wlr/backend/headless.h>
+#include <wlr/backend/multi.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_fifo_v1.h>
@@ -469,6 +471,36 @@ static void test_prediction_locks(struct wlr_commit_timing_manager_v1 *timing,
     fake_ns += 8000000;
     assert(!wlr_commit_timing_manager_v1_prepare(timing, output));
 }
+static void test_prediction_multi(struct wlr_commit_timing_manager_v1 *timing,
+        struct wlr_output *output, struct tracked *s) {
+    struct wl_event_loop *loop = wl_display_get_event_loop(server);
+    struct wlr_backend *multi = wlr_multi_backend_create(loop);
+    assert(multi && wlr_multi_backend_add(multi, output->backend));
+    const uint64_t start = fake_ns;
+    struct wlr_output_event_present event = {
+        .output = output, .presented = true, .commit_seq = output->commit_seq,
+        .when = {start / 1000000000, start % 1000000000}, .refresh = 10000000,
+        .flags = WLR_OUTPUT_PRESENT_VSYNC | WLR_OUTPUT_PRESENT_HW_CLOCK,
+    };
+    wlr_surface_send_enter(s->surface, output);
+    wlr_commit_timing_v1_present(&event);
+    uint32_t seq = output->commit_seq;
+    struct wlr_backend_output_state batch = { .output = output };
+    wlr_output_state_init(&batch.base);
+    assert(wlr_backend_commit(multi, &batch, 1));
+    wlr_output_state_finish(&batch.base);
+    // One apply per multi commit: the sub-backend sequence is the live one.
+    assert(output->commit_seq == seq + 1);
+    event.commit_seq = output->commit_seq;
+    event.when = (struct timespec){(fake_ns + 10000000) / 1000000000, (fake_ns + 10000000) % 1000000000};
+    wlr_commit_timing_v1_present(&event);
+    timestamp(s, fake_ns + 20000000); commit(s);
+    assert(wlr_commit_timing_manager_v1_prepare(timing, output));
+    // Detach the shared headless backend before destroying multi so main can
+    // still clean up the backend and output it owns.
+    wlr_multi_backend_remove(multi, output->backend);
+    wlr_backend_destroy(multi);
+}
 int main(int argc, char **argv) {
     const char *mode = argc > 1 ? argv[1] : "queue";
     bypass = !strcmp(mode, "bypass");
@@ -509,6 +541,8 @@ int main(int argc, char **argv) {
         test_prediction_locks(timing, output, s);
     } else if (!strcmp(mode, "prediction-fallback")) {
         test_prediction_fallback(timing, output, s, tick);
+    } else if (!strcmp(mode, "prediction-multi")) {
+        test_prediction_multi(timing, output, s);
     } else if (!strncmp(mode, "hidden-", 7)) {
         test_hidden(mode, s, tick, output);
     } else if (!strcmp(mode, "fast-path") || !strcmp(mode, "fast-boundary")) {

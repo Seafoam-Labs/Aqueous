@@ -460,6 +460,35 @@ int main(void) {
 	wlr_scene_output_layer_candidate_finish(&overlay, true);
 	roundtrip();
 	assert(r->received && !r->discarded);
+
+	/* A sub-backend that reports its flip only after the outer commit returns
+	 * (DRM) must still match the submitted sequence: a multi commit applies
+	 * and reports each output exactly once. */
+	output->adaptive_sync_status = WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+	request(0, presentation_version, r);
+	wl_surface_commit(windows[0]);
+	roundtrip();
+	wlr_presentation_surface_textured_on_output(surfaces[0].surface, output);
+	uint32_t reported = output->commit_seq + 1;
+	struct wlr_backend_output_state late = { .output = output };
+	wlr_output_state_init(&late.base);
+	wlr_output_state_set_buffer(&late.base, &buffers[0]);
+	assert(wlr_backend_commit(multi, &late, 1));
+	assert(output->commit_seq == reported);
+	/* Drop the headless deferred present and emit a DRM-like late present. */
+	if (output->idle_frame) {
+		wl_event_source_remove(output->idle_frame);
+		output->idle_frame = NULL;
+	}
+	struct wlr_output_event_present late_present = {
+		.output = output, .commit_seq = output->commit_seq, .presented = true,
+		.when = { .tv_sec = 1 }, .refresh = interval,
+		.flags = drm_presentation_flags(false, output->adaptive_sync_status),
+	};
+	wlr_output_send_present(output, &late_present);
+	roundtrip();
+	check(r, interval, sync | variable);
+	wlr_output_state_finish(&late.base);
 	wlr_scene_node_destroy(&scene->tree.node);
 
 	/* Replacing or destroying an already sampled surface must leave its

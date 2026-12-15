@@ -171,7 +171,7 @@ let
       "${src}/compositor/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
       "${src}/compositor/patches/wlroots/0060-presentation-feedback.patch"
       "${src}/compositor/patches/wlroots/0061-presentation-time-v3.patch"
-      "${src}/compositor/patches/wlroots/0061-scene-color-filter.patch"
+      "${src}/compositor/patches/wlroots/0062-scene-color-filter.patch"
       "${src}/compositor/patches/wlroots/0069-commit-timing-next-refresh.patch"
       "${src}/compositor/patches/wlroots/0070-vrr-repaint-driver.patch"
     ];

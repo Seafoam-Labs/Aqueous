@@ -305,6 +305,31 @@ focus_follows_mouse = false
         assert probe()['commit_seq'] == seq + 8, 'background request forced another refresh'
         record('vrr-covered-fifo-shares-game-frames')
 
+        def paced(client, label, count, interval):
+            previous = max(e['frame'] for e in events(label) if e['event'] == 'submitted')
+            for _ in range(count):
+                client.stdin.write(b'd'); client.stdin.flush()
+                time.sleep(interval)
+            expected = list(range(previous + 1, previous + count + 1))
+            wait(lambda: len([e for e in events(label) if e['event'] == 'presented' and e['frame'] in expected]) == count,
+                 f'{label}: paced frames did not present')
+
+        # A ~20 fps fullscreen game is below the old 30 Hz floor. Attribution
+        # follows new content regardless of cadence, so it must still be selected.
+        paced(game, 'game', 6, .05)
+        assert probe()['repaint_content'], 'slow fullscreen driver was not selected for attribution'
+        record('vrr-slow-driver-attribution')
+
+        # ~12 fps: below the old floor the driver was ignored entirely. Now it
+        # engages the repaint delay, and the 33 ms fallback still releases it.
+        paced(game, 'game', 4, .08)
+        assert probe()['repaint_pace'], 'slow fullscreen driver was not selected for pacing'
+        seq = probe()['commit_seq']
+        client.stdin.write(b'd'); client.stdin.flush()
+        wait(lambda: probe()['repaint_delay'] == 'waiting', 'slow driver did not engage repaint delay')
+        wait(lambda: probe()['commit_seq'] > seq, 'fallback did not release background repaint')
+        record('vrr-slow-driver-pacing')
+
         # The game still owns its output when the keyboard moves elsewhere.
         def app_window(app_id):
             return next(w for w in ctl('windows') if w.get('app_id') == app_id)
