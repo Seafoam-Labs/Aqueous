@@ -1,0 +1,86 @@
+--- a/types/wlr_linux_dmabuf_v1.c
++++ b/types/wlr_linux_dmabuf_v1.c
+@@ -167,26 +167,29 @@
+ 	params->has_sampling_device = true;
+ }
+ 
+-/* This implementation samples on the main renderer only. A device removed
+- * from feedback must fail import normally, not disconnect the client. Compare
+- * DRM devices as well as dev_t so primary/render aliases identify the same GPU. */
+-static bool sampling_device_supported(struct wlr_linux_buffer_params_v1 *params) {
+-	if (!params->has_sampling_device) {
+-		return true;
+-	}
+-	dev_t main_device = params->linux_dmabuf->default_feedback->main_device;
+-	if (params->sampling_device == main_device) {
++/* Compare DRM devices as well as dev_t so primary/render aliases identify the
++ * same GPU. */
++static bool dmabuf_devices_equal(dev_t first, dev_t second) {
++	if (first == second) {
+ 		return true;
+ 	}
+-	drmDevice *main = NULL, *requested = NULL;
+-	bool same = drmGetDeviceFromDevId(main_device, 0, &main) == 0 &&
+-		drmGetDeviceFromDevId(params->sampling_device, 0, &requested) == 0 &&
+-		drmDevicesEqual(main, requested);
+-	drmFreeDevice(&main);
+-	drmFreeDevice(&requested);
++	drmDevice *a = NULL, *b = NULL;
++	bool same = drmGetDeviceFromDevId(first, 0, &a) == 0 &&
++		drmGetDeviceFromDevId(second, 0, &b) == 0 &&
++		drmDevicesEqual(a, b);
++	drmFreeDevice(&a);
++	drmFreeDevice(&b);
+ 	return same;
+ }
+ 
++/* This implementation samples on the main renderer only. A device removed
++ * from feedback must fail import normally, not disconnect the client. */
++static bool sampling_device_supported(struct wlr_linux_buffer_params_v1 *params) {
++	return !params->has_sampling_device ||
++		dmabuf_devices_equal(params->linux_dmabuf->default_feedback->main_device,
++			params->sampling_device);
++}
++
+ static void params_add(struct wl_client *client,
+ 		struct wl_resource *params_resource, int32_t fd,
+ 		uint32_t plane_idx, uint32_t offset, uint32_t stride,
+@@ -710,11 +713,13 @@
+ 
+ static void feedback_send(const struct wlr_linux_dmabuf_feedback_v1_compiled *feedback,
+ 		struct wl_resource *resource) {
+-	struct wl_array dev_array = {
+-		.size = sizeof(feedback->main_device),
+-		.data = (void *)&feedback->main_device,
+-	};
+-	zwp_linux_dmabuf_feedback_v1_send_main_device(resource, &dev_array);
++	if (wl_resource_get_version(resource) < 6) {
++		struct wl_array dev_array = {
++			.size = sizeof(feedback->main_device),
++			.data = (void *)&feedback->main_device,
++		};
++		zwp_linux_dmabuf_feedback_v1_send_main_device(resource, &dev_array);
++	}
+ 
+ 	zwp_linux_dmabuf_feedback_v1_send_format_table(resource,
+ 		feedback->table_fd, feedback->table_size);
+@@ -1176,6 +1181,9 @@
+ 
+ 		tranche->target_device = event->target_device;
+ 		tranche->flags = ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT;
++		if (dmabuf_devices_equal(tranche->target_device, renderer_dev)) {
++			tranche->flags |= ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SAMPLING;
++		}
+ 		if (!wlr_drm_format_set_intersect(&tranche->formats, event->formats, renderer_formats)) {
+ 			wlr_log(WLR_ERROR, "Failed to intersect renderer and scanout formats");
+ 			goto error;
+@@ -1207,6 +1215,9 @@
+ 
+ 		tranche->target_device = backend_dev;
+ 		tranche->flags = ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT;
++		if (dmabuf_devices_equal(tranche->target_device, renderer_dev)) {
++			tranche->flags |= ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SAMPLING;
++		}
+ 		if (!wlr_drm_format_set_intersect(&tranche->formats, scanout_formats, renderer_formats)) {
+ 			wlr_log(WLR_ERROR, "Failed to intersect renderer and scanout formats");
+ 			goto error;
