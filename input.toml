@@ -18,7 +18,7 @@
 # [input]
 # focus_follows_mouse = false
 # mouse_follows_focus = false
-# focus_new_windows = false
+# focus_new_windows = true
 # raise_on_focus = true
 # raise_on_focus_delay_ms = 0
 # pointer_acceleration = false

@@ -110,7 +110,7 @@ pub const Input = struct {
     focus_follows_mouse: bool = false,
     mouse_follows_focus: bool = false,
     mouse_follows_focus_set: bool = false,
-    focus_new_windows: bool = false,
+    focus_new_windows: bool = true,
     focus_new_windows_set: bool = false,
     focus_at_boundary: FocusAtBoundary = .workspace,
     focus_at_boundary_set: bool = false,
@@ -769,9 +769,9 @@ test "wm and input config validates mappings, struts, and device settings" {
     try std.testing.expectEqual(layout.LayoutId.reverse_dwindle, wm_snapshot.resolveWorkspace(null, 5).?);
 }
 
-test "new-window focus defaults to disabled" {
+test "new windows receive focus by default" {
     const snapshot: Snapshot = .{};
-    try std.testing.expect(!snapshot.input.focus_new_windows);
+    try std.testing.expect(snapshot.input.focus_new_windows);
     try std.testing.expect(!snapshot.input.focus_new_windows_set);
     try std.testing.expectEqual(scaling.BufferScalePolicy.native, snapshot.buffer_scale_policy);
 }

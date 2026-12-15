@@ -87,9 +87,7 @@ peek_key: ?LayoutStateKey = null,
 globals_applied: bool = false,
 focus_history: FocusHistory,
 pending_focus: PendingFocus,
-/// Most recently admitted toplevel waiting for the opt-in new-window focus
-/// policy. A single handle is sufficient: coalesced admissions focus the
-/// newest window, matching the compositor's creation-event order.
+/// Only the newest window in a batch is considered for automatic focus.
 pending_new_focus: layout_types.Handle = 0,
 window_states: StateStore,
 output_service: OutputService,
@@ -540,11 +538,18 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
                 aqueous.api.hideTransferredWindow(window.handle, output, usable_area);
                 continue;
             }
+            // Keep admission focus pending until the dialog has a visible
+            // placement. Otherwise focus recovery immediately undoes it.
+            const waiting_for_size = !effect.fullscreen and state.kind() == .floating and
+                transient.waitingForNaturalSize(state, window.parent) and
+                (window.preferred_width <= 0 or window.preferred_height <= 0);
             if (pending_new_focus != 0 and window.handle == pending_new_focus) {
                 pending_new_focus_seen = true;
-                if (!admissionFocusEligible(window.accepts_focus and state.focus_allowed, state.kind(), effect.workspace_visible)) {
+                if (!admissionFocusEligible(window.accepts_focus and state.focus_allowed, state.kind(), effect.workspace_visible) or
+                    interruptsFullscreen(window.handle))
+                {
                     aqueous.pending_new_focus = 0;
-                } else if (!non_window_keyboard_focus) {
+                } else if (!non_window_keyboard_focus and !waiting_for_size) {
                     if (cycle_focus != window.handle) aqueous.requestFocus(window.handle);
                     cycle_focus = window.handle;
                     cycle_selected_output_id = output.id;
@@ -601,9 +606,7 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
                 // placement while its initial 0x0 configure asks the client for
                 // a natural size. Otherwise the generic floating fallback would
                 // become the client's apparent natural size.
-                if (transient.waitingForNaturalSize(state, window.parent) and
-                    (window.preferred_width <= 0 or window.preferred_height <= 0))
-                {
+                if (waiting_for_size) {
                     // Keep the window in the compositor's requested list even
                     // though it has no visible placement yet. manageFinish()
                     // only configures windows in this list, so omitting it
@@ -3815,6 +3818,22 @@ fn notify(aqueous: *Aqueous, summary: []const u8, body: ?[]const u8, is_error: b
 
 fn focusCandidateValid(windows: []const layout_types.Window, handle: layout_types.Handle) bool {
     return containsWindow(windows, handle);
+}
+
+// Only automatic focus on admission is subject to this check. Explicit
+// activation can still bring another window in front of the game.
+fn interruptsFullscreen(handle: layout_types.Handle) bool {
+    const ref: Window.Ref = @bitCast(handle);
+    const candidate = ref.get() orelse return false;
+    const workspace = candidate.workspace orelse return false;
+    var seats = server.input_manager.seats.iterator(.forward);
+    while (seats.next()) |seat| {
+        if (seat.focused != .window or seat.focused.window.workspace != workspace) continue;
+        const owner = seat.focused.window.fullscreenOwner() orelse continue;
+        if (owner.policy_state.isVisible() and !owner.rendering_requested.hidden and
+            candidate.fullscreenOwner() != owner) return true;
+    }
+    return false;
 }
 
 fn admissionFocusEligible(accepts_focus: bool, kind: StateStore.Kind, workspace_visible: bool) bool {
