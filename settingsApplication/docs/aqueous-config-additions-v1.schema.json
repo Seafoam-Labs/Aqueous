@@ -1297,6 +1297,42 @@
             "unsupported",
             "commit_failed"
           ]
+        },
+        "tearing": {
+          "enum": [
+            "never",
+            "always",
+            "fullscreen",
+            "fullscreen_single",
+            "requested"
+          ]
+        },
+        "effective_tearing": {
+          "type": "boolean"
+        },
+        "tearing_active": {
+          "type": "boolean"
+        },
+        "modeset_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "live_refresh_mhz": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "refresh_age_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "refresh_source": {
+          "enum": [
+            "mode",
+            "present_refresh",
+            "present_delta"
+          ]
         }
       },
       "required": [
@@ -1400,6 +1436,22 @@
         },
         "fullscreen_only_adaptive_sync": {
           "type": "boolean"
+        },
+        "tearing": {
+          "enum": [
+            "never",
+            "always",
+            "fullscreen",
+            "fullscreen_single",
+            "requested"
+          ]
+        },
+        "vrr_cursor_hz": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
         }
       },
       "required": [
