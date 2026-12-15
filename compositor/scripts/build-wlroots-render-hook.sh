@@ -72,6 +72,7 @@ patch_files=(
     "$here/patches/wlroots/0060-presentation-feedback.patch"
     "$here/patches/wlroots/0061-presentation-time-v3.patch"
     "$here/patches/wlroots/0061-scene-color-filter.patch"
+    "$here/patches/wlroots/0069-commit-timing-next-refresh.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
@@ -242,6 +243,8 @@ for symbol in \
     wlr_fifo_manager_v1_create \
     wlr_commit_timing_manager_v1_create \
     wlr_commit_timing_manager_v1_get_global \
+    wlr_commit_timing_v1_present \
+    wlr_commit_timing_manager_v1_prepare \
     wlr_xdg_toplevel_drag_manager_v1_create \
     wlr_xdg_toplevel_drag_v1_try_from_data_source \
     wlr_xdg_wm_dialog_v1_create \

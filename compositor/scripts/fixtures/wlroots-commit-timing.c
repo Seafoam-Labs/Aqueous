@@ -370,6 +370,105 @@ static void test_hidden(const char *mode, struct tracked *s, struct tracked *tic
     }
     wp_fifo_v1_destroy(f);
 }
+static void test_prediction(struct wlr_commit_timing_manager_v1 *timing,
+        struct wlr_output *output, struct tracked *s, struct tracked *tick) {
+    // At 143.999 Hz the first target crosses a whole second.
+    fake_ns += 998000000;
+    const uint64_t start = fake_ns, period = 6944492;
+    struct wlr_output_event_present event = {
+        .output = output, .presented = true, .commit_seq = output->commit_seq,
+        .when = {start / 1000000000, start % 1000000000}, .refresh = period,
+        .flags = WLR_OUTPUT_PRESENT_VSYNC | WLR_OUTPUT_PRESENT_HW_CLOCK | WLR_OUTPUT_PRESENT_FIXED_RATE,
+    };
+    wlr_surface_send_enter(s->surface, output);
+    wlr_commit_timing_v1_present(&event);
+    assert(!wlr_commit_timing_manager_v1_prepare(timing, output));
+
+    // NVIDIA submits a timed buffer followed by a separate FIFO wait.
+    struct wp_fifo_v1 *f = wp_fifo_manager_v1_get_fifo(fifo, s->proxy);
+    timestamp(s, start + period - 500000);
+    wp_fifo_v1_wait_barrier(f); wp_fifo_v1_set_barrier(f); commit(s);
+    wp_fifo_v1_wait_barrier(f); commit(s);
+    assert(s->count == 1 && wlr_commit_timing_manager_v1_prepare(timing, output));
+    latch(output); assert(s->count == 2);
+    wp_fifo_v1_destroy(f);
+
+    // Keep an exact target queued until the preceding flip is reported.
+    timestamp(s, start + 2 * period); commit(s);
+    timestamp(s, start + 2 * period + 1); commit(s);
+    assert(s->count == 2 && !wlr_commit_timing_manager_v1_prepare(timing, output));
+    fake_ns = start + period;
+    event.when = (struct timespec){fake_ns / 1000000000, fake_ns % 1000000000};
+    event.commit_seq = output->commit_seq;
+    event.flags = WLR_OUTPUT_PRESENT_VSYNC | WLR_OUTPUT_PRESENT_HW_CLOCK | WLR_OUTPUT_PRESENT_VARIABLE_RATE;
+    wlr_commit_timing_v1_present(&event);
+    assert(wlr_commit_timing_manager_v1_prepare(timing, output));
+    assert(s->count == 3);
+    advance(tick, start + 2 * period + 1); assert(s->count == 4);
+}
+
+static void test_prediction_fallback(struct wlr_commit_timing_manager_v1 *timing,
+        struct wlr_output *output, struct tracked *s, struct tracked *tick) {
+    const uint64_t start = fake_ns;
+    struct wlr_output_event_present event = {
+        .output = output, .presented = true, .commit_seq = output->commit_seq,
+        .when = {start / 1000000000, 0}, .refresh = 10000000,
+        .flags = WLR_OUTPUT_PRESENT_VSYNC | WLR_OUTPUT_PRESENT_HW_CLOCK,
+    };
+    wlr_surface_send_enter(s->surface, output);
+    wlr_commit_timing_v1_present(&event);
+    output->commit_seq++;
+    timestamp(s, start + 9000000); commit(s);
+    assert(s->count == 0); // A later output commit invalidates the prediction.
+    event.commit_seq = output->commit_seq;
+    event.presented = false;
+    wlr_commit_timing_v1_present(&event);
+    assert(!wlr_commit_timing_manager_v1_prepare(timing, output) && !s->count);
+    event.presented = true;
+    event.flags = WLR_OUTPUT_PRESENT_HW_CLOCK;
+    wlr_commit_timing_v1_present(&event);
+    assert(!wlr_commit_timing_manager_v1_prepare(timing, output) && !s->count);
+    event.flags |= WLR_OUTPUT_PRESENT_VSYNC;
+    event.refresh = 0;
+    wlr_commit_timing_v1_present(&event);
+    assert(!wlr_commit_timing_manager_v1_prepare(timing, output) && !s->count);
+
+    struct wlr_output *other = wlr_headless_add_output(output->backend, 100, 100);
+    assert(other); other->enabled = true;
+    wlr_surface_send_enter(s->surface, other);
+    event.refresh = 10000000;
+    wlr_commit_timing_v1_present(&event);
+    assert(!wlr_commit_timing_manager_v1_prepare(timing, output) && !s->count);
+    wlr_output_destroy(other);
+    wlr_surface_send_leave(s->surface, output);
+    advance(tick, start + 8999999); assert(!s->count);
+    advance(tick, start + 9000000); assert(s->count == 1);
+}
+static void test_prediction_locks(struct wlr_commit_timing_manager_v1 *timing,
+        struct wlr_output *output, struct tracked *parent) {
+    struct tracked *child = create_surface();
+    test_subsurface(child->proxy, parent->proxy);
+    wlr_surface_send_enter(parent->surface, output);
+    wlr_surface_send_enter(child->surface, output);
+    struct wlr_output_event_present event = {
+        .output = output, .presented = true, .commit_seq = output->commit_seq,
+        .when = {fake_ns / 1000000000, 0}, .refresh = 10000000,
+        .flags = WLR_OUTPUT_PRESENT_VSYNC | WLR_OUTPUT_PRESENT_HW_CLOCK,
+    };
+    wlr_commit_timing_v1_present(&event);
+    uint32_t lock = wlr_surface_lock_pending(child->surface);
+    timestamp(child, fake_ns + 8000000); commit(child);
+    timestamp(parent, fake_ns + 8000000); commit(parent);
+    // A blocked transaction must not constrain an unrelated output flip.
+    assert(!wlr_commit_timing_manager_v1_prepare(timing, output));
+    assert(!parent->count && !child->count);
+    wlr_surface_unlock_cached(child->surface, lock);
+    assert(sync_client());
+    assert(parent->count == 1 && child->count == 1);
+    assert(wlr_commit_timing_manager_v1_prepare(timing, output));
+    fake_ns += 8000000;
+    assert(!wlr_commit_timing_manager_v1_prepare(timing, output));
+}
 int main(int argc, char **argv) {
     const char *mode = argc > 1 ? argv[1] : "queue";
     bypass = !strcmp(mode, "bypass");
@@ -378,7 +477,8 @@ int main(int argc, char **argv) {
     server = wl_display_create(); assert(server);
     struct wlr_compositor *wc = wlr_compositor_create(server, 6, NULL); assert(wc);
     assert(wlr_subcompositor_create(server));
-    assert(wlr_commit_timing_manager_v1_create(server));
+    struct wlr_commit_timing_manager_v1 *timing = wlr_commit_timing_manager_v1_create(server);
+    assert(timing);
     capture_fifo_timer = true;
     if (!strcmp(mode, "hidden-allocation-failure")) {
         fail_timer_alloc = true;
@@ -403,7 +503,13 @@ int main(int argc, char **argv) {
     uint32_t expected_error = 0;
     struct wp_commit_timer_v1 *duplicate = NULL;
     const struct wl_interface *expected_interface = &wp_commit_timer_v1_interface;
-    if (!strncmp(mode, "hidden-", 7)) {
+    if (!strcmp(mode, "prediction")) {
+        test_prediction(timing, output, s, tick);
+    } else if (!strcmp(mode, "prediction-locks")) {
+        test_prediction_locks(timing, output, s);
+    } else if (!strcmp(mode, "prediction-fallback")) {
+        test_prediction_fallback(timing, output, s, tick);
+    } else if (!strncmp(mode, "hidden-", 7)) {
         test_hidden(mode, s, tick, output);
     } else if (!strcmp(mode, "fast-path") || !strcmp(mode, "fast-boundary")) {
         unsigned children = !strcmp(mode, "fast-path") ? 8 : 33;

@@ -2601,8 +2601,10 @@ fn hasActiveCursorShake(output: *Output) bool {
 }
 
 fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.Outcome {
+    const wlr_output = output.wlr_output.?;
+    const timed = output.current.mirror_of.empty() and server.commit_timing.prepare(wlr_output);
     output.syncWindowVisualState();
-    const fifo_pending = output.current.mirror_of.empty() and server.fifo.pending(output.wlr_output.?);
+    const fifo_pending = output.current.mirror_of.empty() and server.fifo.pending(wlr_output);
     if (output.current.mirror_of.empty() and !force and !fifo_pending and !output.scene_output.?.needsFrame()) return .skipped;
 
     // Cursor-only VRR pacing (jay `vrr.cursor-hz`): when VRR is engaged and the
@@ -2610,7 +2612,7 @@ fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.
     // scene content damage), defer the commit to the configured rate measured
     // from the last present. Content frames fall through and latch the cursor,
     // so the cursor still updates faster when the application drives frames.
-    if (output.current.mirror_of.empty() and !force and !recovering and !fifo_pending and
+    if (output.current.mirror_of.empty() and !force and !recovering and !fifo_pending and !timed and
         !output.hasActiveAnimations() and !output.hasActiveCursorShake() and
         output.sceneContentDamageEmpty())
     {
@@ -2625,7 +2627,6 @@ fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.
         }
     }
 
-    const wlr_output = output.wlr_output.?;
     if (output.current.mirror_of.empty()) server.fifo.prepare(wlr_output);
     if (recovering) {
         output.scene_output.?.damage_ring.addWhole();
@@ -2654,9 +2655,10 @@ fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.
     }
     output.retry.resetSceneBuildStreak();
 
-    // FIFO barriers use a non-tearing latch. The client's tearing preference
-    // remains a hint and resumes once its FIFO-constrained update has latched.
-    if (!recovering and !fifo_pending and output.current.mirror_of.empty() and output.rendering_current.tearing) {
+    // Tearing can bypass a FIFO latch or present a timed update too early.
+    if (!recovering and !fifo_pending and !timed and
+        output.current.mirror_of.empty() and output.rendering_current.tearing)
+    {
         state.tearing_page_flip = true;
         // TODO don't try this every frame if it consistently fails. Stop trying if it fails
         // for 10 frames in a row or something.
@@ -3133,6 +3135,7 @@ fn handlePresent(
 }
 
 fn processPresent(output: *Output, event: *const wlr.Output.event.Present) void {
+    @import("CommitTimingManager.zig").present(event);
     @import("DisplayPreview.zig").presented(output.display_instance, event.commit_seq, event.presented);
     if (!output.current.mirror_of.empty() and event.commit_seq != output.mirror.commit_seq) return;
     output.finishRenderMetric();

@@ -350,11 +350,12 @@ See the [implementation and validation record](../docs/pointer-warp-v1-implement
 for request policy and remaining hardware qualification.
 
 commit-timing-v1 is available in both builds and all policy modes, including for
-sandboxed clients. Rebuild the pinned wlroots dependency with patch 0023 before
-building Aqueous. With `-Doutput-retry-testing=true`, run
+sandboxed clients. Rebuild the pinned wlroots dependency with patches 0023 and
+0069 before building Aqueous. With `-Doutput-retry-testing=true`, run
 `python3 scripts/test-commit-timing.py --renderer vulkan` (or `--renderer pixman`
-for the diagnostic build). The scheduler conservatively holds commits until
-their earliest presentation timestamp; predictive scheduling is deferred.
+for the diagnostic build). A visible surface on one output can use the next
+synchronized refresh when the hardware reports its timing. Aqueous prevents
+tearing until the target time. Other commits retain the monotonic timer.
 See the [performance and validation record](../docs/commit-timing-v1-performance-results.md)
 for the immediate transaction path, bounded snapshot reuse, scheduling changes,
 queue/subsurface and explicit-sync checks, and remaining performance/DRM gaps.

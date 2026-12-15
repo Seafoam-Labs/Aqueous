@@ -6,6 +6,7 @@
 const CommitTimingManager = @This();
 const wl = @import("wayland").server.wl;
 const c = @import("c");
+const wlr = @import("wlroots");
 
 manager: *c.struct_wlr_commit_timing_manager_v1,
 
@@ -15,4 +16,12 @@ pub fn init(display: *wl.Server) !CommitTimingManager {
 
 pub fn global(timing: CommitTimingManager) *wl.Global {
     return @ptrCast(c.wlr_commit_timing_manager_v1_get_global(timing.manager));
+}
+
+pub fn present(event: *const wlr.Output.event.Present) void {
+    c.wlr_commit_timing_v1_present(@ptrCast(event));
+}
+
+pub fn prepare(timing: CommitTimingManager, output: *wlr.Output) bool {
+    return c.wlr_commit_timing_manager_v1_prepare(timing.manager, @ptrCast(output));
 }

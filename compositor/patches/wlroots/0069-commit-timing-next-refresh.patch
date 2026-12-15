@@ -1,0 +1,198 @@
+diff --git a/include/wlr/types/wlr_commit_timing_v1.h b/include/wlr/types/wlr_commit_timing_v1.h
+index 263d408949302382fcf361803bcdad5105913edb..f10ccb36aa8e2fd13caf2bb49f41382ddd12e0d5 100644
+--- a/include/wlr/types/wlr_commit_timing_v1.h
++++ b/include/wlr/types/wlr_commit_timing_v1.h
+@@ -3,11 +3,20 @@
+ #ifndef WLR_USE_UNSTABLE
+ #error "Add -DWLR_USE_UNSTABLE to enable unstable wlroots features"
+ #endif
++#include <stdbool.h>
+ #include <wayland-server-core.h>
++struct wlr_output;
++struct wlr_output_event_present;
+ #define WLR_AQUEOUS_COMMIT_TIMING_VERSION 1
+ struct wlr_commit_timing_manager_v1;
+ /* Uses CLOCK_MONOTONIC, as advertised by the pinned presentation-time manager.
+  * Surface state is applied from the event loop, before any scene construction. */
+ struct wlr_commit_timing_manager_v1 *wlr_commit_timing_manager_v1_create(struct wl_display *display);
+ struct wl_global *wlr_commit_timing_manager_v1_get_global(struct wlr_commit_timing_manager_v1 *manager);
++/* Record the hardware refresh prediction for the next synchronized frame. */
++void wlr_commit_timing_v1_present(const struct wlr_output_event_present *event);
++/* Apply eligible cached commits before sampling the scene. A true return
++ * value requires a synchronized flip, even if a client requested tearing. */
++bool wlr_commit_timing_manager_v1_prepare(struct wlr_commit_timing_manager_v1 *manager,
++	struct wlr_output *output);
+ #endif
+diff --git a/types/wlr_commit_timing_v1.c b/types/wlr_commit_timing_v1.c
+index 28a9693ce127091faf910d8a6a32f6c4b3df1cfd..271f6186f3c0f34e22bf6146a1c98d4f611f8473 100644
+--- a/types/wlr_commit_timing_v1.c
++++ b/types/wlr_commit_timing_v1.c
+@@ -5,6 +5,7 @@
+ #include <stdlib.h>
+ #include <time.h>
+ #include <wlr/types/wlr_compositor.h>
++#include <wlr/types/wlr_output.h>
+ #include <wlr/types/wlr_subcompositor.h>
+ #include <wlr/types/wlr_commit_timing_v1.h>
+ #include "types/wlr_commit_timing_v1.h"
+@@ -176,9 +177,10 @@ static void state_move(void *dst_data, void *src_data) {
+ 	wl_list_init(&src->children);
+ 	src->has_timestamp = false;
+ }
++static void state_commit(struct wlr_surface_synced *synced);
+ static const struct wlr_surface_synced_impl synced_impl = {
+ 	.state_size = sizeof(struct timing_state), .init_state = state_init,
+-	.finish_state = state_finish, .move_state = state_move,
++	.finish_state = state_finish, .move_state = state_move, .commit = state_commit,
+ };
+ static struct timing_surface *ensure_surface(struct wlr_surface *surface,
+ 		struct wlr_commit_timing_manager_v1 *manager) {
+@@ -253,6 +255,73 @@ bool commit_timing_capture(struct wlr_surface *surface) {
+ 	}
+ 	return true;
+ }
++
++
++struct timing_output {
++	struct wlr_addon addon;
++	uint32_t commit_seq;
++	struct timespec next, sync_until;
++};
++
++static void destroy_output(struct wlr_addon *addon) {
++	struct timing_output *clock = wl_container_of(addon, clock, addon);
++	wlr_addon_finish(addon);
++	free(clock);
++}
++
++static const struct wlr_addon_interface output_impl = {
++	.name = "commit timing output", .destroy = destroy_output,
++};
++
++static struct timing_output *get_output(struct wlr_output *output) {
++	struct wlr_addon *addon = wlr_addon_find(&output->addons, NULL, &output_impl);
++	if (!addon) return NULL;
++	struct timing_output *clock = wl_container_of(addon, clock, addon);
++	return clock;
++}
++
++void wlr_commit_timing_v1_present(const struct wlr_output_event_present *event) {
++	struct wlr_output *output = event->output;
++	if (event->commit_seq != output->commit_seq) return;
++	struct timing_output *clock = get_output(output);
++	uint32_t required = WLR_OUTPUT_PRESENT_VSYNC | WLR_OUTPUT_PRESENT_HW_CLOCK;
++	if (!event->presented || (event->flags & required) != required || event->refresh <= 0) {
++		if (clock) {
++			clock->next = (struct timespec){0};
++			clock->sync_until = (struct timespec){0};
++		}
++		return;
++	}
++	if (!clock) {
++		clock = calloc(1, sizeof(*clock));
++		if (!clock) return;
++		wlr_addon_init(&clock->addon, &output->addons, NULL, &output_impl);
++	}
++	/* Under VRR this is the earliest next refresh. Never extrapolate past it. */
++	clock->commit_seq = event->commit_seq;
++	clock->sync_until = (struct timespec){0};
++	clock->next = event->when;
++	clock->next.tv_nsec += event->refresh;
++	clock->next.tv_sec += clock->next.tv_nsec / 1000000000;
++	clock->next.tv_nsec %= 1000000000;
++}
++
++static struct timing_output *surface_clock(struct wlr_surface *surface) {
++	struct wl_list *outputs = &surface->current_outputs;
++	/* Another output may present the same content sooner. */
++	if (wl_list_empty(outputs) || outputs->next != outputs->prev) return NULL;
++	struct wlr_surface_output *entered = wl_container_of(outputs->next, entered, link);
++	if (entered->suspended || !entered->output->enabled) return NULL;
++	struct timing_output *clock = get_output(entered->output);
++	if (!clock || clock->commit_seq != entered->output->commit_seq) return NULL;
++	return clock;
++}
++
++static bool reached(uint64_t sec, uint32_t nsec, const struct timespec *when) {
++	return sec < (uint64_t)when->tv_sec ||
++		(sec == (uint64_t)when->tv_sec && nsec <= (uint32_t)when->tv_nsec);
++}
++
+ struct readiness { bool have_now; struct timespec now; };
+ static bool timestamp_ready(const struct timing_state *state, struct readiness *check) {
+ 	if (!state->has_timestamp) return true;
+@@ -261,15 +330,35 @@ static bool timestamp_ready(const struct timing_state *state, struct readiness *
+ 		if (clock_gettime(CLOCK_MONOTONIC, &check->now) < 0) abort();
+ 		check->have_now = true;
+ 	}
+-	const struct timespec *now = &check->now;
+-	return !state->has_timestamp || state->seconds < (uint64_t)now->tv_sec ||
+-		(state->seconds == (uint64_t)now->tv_sec && state->nanoseconds <= (uint32_t)now->tv_nsec);
++	return reached(state->seconds, state->nanoseconds, &check->now);
++}
++
++static bool ready_for_presentation(struct timing_surface *timing,
++		const struct timing_state *state, struct readiness *check) {
++	if (timestamp_ready(state, check)) return true;
++	struct timing_output *clock = surface_clock(timing->synced.surface);
++	return clock && reached(state->seconds, state->nanoseconds, &clock->next);
++}
++
++/* Only an applied update can constrain the flip. A ready timestamp alone
++ * says nothing about FIFO barriers, acquire fences or synchronized children. */
++static void state_commit(struct wlr_surface_synced *synced) {
++	struct timing_surface *timing = wl_container_of(synced, timing, synced);
++	const struct timing_state *state = &timing->current;
++	if (!state->has_timestamp) return;
++	struct timing_output *clock = surface_clock(synced->surface);
++	if (clock && !reached(state->seconds, state->nanoseconds, &clock->sync_until)) {
++		clock->sync_until = (struct timespec){
++			.tv_sec = state->seconds, .tv_nsec = state->nanoseconds,
++		};
++	}
+ }
++
+ static bool state_ready(struct timing_surface *timing, struct wlr_surface_state *state,
+ 		struct readiness *check) {
+ 	COUNT(7);
+ 	struct timing_state *next = wlr_surface_synced_get_state(&timing->synced, state);
+-	if (!timestamp_ready(next, check)) return false;
++	if (!ready_for_presentation(timing, next, check)) return false;
+ 	struct dependency *dep;
+ 	wl_list_for_each(dep, &next->children, link) {
+ 		if (!dep->child) continue;
+@@ -303,7 +392,7 @@ bool commit_timing_prepare_immediate(struct wlr_surface *surface,
+ 	struct readiness check = {0};
+ 	struct timing_surface *timing = get_surface(surface);
+ 	if (timing && (!wl_list_empty(&timing->pending.children) ||
+-			!timestamp_ready(&timing->pending, &check))) return false;
++			!ready_for_presentation(timing, &timing->pending, &check))) return false;
+ 	struct wlr_subsurface *subs[COMMIT_TIMING_IMMEDIATE_CAP];
+ 	unsigned count = 0;
+ 	struct wl_list *lists[] = { &surface->pending.subsurfaces_below, &surface->pending.subsurfaces_above };
+@@ -459,6 +548,25 @@ static void dispatch(void *data) {
+ 	rearm(manager);
+ 	if (manager->again) schedule(manager);
+ }
++
++bool wlr_commit_timing_manager_v1_prepare(struct wlr_commit_timing_manager_v1 *manager,
++		struct wlr_output *output) {
++	struct timing_output *clock = get_output(output);
++	if (!clock || clock->commit_seq != output->commit_seq) return false;
++
++	/* Recheck queued states before the scene is sampled, even if another
++	 * surface already scheduled this frame. Keep the timer for idle outputs. */
++	if (!manager->dispatching && (manager->idle || (manager->timer_armed &&
++			reached(manager->timer_seconds, manager->timer_nanoseconds, &clock->next)))) {
++		if (manager->idle) wl_event_source_remove(manager->idle);
++		dispatch(manager);
++	}
++	if (!clock->sync_until.tv_sec && !clock->sync_until.tv_nsec) return false;
++	struct timespec now;
++	if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) abort();
++	return !reached(clock->sync_until.tv_sec, clock->sync_until.tv_nsec, &now);
++}
++
+ static int timer_expired(void *data) {
+ 	struct wlr_commit_timing_manager_v1 *manager = data;
+ 	manager->timer_armed = false;
