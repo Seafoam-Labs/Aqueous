@@ -228,10 +228,13 @@ pub fn build(b: *Build) !void {
     // Keep the upstream package pinned; generate adapters in the build cache.
     const wlroots_sources = b.addWriteFiles();
     const wlroots_source_dir = wlroots_sources.addCopyDirectory(wlroots_dep.path("src"), "wlroots", .{
-        .exclude_extensions = &.{ "config.zig", "version.zig" },
+        .exclude_extensions = &.{ "config.zig", "version.zig", "output.zig" },
     });
     _ = wlroots_sources.add("wlroots/config.zig", @embedFile("build/wlroots-config.zig"));
     _ = wlroots_sources.add("wlroots/version.zig", @embedFile("build/wlroots-version.zig"));
+    // Keep the output-state binding in sync with the patched C struct
+    // (wait_timeline_client_acquire); the ABI guard in Output.zig enforces it.
+    _ = wlroots_sources.add("wlroots/types/output.zig", @embedFile("build/wlroots-output.zig"));
     const wlroots = b.createModule(.{
         .root_source_file = wlroots_source_dir.path(b, "wlroots.zig"),
         .target = target,
