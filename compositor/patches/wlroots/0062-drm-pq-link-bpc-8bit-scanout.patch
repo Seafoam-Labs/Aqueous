@@ -1,0 +1,37 @@
+drm: pick a 10-bit PQ link for 8-bit SDR direct scanout
+
+drm_atomic_pick_max_bpc derived the connector link depth purely from the
+scanned-out buffer format, so an 8-bit XRGB8888 buffer picked 8 bpc. A PQ
+(HDR) output needs a 10-bit link; the 8 bpc choice fails the PQ atomic test
+and the frame falls back to composition. That blocked gamma22->PQ direct
+scanout of unmanaged 8-bit SDR buffers (games, fullscreen SDR apps without
+color management) on HDR outputs, while managed 10-bit buffers scanned out
+fine.
+
+The plane color pipeline already carries the gamma22->PQ conversion on the
+8-bit buffer's pixels and the display hardware upscales to the link depth,
+so the link bpc must follow the output encoding, not the buffer format. For
+a committed PQ image description, raise the target to at least 10 bpc
+before clamping to the connector bounds. 10-bit and FP16 buffers are
+unaffected (already >= 10); SDR (non-PQ) outputs keep the format-derived bpc.
+
+--- a/backend/drm/atomic.c
++++ b/backend/drm/atomic.c
+@@ -285,6 +285,17 @@
+ 	}
+ 
+ 	uint64_t target_bpc = max_bpc_for_format(format);
++	/* A PQ (HDR) output needs a 10-bit link even when the scanned-out buffer
++	 * is 8-bit: the plane color pipeline carries the gamma22->PQ conversion
++	 * and the display hardware upscales to the link depth. Deriving bpc only
++	 * from the buffer format forces 8 bpc and fails the PQ atomic test,
++	 * blocking direct scanout of unmanaged 8-bit SDR buffers on HDR. */
++	if (conn->output.image_description != NULL &&
++			conn->output.image_description->transfer_function ==
++				WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ &&
++			target_bpc < 10) {
++		target_bpc = 10;
++	}
+ 	if (target_bpc < conn->max_bpc_bounds[0]) {
+ 		target_bpc = conn->max_bpc_bounds[0];
+ 	}
