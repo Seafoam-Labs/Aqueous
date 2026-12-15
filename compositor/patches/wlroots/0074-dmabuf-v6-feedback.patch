@@ -1,6 +1,6 @@
 --- a/types/wlr_linux_dmabuf_v1.c
 +++ b/types/wlr_linux_dmabuf_v1.c
-@@ -167,26 +167,27 @@
+@@ -167,26 +167,29 @@
  	params->has_sampling_device = true;
  }
  
@@ -13,6 +13,8 @@
 -	}
 -	dev_t main_device = params->linux_dmabuf->default_feedback->main_device;
 -	if (params->sampling_device == main_device) {
++/* Compare DRM devices as well as dev_t so primary/render aliases identify the
++ * same GPU. */
 +static bool dmabuf_devices_equal(dev_t first, dev_t second) {
 +	if (first == second) {
  		return true;
@@ -43,7 +45,7 @@
  static void params_add(struct wl_client *client,
  		struct wl_resource *params_resource, int32_t fd,
  		uint32_t plane_idx, uint32_t offset, uint32_t stride,
-@@ -710,11 +711,13 @@
+@@ -710,11 +713,13 @@
  
  static void feedback_send(const struct wlr_linux_dmabuf_feedback_v1_compiled *feedback,
  		struct wl_resource *resource) {
@@ -62,7 +64,7 @@
  
  	zwp_linux_dmabuf_feedback_v1_send_format_table(resource,
  		feedback->table_fd, feedback->table_size);
-@@ -1176,6 +1179,9 @@
+@@ -1176,6 +1181,9 @@
  
  		tranche->target_device = event->target_device;
  		tranche->flags = ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT;
@@ -72,7 +74,7 @@
  		if (!wlr_drm_format_set_intersect(&tranche->formats, event->formats, renderer_formats)) {
  			wlr_log(WLR_ERROR, "Failed to intersect renderer and scanout formats");
  			goto error;
-@@ -1207,6 +1213,9 @@
+@@ -1207,6 +1215,9 @@
  
  		tranche->target_device = backend_dev;
  		tranche->flags = ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT;
