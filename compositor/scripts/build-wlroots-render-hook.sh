@@ -2,12 +2,11 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
-version=0.20.2
-archive_sha256=972c7ac44b17828f4702bfae7cd8347346a3fb5b2c1076cfa2c3fcedac5ec343
+version=0.20.3
+archive_sha256=5824878b5fde4092656406ff9aa95057329ad4ab62b8e3b346e7afbe6137379f
 archive_url="https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/$version/wlroots-$version.tar.gz"
 patch_files=(
     "$here/patches/wlroots/0001-aqueous-vulkan-render-hook.patch"
-    "$here/patches/wlroots/0002-fix-hdr-min-luminance.patch"
     "$here/patches/wlroots/0003-color-management-v1-srgb-compat.patch"
     "$here/patches/wlroots/0004-scene-sdr-white-level.patch"
     "$here/patches/wlroots/0005-drm-expose-edid-hdr-static-metadata.patch"
@@ -17,13 +16,11 @@ patch_files=(
     "$here/patches/wlroots/0009-surface-preferred-scale-override.patch"
     "$here/patches/wlroots/0010-output-layer-sync-and-test.patch"
     "$here/patches/wlroots/0011-scene-output-layer-promotion.patch"
-    "$here/patches/wlroots/0012-syncobj-release-on-buffer-detach.patch"
     "$here/patches/wlroots/0013-fifo-v1.patch"
     "$here/patches/wlroots/0014-screencopy-10bit-sdr-shm.patch"
     "$here/patches/wlroots/0015-ext-capture-formats-and-color.patch"
     "$here/patches/wlroots/0016-toplevel-icon-lifetime.patch"
     "$here/patches/wlroots/0017-xdg-toplevel-drag-v1.patch"
-    "$here/patches/wlroots/0018-pointer-constraint-initial-region.patch"
     "$here/patches/wlroots/0019-overlay-backend-recovery.patch"
     # 0020a must precede 0020b: submit-dependencies is authored against the
     # stage-wait restructuring that sync-failure-handling introduces (it removes
@@ -153,7 +150,7 @@ grep -Fq 'struct wlr_drm_syncobj_timeline *signal_timeline;' \
 grep -Fq 'bool must_scan_out;' "$output_layer_header" ||
     die "patched wlroots output layers cannot require a hardware assignment"
 liftoff_source="$source_dir/backend/drm/libliftoff.c"
-grep -Fq 'connector_update_layers_acceptance(&state->connectors[i])' \
+grep -Fq 'connector_update_layers_acceptance(&state->connectors[i], test_only)' \
     "$liftoff_source" ||
     die "patched wlroots does not enforce output-layer TEST_ONLY acceptance"
 scene_header="$source_dir/include/wlr/types/wlr_scene.h"

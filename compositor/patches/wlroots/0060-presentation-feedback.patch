@@ -1,35 +1,3 @@
-presentation-time: Report feedback for the frame that was displayed
-
-A rejected output commit can otherwise claim the next frame's flip,
-even if it displays another surface. Keep samples with the prepared
-output state and report zero_copy for the path that was submitted.
-Use the submitted sequence when an overlay is confirmed after commit.
-
-Apply and report each multi-backend output exactly once: the multi
-backend used to apply the caller's states a second time after the
-sub-backend group had already applied them, bumping commit_seq twice
-and duplicating commit events so feedback and commit-timing prediction
-saw a sequence the sub-backend never submitted.
-
-diff --git a/include/backend/backend.h b/include/backend/backend.h
-new file mode 100644
---- /dev/null
-+++ b/include/backend/backend.h
-@@ -0,0 +1,13 @@
-+#ifndef BACKEND_BACKEND_H
-+#define BACKEND_BACKEND_H
-+
-+#include <stddef.h>
-+#include <wlr/backend.h>
-+
-+/* Prepare, submit, apply and report one backend's output states exactly once.
-+ * The multi backend calls this per sub-backend group so the caller's states
-+ * are not applied a second time. */
-+bool backend_commit_one(struct wlr_backend *backend,
-+	const struct wlr_backend_output_state *states, size_t states_len);
-+
-+#endif
-diff --git a/backend/backend.c b/backend/backend.c
 --- a/backend/backend.c
 +++ b/backend/backend.c
 @@ -12,6 +12,8 @@
@@ -71,7 +39,6 @@ diff --git a/backend/backend.c b/backend/backend.c
  		output_apply_commit(state->output, &state->base);
  	}
  
-diff --git a/backend/multi/backend.c b/backend/multi/backend.c
 --- a/backend/multi/backend.c
 +++ b/backend/multi/backend.c
 @@ -6,6 +6,8 @@
@@ -115,9 +82,23 @@ diff --git a/backend/multi/backend.c b/backend/multi/backend.c
  	free(by_backend);
  	return ok;
  }
-diff --git a/include/types/wlr_presentation_time.h b/include/types/wlr_presentation_time.h
-new file mode 100644
---- /dev/null
+--- a/include/backend/backend.h
++++ b/include/backend/backend.h
+@@ -0,0 +1,13 @@
++#ifndef BACKEND_BACKEND_H
++#define BACKEND_BACKEND_H
++
++#include <stddef.h>
++#include <wlr/backend.h>
++
++/* Prepare, submit, apply and report one backend's output states exactly once.
++ * The multi backend calls this per sub-backend group so the caller's states
++ * are not applied a second time. */
++bool backend_commit_one(struct wlr_backend *backend,
++	const struct wlr_backend_output_state *states, size_t states_len);
++
++#endif
+--- a/include/types/wlr_presentation_time.h
 +++ b/include/types/wlr_presentation_time.h
 @@ -0,0 +1,22 @@
 +#ifndef TYPES_WLR_PRESENTATION_TIME_H
@@ -142,7 +123,6 @@ new file mode 100644
 +	struct wlr_output *output, const struct wlr_output_state *state, bool zero_copy, bool committed);
 +
 +#endif
-diff --git a/include/wlr/types/wlr_scene.h b/include/wlr/types/wlr_scene.h
 --- a/include/wlr/types/wlr_scene.h
 +++ b/include/wlr/types/wlr_scene.h
 @@ -194,6 +194,10 @@
@@ -156,7 +136,6 @@ diff --git a/include/wlr/types/wlr_scene.h b/include/wlr/types/wlr_scene.h
  };
  
  struct wlr_scene_frame_done_event {
-diff --git a/types/output/output.c b/types/output/output.c
 --- a/types/output/output.c
 +++ b/types/output/output.c
 @@ -9,6 +9,7 @@
@@ -183,7 +162,6 @@ diff --git a/types/output/output.c b/types/output/output.c
  	output_apply_commit(output, &pending);
  	output_send_commit_event(output, &pending);
  
-diff --git a/types/output/state.c b/types/output/state.c
 --- a/types/output/state.c
 +++ b/types/output/state.c
 @@ -4,13 +4,14 @@
@@ -248,11 +226,10 @@ diff --git a/types/output/state.c b/types/output/state.c
  	return true;
  
  err:
--	wlr_output_state_finish(dst);
+-	wlr_output_state_finish(&copy);
 +	finish_state_fields(&copy);
  	return false;
  }
-diff --git a/types/scene/surface.c b/types/scene/surface.c
 --- a/types/scene/surface.c
 +++ b/types/scene/surface.c
 @@ -11,10 +11,10 @@
@@ -281,7 +258,6 @@ diff --git a/types/scene/surface.c b/types/scene/surface.c
  
  	struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
  		wlr_linux_drm_syncobj_v1_get_surface_state(surface->surface);
-diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
 --- a/types/scene/wlr_scene.c
 +++ b/types/scene/wlr_scene.c
 @@ -1,4 +1,5 @@
@@ -306,16 +282,9 @@ diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
  			.direct_scanout = false,
  			.release_timeline = data->output->in_timeline,
  			.release_point = data->output->in_point,
-@@ -2864,11 +2867,16 @@
- 		return SCANOUT_CANDIDATE;
+@@ -2870,8 +2873,10 @@
  	}
- 
--	wlr_output_state_copy(state, &pending);
-+	bool copied = wlr_output_state_copy(state, &pending);
  	wlr_output_state_finish(&pending);
-+	if (!copied) {
-+		return SCANOUT_CANDIDATE;
-+	}
  
 +	presentation_state_finish(state);
  	struct wlr_scene_output_sample_event sample_event = {
@@ -324,7 +293,7 @@ diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
  		.direct_scanout = true,
  		.release_timeline = data->output->out_timeline,
  		.release_point = data->output->out_point,
-@@ -3622,6 +3630,8 @@
+@@ -3627,6 +3632,8 @@
  	}
  
  	render_data.render_pass = render_pass;
@@ -333,7 +302,7 @@ diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
  
  	if (scene_output->render_begin_hook != NULL) {
  		uint32_t damage_expansion = scene_output->render_begin_hook(
-@@ -3784,6 +3794,7 @@
+@@ -3789,6 +3796,7 @@
  	struct wlr_scene_output_sample_event sample_event = {
  		.output = candidate->scene_output,
  		.direct_scanout = true,
@@ -341,7 +310,6 @@ diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
  		.release_timeline = candidate->state.signal_timeline,
  		.release_point = candidate->state.signal_point,
  	};
-diff --git a/types/wlr_presentation_time.c b/types/wlr_presentation_time.c
 --- a/types/wlr_presentation_time.c
 +++ b/types/wlr_presentation_time.c
 @@ -2,9 +2,11 @@

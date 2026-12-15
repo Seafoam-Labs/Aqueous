@@ -1,52 +1,6 @@
-diff --git a/include/wlr/types/wlr_output_layer.h b/include/wlr/types/wlr_output_layer.h
-index af59ab8..adea526 100644
---- a/include/wlr/types/wlr_output_layer.h
-+++ b/include/wlr/types/wlr_output_layer.h
-@@ -72,6 +72,19 @@ struct wlr_output_layer_state {
- 	// to damage the whole buffer.
- 	const pixman_region32_t *damage;
- 
-+	// When true, failing to assign this layer to a hardware plane makes the
-+	// entire state invalid. Compositors use this after omitting the layer's
-+	// contents from the primary buffer.
-+	bool must_scan_out;
-+
-+	// Optional explicit synchronization for this layer's buffer. The wait
-+	// point must be reached before scan-out. The signal point is reached once
-+	// the backend no longer uses the buffer.
-+	struct wlr_drm_syncobj_timeline *wait_timeline;
-+	uint64_t wait_point;
-+	struct wlr_drm_syncobj_timeline *signal_timeline;
-+	uint64_t signal_point;
-+
- 	// Populated by the backend after wlr_output_test_state() and
- 	// wlr_output_commit_state(), indicates whether the backend has acknowledged
- 	// and will take care of displaying the layer
-diff --git a/include/backend/drm/drm.h b/include/backend/drm/drm.h
-index a8c5e07..99f0ec6 100644
---- a/include/backend/drm/drm.h
-+++ b/include/backend/drm/drm.h
-@@ -58,10 +58,15 @@ struct wlr_drm_layer {
- 
- 	/* Buffer to be submitted to the kernel on the next page-flip */
- 	struct wlr_drm_fb *pending_fb;
-+	int pending_in_fence_fd;
- 	/* Buffer submitted to the kernel, will be presented on next vblank */
- 	struct wlr_drm_fb *queued_fb;
-+	struct wlr_drm_syncobj_timeline *queued_release_timeline;
-+	uint64_t queued_release_point;
- 	/* Buffer currently displayed on screen */
- 	struct wlr_drm_fb *current_fb;
-+	struct wlr_drm_syncobj_timeline *current_release_timeline;
-+	uint64_t current_release_point;
- 
- 	// One entry per wlr_drm_backend.planes
- 	bool *candidate_planes;
-diff --git a/backend/drm/drm.c b/backend/drm/drm.c
-index bd29872..a368380 100644
 --- a/backend/drm/drm.c
 +++ b/backend/drm/drm.c
-@@ -429,8 +429,21 @@ static void layer_handle_addon_destroy(struct wlr_addon *addon) {
+@@ -429,8 +429,21 @@
  	liftoff_layer_destroy(layer->liftoff);
  #endif
  	drm_fb_clear(&layer->pending_fb);
@@ -68,7 +22,7 @@ index bd29872..a368380 100644
  	free(layer->candidate_planes);
  	free(layer);
  }
-@@ -465,6 +478,7 @@ static struct wlr_drm_layer *get_or_create_layer(struct wlr_drm_backend *drm,
+@@ -465,6 +478,7 @@
  	}
  
  	layer->wlr = wlr_layer;
@@ -76,7 +30,7 @@ index bd29872..a368380 100644
  
  #if HAVE_LIBLIFTOFF
  	layer->liftoff = liftoff_layer_create(crtc->liftoff);
-@@ -587,6 +601,29 @@ static void drm_connector_apply_commit(const struct wlr_drm_connector_state *sta
+@@ -587,6 +601,29 @@
  	struct wlr_drm_layer *layer;
  	wl_list_for_each(layer, &crtc->layers, link) {
  		drm_fb_move(&layer->queued_fb, &layer->pending_fb);
@@ -106,7 +60,7 @@ index bd29872..a368380 100644
  	}
  
  	drm_connector_set_pending_page_flip(conn, page_flip);
-@@ -598,6 +635,23 @@ static void drm_connector_apply_commit(const struct wlr_drm_connector_state *sta
+@@ -598,6 +635,23 @@
  	if (!state->active) {
  		drm_plane_finish_surface(crtc->primary);
  		drm_plane_finish_surface(crtc->cursor);
@@ -130,7 +84,7 @@ index bd29872..a368380 100644
  		drm_fb_clear(&conn->cursor_pending_fb);
  
  		conn->cursor_enabled = false;
-@@ -628,6 +682,10 @@ static void drm_connector_rollback_commit(const struct wlr_drm_connector_state *
+@@ -628,6 +682,10 @@
  	struct wlr_drm_layer *layer;
  	wl_list_for_each(layer, &crtc->layers, link) {
  		drm_fb_clear(&layer->pending_fb);
@@ -141,7 +95,7 @@ index bd29872..a368380 100644
  	}
  }
  
-@@ -823,8 +881,22 @@ static bool drm_connector_set_pending_layer_fbs(struct wlr_drm_connector *conn,
+@@ -823,8 +881,22 @@
  			return false;
  		}
  
@@ -164,7 +118,7 @@ index bd29872..a368380 100644
  		} else {
  			drm_fb_clear(&layer->pending_fb);
  		}
-@@ -2056,6 +2128,15 @@ static void handle_page_flip(int fd, unsigned seq,
+@@ -2057,6 +2129,15 @@
  	struct wlr_drm_layer *layer;
  	wl_list_for_each(layer, &conn->crtc->layers, link) {
  		drm_fb_move(&layer->current_fb, &layer->queued_fb);
@@ -180,11 +134,9 @@ index bd29872..a368380 100644
  	}
  
  	/* Don't report ZERO_COPY in multi-gpu situations, because we had to copy
-diff --git a/backend/drm/libliftoff.c b/backend/drm/libliftoff.c
-index 333beac..c42db85 100644
 --- a/backend/drm/libliftoff.c
 +++ b/backend/drm/libliftoff.c
-@@ -242,6 +242,9 @@ static bool set_layer_props(struct wlr_drm_backend *drm,
+@@ -242,6 +242,9 @@
  		liftoff_layer_set_property(layer->liftoff, "SRC_Y", src_y) == 0 &&
  		liftoff_layer_set_property(layer->liftoff, "SRC_W", src_w) == 0 &&
  		liftoff_layer_set_property(layer->liftoff, "SRC_H", src_h) == 0 &&
@@ -194,13 +146,14 @@ index 333beac..c42db85 100644
  		liftoff_layer_set_property(layer->liftoff, "FB_DAMAGE_CLIPS", fb_damage_clips) == 0;
  }
  
-@@ -390,13 +393,15 @@ static bool add_connector(drmModeAtomicReq *req,
+@@ -390,25 +393,32 @@
  	return ok;
  }
  
--static void connector_update_layers_feedback(const struct wlr_drm_connector_state *state) {
+-static void connector_update_layers_feedback(const struct wlr_drm_connector_state *state,
+-		bool test_only) {
 +static bool connector_update_layers_acceptance(
-+		const struct wlr_drm_connector_state *state) {
++		const struct wlr_drm_connector_state *state, bool test_only) {
  	struct wlr_drm_backend *drm = state->connector->backend;
  
  	if (!(state->base->committed & WLR_OUTPUT_STATE_LAYERS)) {
@@ -212,10 +165,18 @@ index 333beac..c42db85 100644
  	for (size_t i = 0; i < state->base->layers_len; i++) {
  		struct wlr_output_layer_state *layer_state = &state->base->layers[i];
  		struct wlr_drm_layer *layer = get_drm_layer(drm, layer_state->layer);
-@@ -404,8 +409,12 @@ static void connector_update_layers_feedback(const struct wlr_drm_connector_stat
+ 		layer_state->accepted =
  			!liftoff_layer_needs_composition(layer->liftoff);
- 		if (!layer_state->accepted) {
- 			update_layer_feedback(drm, layer);
+-		// Only send feedback for real commits, test commits may try out
+-		// configurations which will never be committed
+-		if (!layer_state->accepted && !test_only) {
+-			update_layer_feedback(drm, layer);
++		if (!layer_state->accepted) {
++			// Only send feedback for real commits, test commits may try out
++			// configurations which will never be committed
++			if (!test_only) {
++				update_layer_feedback(drm, layer);
++			}
 +			if (layer_state->must_scan_out) {
 +				required_layers_accepted = false;
 +			}
@@ -225,22 +186,66 @@ index 333beac..c42db85 100644
  }
  
  static bool commit(struct wlr_drm_backend *drm,
-@@ -463,6 +472,10 @@ static bool commit(struct wlr_drm_backend *drm,
+@@ -466,6 +476,10 @@
  			goto out;
  		}
  
-+		if (!connector_update_layers_acceptance(&state->connectors[i])) {
++		if (!connector_update_layers_acceptance(&state->connectors[i], test_only)) {
 +			goto out;
 +		}
 +
  		if (crtc->cursor &&
  				liftoff_layer_needs_composition(crtc->cursor->liftoff_layer)) {
  			wlr_drm_conn_log(conn, WLR_DEBUG, "Failed to scan-out cursor plane");
-@@ -482,7 +495,6 @@ out:
- 		struct wlr_drm_connector_state *conn_state = &state->connectors[i];
- 		if (ok && !test_only) {
- 			drm_atomic_connector_apply_commit(conn_state);
--			connector_update_layers_feedback(conn_state);
+@@ -488,11 +502,6 @@
  		} else {
  			drm_atomic_connector_rollback_commit(conn_state);
  		}
+-		// Test commits need the accepted flags too: that's how compositors
+-		// find out which layers can be scanned out.
+-		if (ok) {
+-			connector_update_layers_feedback(conn_state, test_only);
+-		}
+ 	}
+ 
+ 	uint32_t *fb_damage_clips_ptr;
+--- a/include/backend/drm/drm.h
++++ b/include/backend/drm/drm.h
+@@ -58,10 +58,15 @@
+ 
+ 	/* Buffer to be submitted to the kernel on the next page-flip */
+ 	struct wlr_drm_fb *pending_fb;
++	int pending_in_fence_fd;
+ 	/* Buffer submitted to the kernel, will be presented on next vblank */
+ 	struct wlr_drm_fb *queued_fb;
++	struct wlr_drm_syncobj_timeline *queued_release_timeline;
++	uint64_t queued_release_point;
+ 	/* Buffer currently displayed on screen */
+ 	struct wlr_drm_fb *current_fb;
++	struct wlr_drm_syncobj_timeline *current_release_timeline;
++	uint64_t current_release_point;
+ 
+ 	// One entry per wlr_drm_backend.planes
+ 	bool *candidate_planes;
+--- a/include/wlr/types/wlr_output_layer.h
++++ b/include/wlr/types/wlr_output_layer.h
+@@ -72,6 +72,19 @@
+ 	// to damage the whole buffer.
+ 	const pixman_region32_t *damage;
+ 
++	// When true, failing to assign this layer to a hardware plane makes the
++	// entire state invalid. Compositors use this after omitting the layer's
++	// contents from the primary buffer.
++	bool must_scan_out;
++
++	// Optional explicit synchronization for this layer's buffer. The wait
++	// point must be reached before scan-out. The signal point is reached once
++	// the backend no longer uses the buffer.
++	struct wlr_drm_syncobj_timeline *wait_timeline;
++	uint64_t wait_point;
++	struct wlr_drm_syncobj_timeline *signal_timeline;
++	uint64_t signal_point;
++
+ 	// Populated by the backend after wlr_output_test_state() and
+ 	// wlr_output_commit_state(), indicates whether the backend has acknowledged
+ 	// and will take care of displaying the layer
