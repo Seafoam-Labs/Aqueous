@@ -89,6 +89,18 @@ def declarations(s,source='outputs',kind=None):
 def edit(node,op='update',**kwargs):return dict(op=op,source=node['source'],id=node['id'])|kwargs
 def parsed(r,source='outputs'):return tomllib.loads(r['raw_files'][source])
 
+# A cursor rate saved on one output must allow edits to another.
+with Fixture() as f:
+    f.files['outputs'].write_text('[[output]]\nname = "DP-1"\nvrr_cursor_hz = 90\ntearing = "requested"\n'
+                                  '[[output]]\nname = "DP-2"\nscale = 1.0\n')
+    s = f.call('snapshot')
+    first, second = declarations(s, kind='output')
+    r = f.validate([edit(second, set=dict(scale=1.25))], s)
+    a, b = parsed(r)['output']
+    assert a['vrr_cursor_hz'] == 90 and b['scale'] == 1.25
+    r = f.validate([edit(first, unset=['vrr_cursor_hz', 'tearing'])], s)
+    assert parsed(r)['output'][0] == dict(name='DP-1')
+
 with Fixture() as f:
     v=f.call('version');assert v['version']=='1.5.4' and 'display_declaration_mutations_v1' in v['capabilities']
     s=f.call('snapshot');ds=declarations(s);policy,first,second,desk,member,travel,other=ds
@@ -104,6 +116,9 @@ with Fixture() as f:
     native=r['display_configuration'];assert native['parsed_sources']['outputs']['outputs'][0]['scale'] is None
     assert native['parsed_sources']['wm']['outputs'][0]['scale']==2
     assert declarations(r)[0]['id']!=policy['id'], 'candidate IDs must be generation-scoped'
+    r=f.validate([edit(first,set=dict(vrr_cursor_hz=90,tearing='requested'))],s)
+    assert parsed(r)['output'][0]['vrr_cursor_hz']==90
+    assert r['display_configuration']['parsed_sources']['outputs']['outputs'][0]['tearing']=='requested'
     # Conditional VRR round-trips in ordinary and profile declarations.
     r=f.validate([edit(first,set=dict(adaptive_sync=True,fullscreen_only_adaptive_sync=True)),
                   edit(member,set=dict(fullscreen_only_adaptive_sync=False))],s)
