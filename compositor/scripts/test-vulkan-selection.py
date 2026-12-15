@@ -23,14 +23,21 @@ def function(source, name):
 source = (Path(sys.argv[1]) / 'render/vulkan/vulkan.c').read_text()
 struct = re.search(r'struct wlr_vk_renderer_candidates \{.*?\n\};', source, re.S).group()
 production = struct + '\n' + '\n'.join(function(source, name) for name in (
-    'vulkan_instance_destroy', 'preferred_render_device', 'wlr_vk_renderer_candidates_create',
+    'vulkan_instance_destroy', 'connected_output_count', 'preferred_render_device',
+    'wlr_vk_renderer_candidates_create',
     'wlr_vk_renderer_candidates_next', 'wlr_vk_renderer_candidates_destroy'))
 flags = shlex.split(subprocess.check_output(['pkg-config', '--cflags', 'libdrm', 'vulkan'], text=True))
 mutations = {
     'software-first': ('cpu ? 4 :', 'cpu ? 0 :'),
     'preference-ignored': ('(other_type ? 2 : 0)', '(other_type ? 0 : 0)'),
     'explicit-device-ignored': ('explicit_path && (!matches || cpu)', 'false'),
-    'stop-after-first-failure': ('if (!dev) {\n\t\t\tcontinue;', 'if (!dev) {\n\t\t\treturn NULL;'),
+    'stop-after-first-failure': (
+        'vulkan_device_create(candidates->instance, phdev);\n\t\tif (!dev) {\n\t\t\tcontinue;',
+        'vulkan_device_create(candidates->instance, phdev);\n\t\tif (!dev) {\n\t\t\treturn NULL;'),
+    'headless-backend-preferred': (
+        'if (connected_dev) {\n\t\treturn connected_dev;\n\t}',
+        'if (false) {\n\t\treturn connected_dev;\n\t}'),
+    'output-count-reversed': ('outputs > connected_outputs', 'connected_outputs > outputs'),
 }
 with tempfile.TemporaryDirectory(prefix='aqueous-vulkan-selection-') as directory:
     work = Path(directory)

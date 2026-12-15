@@ -103,6 +103,16 @@ requires a presentation mode that permits it. Invalid values use *auto*.
 *WLR_RENDER_DRM_DEVICE* remains an explicit device restriction and takes
 precedence. GPU vendor names and DRM card numbering do not determine GPU type.
 
+Automatic device selection prefers the GPU with connected outputs over the
+firmware *boot_vga*/backend device, so the compositor and its clients render on
+the same device. Chromium-based clients (QtWebEngine, Electron, CEF) choose
+their GBM render node by driver enumeration while Mesa EGL follows the
+compositor's dma-buf main device; rendering on a headless GPU splits the two
+and aborts the client GPU process on cross-device buffer imports. Among GPUs
+with connected outputs the backend device wins ties, then the most connected
+outputs, then enumeration order. With no connected outputs the backend device
+remains preferred, then the first accessible render node.
+
 Automatic CPU-copy presentation fallback requires five consecutive failed frame
 commits on the affected output. A successful frame or output reinitialization
 resets the count. Scene-build failures and failed group configurations do not

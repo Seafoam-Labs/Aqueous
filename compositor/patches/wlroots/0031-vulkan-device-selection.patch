@@ -2,12 +2,15 @@ From: Aqueous maintainers
 Subject: [PATCH] vulkan: enumerate hardware candidates before software
 
 Keep each physical device/ICD as a distinct candidate. Honor explicit render
-node and software restrictions, and retain the backend/first accessible DRM
-node preference. Failed renderer creation advances instead of masking the
-remaining hardware. Share an instance safely across candidates and renderers;
-allow recovery to recreate the selected physical device without re-selection.
-The compositor validates effects, allocation and initial commits before
-accepting a candidate. Synchronous SDR copy is a supported failure path.
+node and software restrictions. Prefer the GPU driving connected outputs over
+the firmware boot_vga/backend device so clients whose GBM node enumeration and
+EGL device selection follow different policies (Chromium) share one render
+device; without connected outputs retain the backend/first accessible DRM node
+preference. Failed renderer creation advances instead of masking the remaining
+hardware. Share an instance safely across candidates and renderers; allow
+recovery to recreate the selected physical device without re-selection. The
+compositor validates effects, allocation and initial commits before accepting
+a candidate. Synchronous SDR copy is a supported failure path.
 
 diff --git a/include/render/vulkan.h b/include/render/vulkan.h
 --- a/include/render/vulkan.h
@@ -23,11 +26,10 @@ diff --git a/include/render/vulkan.h b/include/render/vulkan.h
 diff --git a/include/wlr/render/vulkan.h b/include/wlr/render/vulkan.h
 --- a/include/wlr/render/vulkan.h
 +++ b/include/wlr/render/vulkan.h
-@@ -20,6 +20,24 @@
- const struct wlr_drm_format_set *wlr_vk_renderer_get_copy_formats(struct wlr_renderer *renderer);
+@@ -21,6 +21,24 @@
  
  #define WLR_AQUEOUS_RENDER_HOOK_VERSION 10
-+
+ 
 +#define WLR_AQUEOUS_VULKAN_SELECTION_VERSION 1
 +struct wlr_backend;
 +struct wlr_vk_renderer_candidates;
@@ -45,13 +47,14 @@ diff --git a/include/wlr/render/vulkan.h b/include/wlr/render/vulkan.h
 +void wlr_vk_renderer_candidates_destroy(struct wlr_vk_renderer_candidates *candidates);
 +/** Recreate this exact physical device for recovery without migrating clients. */
 +struct wlr_renderer *wlr_vk_renderer_recreate(struct wlr_renderer *renderer);
- 
++
  struct wlr_vk_image_attribs {
  	VkImage image;
+ 	VkImageLayout layout;
 diff --git a/render/vulkan/renderer.c b/render/vulkan/renderer.c
 --- a/render/vulkan/renderer.c
 +++ b/render/vulkan/renderer.c
-@@ -2732,6 +2732,9 @@
+@@ -2746,6 +2746,9 @@
  	VkResult res;
  	if (!(renderer = calloc(1, sizeof(*renderer)))) {
  		wlr_log_errno(WLR_ERROR, "failed to allocate wlr_vk_renderer");
@@ -61,7 +64,7 @@ diff --git a/render/vulkan/renderer.c b/render/vulkan/renderer.c
  		return NULL;
  	}
  
-@@ -2840,6 +2843,21 @@
+@@ -2854,6 +2857,21 @@
  	return vk_renderer->dev->instance->instance;
  }
  
@@ -86,8 +89,11 @@ diff --git a/render/vulkan/renderer.c b/render/vulkan/renderer.c
 diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
 --- a/render/vulkan/vulkan.c
 +++ b/render/vulkan/vulkan.c
-@@ -12,10 +12,13 @@
+@@ -10,12 +10,16 @@
+ #include <sys/types.h>
+ #include <unistd.h>
  #include <xf86drm.h>
++#include <xf86drmMode.h>
  #include <vulkan/vulkan.h>
  #include <wlr/util/log.h>
 +#include <wlr/backend.h>
@@ -100,7 +106,7 @@ diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
  
  #if defined(__linux__)
  #include <sys/sysmacros.h>
-@@ -123,6 +126,7 @@
+@@ -123,6 +127,7 @@
  		wlr_log_errno(WLR_ERROR, "allocation failed");
  		return NULL;
  	}
@@ -108,18 +114,18 @@ diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
  
  	size_t extensions_len = 0;
  	const char *extensions[1] = {0};
-@@ -208,6 +212,10 @@
- 
- void vulkan_instance_destroy(struct wlr_vk_instance *ini) {
+@@ -210,6 +215,10 @@
  	if (!ini) {
-+		return;
-+	}
-+	assert(ini->refs > 0);
-+	if (--ini->refs > 0) {
  		return;
  	}
++	assert(ini->refs > 0);
++	if (--ini->refs > 0) {
++		return;
++	}
  
-@@ -370,17 +378,33 @@
+ 	if (ini->messenger && ini->api.destroyDebugUtilsMessengerEXT) {
+ 		ini->api.destroyDebugUtilsMessengerEXT(ini->instance,
+@@ -370,17 +379,33 @@
  	return VK_NULL_HANDLE;
  }
  
@@ -158,7 +164,7 @@ diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
  
  	dev_t devid;
  	if (drm_props.hasRender) {
-@@ -499,7 +523,9 @@
+@@ -499,7 +524,9 @@
  	{
  		uint32_t qfam_count;
  		vkGetPhysicalDeviceQueueFamilyProperties(phdev, &qfam_count, NULL);
@@ -169,7 +175,7 @@ diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
  		VkQueueFamilyProperties queue_props[qfam_count];
  		vkGetPhysicalDeviceQueueFamilyProperties(phdev, &qfam_count,
  			queue_props);
-@@ -512,7 +538,10 @@
+@@ -512,7 +539,10 @@
  				break;
  			}
  		}
@@ -181,7 +187,7 @@ diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
  	}
  
  	bool exportable_semaphore = false, importable_semaphore = false;
-@@ -679,7 +708,7 @@
+@@ -679,7 +709,7 @@
  		vkDestroyDevice(dev->dev, NULL);
  	}
  
@@ -190,7 +196,7 @@ diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
  		close(dev->drm_fd);
  	}
  
-@@ -694,3 +723,186 @@
+@@ -694,3 +724,258 @@
  	free(dev->format_props);
  	free(dev);
  }
@@ -201,43 +207,115 @@ diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
 +	size_t len, next;
 +};
 +
-+// Keep the backend's device first. For nested/headless backends preserve the
-+// old libdrm preference, but an inaccessible node must not hide later devices.
++// Count connected connectors from cached kernel state: mode-setting ioctls
++// need the primary node, and drmModeGetConnectorCurrent never forces a probe.
++// The short-lived read-only fd does not acquire DRM master.
++static int connected_output_count(const drmDevice *device) {
++	if (!(device->available_nodes & (1 << DRM_NODE_PRIMARY))) {
++		return 0;
++	}
++	int fd = open(device->nodes[DRM_NODE_PRIMARY], O_RDONLY | O_CLOEXEC);
++	if (fd < 0) {
++		return 0;
++	}
++	int connected = 0;
++	drmModeRes *resources = drmModeGetResources(fd);
++	if (resources) {
++		for (int i = 0; i < resources->count_connectors; i++) {
++			drmModeConnector *connector =
++				drmModeGetConnectorCurrent(fd, resources->connectors[i]);
++			if (connector) {
++				if (connector->connection == DRM_MODE_CONNECTED) {
++					connected++;
++				}
++				drmModeFreeConnector(connector);
++			}
++		}
++		drmModeFreeResources(resources);
++	}
++	close(fd);
++	return connected;
++}
++
++// Prefer the GPU driving connected outputs over the firmware boot_vga/backend
++// device. Rendering on a headless GPU splits clients whose GBM node choice and
++// EGL device choice follow different policies (Chromium enumerates render nodes
++// by driver while Mesa EGL follows the dmabuf main device), and cross-device
++// buffer imports then abort the client. Without any connected output keep the
++// backend device, then the first accessible render node for nested/headless
++// sessions; an inaccessible node must not hide later devices.
 +static dev_t preferred_render_device(struct wlr_backend *backend) {
 +	struct stat st;
++	dev_t backend_dev = 0;
 +	int fd = wlr_backend_get_drm_fd(backend);
 +	if (fd >= 0 && fstat(fd, &st) == 0) {
-+		return st.st_rdev;
++		backend_dev = st.st_rdev;
++	}
++	drmDevice *backend_device = NULL;
++	if (backend_dev && drmGetDeviceFromDevId(backend_dev, 0, &backend_device) != 0) {
++		backend_device = NULL;
 +	}
 +	int count = drmGetDevices2(0, NULL, 0);
 +	if (count <= 0) {
-+		return 0;
++		drmFreeDevice(&backend_device);
++		return backend_dev;
 +	}
 +	drmDevice **devices = calloc(count, sizeof(*devices));
 +	if (!devices) {
-+		return 0;
++		drmFreeDevice(&backend_device);
++		return backend_dev;
 +	}
 +	count = drmGetDevices2(0, devices, count);
-+	dev_t preferred = 0;
++	dev_t connected_dev = 0, first_accessible = 0;
++	int connected_outputs = 0;
++	bool connected_is_backend = false;
 +	for (int i = 0; i < count; i++) {
-+		if (devices[i]->available_nodes & (1 << DRM_NODE_RENDER)) {
-+			fd = open(devices[i]->nodes[DRM_NODE_RENDER], O_RDWR | O_CLOEXEC);
-+			if (fd >= 0) {
-+				if (fstat(fd, &st) == 0) {
-+					preferred = st.st_rdev;
-+				}
-+				close(fd);
-+				if (preferred) {
-+					break;
-+				}
-+			}
++		if (!(devices[i]->available_nodes & (1 << DRM_NODE_RENDER))) {
++			continue;
++		}
++		fd = open(devices[i]->nodes[DRM_NODE_RENDER], O_RDWR | O_CLOEXEC);
++		if (fd < 0) {
++			continue;
++		}
++		dev_t dev = 0;
++		if (fstat(fd, &st) == 0) {
++			dev = st.st_rdev;
++		}
++		close(fd);
++		if (!dev) {
++			continue;
++		}
++		if (!first_accessible) {
++			first_accessible = dev;
++		}
++		int outputs = connected_output_count(devices[i]);
++		if (outputs <= 0) {
++			continue;
++		}
++		bool is_backend = backend_device && drmDevicesEqual(devices[i], backend_device);
++		wlr_log(WLR_INFO, "Render candidate %s: %d connected output(s)%s",
++			devices[i]->nodes[DRM_NODE_RENDER], outputs, is_backend ? " (backend)" : "");
++		// Tie-break: the backend device first, then most connected outputs,
++		// then enumeration order.
++		if (!connected_dev || (is_backend && !connected_is_backend) ||
++				(is_backend == connected_is_backend && outputs > connected_outputs)) {
++			connected_dev = dev;
++			connected_outputs = outputs;
++			connected_is_backend = is_backend;
 +		}
 +	}
 +	if (count > 0) {
 +		drmFreeDevices(devices, count);
 +	}
 +	free(devices);
-+	return preferred;
++	drmFreeDevice(&backend_device);
++	if (connected_dev) {
++		return connected_dev;
++	}
++	if (backend_dev) {
++		wlr_log(WLR_INFO, "No GPU reports connected outputs; keeping backend render device");
++	}
++	return backend_dev ? backend_dev : first_accessible;
 +}
 +
 +struct wlr_vk_renderer_candidates *wlr_vk_renderer_candidates_create(
