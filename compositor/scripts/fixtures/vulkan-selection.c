@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <vulkan/vulkan.h>
 #include <xf86drm.h>
+#include <xf86drmMode.h>
 
 struct wlr_backend { int fd; };
 struct wlr_vk_instance {
@@ -30,6 +31,7 @@ struct wlr_renderer {
 struct wlr_vk_renderer_candidates;
 static unsigned live_instances, live_devices, device_fail, renderer_fail;
 static bool inaccessible_first, enumerate_fail;
+static int connected_a, connected_b;
 static int open_fds;
 static VkPhysicalDeviceType second_type = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
 static unsigned available = 0x7e;
@@ -39,9 +41,15 @@ static unsigned available = 0x7e;
 #define wlr_log_errno(...) ((void)0)
 static bool env_parse_bool(const char *name) { return getenv(name) && strcmp(getenv(name), "1") == 0; }
 static int wlr_backend_get_drm_fd(struct wlr_backend *b) { return b->fd; }
+static drmPciBusInfo pci_a = { .domain = 0, .bus = 1, .dev = 0, .func = 0 };
+static drmPciBusInfo pci_b = { .domain = 0, .bus = 2, .dev = 0, .func = 0 };
+static drmDevice gpu_a = { .bustype = DRM_BUS_PCI, .businfo = { .pci = &pci_a } };
+static drmDevice gpu_b = { .bustype = DRM_BUS_PCI, .businfo = { .pci = &pci_b } };
 static int fake_open(const char *path, int flags) {
     if (!strcmp(path, "/explicit-a") || (!strcmp(path, "/a") && !inaccessible_first)) { open_fds++; return 128; }
     if (!strcmp(path, "/explicit-b") || !strcmp(path, "/b")) { open_fds++; return 129; }
+    if (!strcmp(path, "/card-a")) { open_fds++; return 130; }
+    if (!strcmp(path, "/card-b")) { open_fds++; return 131; }
     return -1;
 }
 static int fake_close(int fd) { assert(fd >= 128); open_fds--; return 0; }
@@ -49,21 +57,64 @@ static int fake_fstat(int fd, struct stat *st) { st->st_rdev = makedev(226, fd);
 static int fake_drmGetNodeTypeFromFd(int fd) { return DRM_NODE_RENDER; }
 static int fake_drmGetDevices2(uint32_t flags, drmDevicePtr *devices, int max) {
     if (!devices) return 2;
-    static char *nodes[2][DRM_NODE_MAX] = { { [DRM_NODE_RENDER] = "/a" }, { [DRM_NODE_RENDER] = "/b" } };
+    static char *nodes[2][DRM_NODE_MAX] = {
+        { [DRM_NODE_PRIMARY] = "/card-a", [DRM_NODE_RENDER] = "/a" },
+        { [DRM_NODE_PRIMARY] = "/card-b", [DRM_NODE_RENDER] = "/b" },
+    };
     for (int i = 0; i < 2; i++) {
         devices[i] = calloc(1, sizeof(*devices[i]));
-        devices[i]->available_nodes = 1 << DRM_NODE_RENDER;
+        devices[i]->available_nodes = (1 << DRM_NODE_RENDER) | (1 << DRM_NODE_PRIMARY);
         devices[i]->nodes = nodes[i];
+        devices[i]->bustype = DRM_BUS_PCI;
+        devices[i]->businfo.pci = i == 0 ? &pci_a : &pci_b;
     }
     return 2;
 }
 static void fake_drmFreeDevices(drmDevicePtr *devices, int count) { for (int i = 0; i < count; i++) free(devices[i]); }
+static drmModeRes *fake_drmModeGetResources(int fd) {
+    drmModeRes *res = calloc(1, sizeof(*res));
+    int connected = fd == 130 ? connected_a : connected_b;
+    res->count_connectors = connected;
+    res->connectors = calloc((size_t)(connected > 0 ? connected : 1), sizeof(*res->connectors));
+    for (int i = 0; i < connected; i++) {
+        res->connectors[i] = (uint32_t)(fd * 100 + i);
+    }
+    return res;
+}
+static void fake_drmModeFreeResources(drmModeRes *res) { free(res->connectors); free(res); }
+static drmModeConnector *fake_drmModeGetConnectorCurrent(int fd, uint32_t connector_id) {
+    drmModeConnector *conn = calloc(1, sizeof(*conn));
+    conn->connection = DRM_MODE_CONNECTED;
+    return conn;
+}
+static void fake_drmModeFreeConnector(drmModeConnector *conn) { free(conn); }
+static int fake_drmGetDeviceFromDevId(dev_t id, uint32_t flags, drmDevicePtr *device) {
+    if (id == makedev(226, 128)) { *device = &gpu_a; return 0; }
+    if (id == makedev(226, 129)) { *device = &gpu_b; return 0; }
+    *device = NULL;
+    return -1;
+}
+static bool fake_drmDevicesEqual(drmDevicePtr a, drmDevicePtr b) {
+    return a && b && a->bustype == DRM_BUS_PCI && b->bustype == DRM_BUS_PCI &&
+        a->businfo.pci->domain == b->businfo.pci->domain &&
+        a->businfo.pci->bus == b->businfo.pci->bus &&
+        a->businfo.pci->dev == b->businfo.pci->dev &&
+        a->businfo.pci->func == b->businfo.pci->func;
+}
+static void fake_drmFreeDevice(drmDevicePtr *device) { *device = NULL; }
 #define open fake_open
 #define close fake_close
 #define fstat fake_fstat
 #define drmGetNodeTypeFromFd fake_drmGetNodeTypeFromFd
 #define drmGetDevices2 fake_drmGetDevices2
 #define drmFreeDevices fake_drmFreeDevices
+#define drmModeGetResources fake_drmModeGetResources
+#define drmModeFreeResources fake_drmModeFreeResources
+#define drmModeGetConnectorCurrent fake_drmModeGetConnectorCurrent
+#define drmModeFreeConnector fake_drmModeFreeConnector
+#define drmGetDeviceFromDevId fake_drmGetDeviceFromDevId
+#define drmDevicesEqual fake_drmDevicesEqual
+#define drmFreeDevice fake_drmFreeDevice
 
 static struct wlr_vk_instance *vulkan_instance_create(bool debug) {
     struct wlr_vk_instance *ini = calloc(1, sizeof(*ini));
@@ -137,6 +188,30 @@ int main(void) {
     CHECK(false, 3, 4, 2, 6);
     inaccessible_first = true; CHECK(true, 2, 3, 4, 6, 1); inaccessible_first = false;
     backend.fd = 129; CHECK(true, 2, 3, 4, 6, 1); backend.fd = -1;
+    // A headless backend GPU must not win over the GPU driving the displays:
+    // Chromium picks its GBM node by driver enumeration while Mesa EGL follows
+    // the compositor's dmabuf main device (Seafoam-Labs/Aqueous#223).
+    connected_b = 1;
+    backend.fd = 128; CHECK(true, 2, 3, 4, 6, 1); backend.fd = -1;
+    // The backend GPU keeps priority when it also drives connected outputs.
+    connected_a = 1;
+    backend.fd = 128; CHECK(true, 3, 4, 2, 6, 1); backend.fd = -1;
+    // More connected outputs win when neither candidate is the backend device.
+    connected_b = 2;
+    CHECK(true, 2, 3, 4, 6, 1);
+    // Without connected outputs the backend device, then the first accessible
+    // render node, remain the fallback.
+    connected_a = 0; connected_b = 0;
+    backend.fd = 129; CHECK(true, 2, 3, 4, 6, 1); backend.fd = -1;
+    CHECK(true, 3, 4, 2, 6, 1);
+    // An inaccessible render node cannot win through its connected outputs.
+    connected_a = 1; inaccessible_first = true;
+    CHECK(true, 2, 3, 4, 6, 1);
+    inaccessible_first = false; connected_a = 0;
+    // Explicit device restrictions still override connected-output preference.
+    connected_b = 1;
+    setenv("WLR_RENDER_DRM_DEVICE", "/explicit-a", 1); CHECK(true, 3, 4);
+    unsetenv("WLR_RENDER_DRM_DEVICE"); connected_b = 0;
     device_fail = 1u << 3; renderer_fail = 1u << 4; CHECK(true, 2, 6, 1);
     device_fail = 0x7c; renderer_fail = 0; CHECK(true, 1); CHECK(false); device_fail = 0;
     // A hybrid laptop favors the integrated GPU even when the backend uses a dGPU.
