@@ -1,7 +1,19 @@
 diff -ruN a/backend/drm/util.c b/backend/drm/util.c
 --- a/backend/drm/util.c	2026-08-08 14:42:04.797808178 -0400
 +++ b/backend/drm/util.c	2026-08-08 14:43:31.051512768 -0400
-@@ -105,6 +105,18 @@
+@@ -52,7 +52,10 @@
+ 
+ void parse_edid(struct wlr_drm_connector *conn, size_t len, const uint8_t *data) {
+ 	struct wlr_output *output = &conn->output;
+-	bool is_atomic = conn->backend->iface == &atomic_iface;
++	// Aqueous: libliftoff commits atomically too; only legacy modesetting
++	// cannot carry HDR colorimetry. Upstream 0.20.3 checks atomic_iface
++	// alone, which hides HDR on the libliftoff overlay-plane path.
++	bool is_atomic = conn->backend->iface != &legacy_iface;
+ 
+ 	free(output->make);
+ 	free(output->model);
+@@ -106,6 +109,18 @@
  		output->supported_transfer_functions |= WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ;
  	}
  

@@ -1,0 +1,1104 @@
+patching file include/render/vulkan.h
+patching file include/wlr/render/vulkan.h
+patching file include/wlr/types/wlr_scene.h
+patching file render/vulkan/pass.c
+patching file render/vulkan/renderer.c
+patching file types/scene/wlr_scene.c
+patching file types/wlr_color_management_v1.c
+Hunk #1 succeeded at 141 (offset 15 lines).
+Hunk #2 succeeded at 156 (offset 14 lines).
+Hunk #3 succeeded at 165 (offset 14 lines).
+Hunk #4 succeeded at 554 (offset 3 lines).
+patching file include/wlr/types/wlr_output.h
+patching file types/scene/wlr_scene.c
+Hunk #2 succeeded at 1623 (offset 8 lines).
+Hunk #3 succeeded at 2596 (offset 72 lines).
+patching file backend/drm/util.c
+patching file include/wlr/types/wlr_output.h
+patching file types/output/output.c
+patching file include/wlr/types/wlr_color_management_v1.h
+patching file protocol/meson.build
+patching file types/scene/wlr_scene.c
+Hunk #1 succeeded at 1624 (offset 8 lines).
+patching file types/wlr_color_management_v1.c
+patching file include/wlr/types/wlr_scene.h
+Hunk #1 succeeded at 346 (offset 5 lines).
+Hunk #2 succeeded at 385 (offset 5 lines).
+patching file types/scene/wlr_scene.c
+Hunk #3 succeeded at 1340 (offset 7 lines).
+Hunk #4 succeeded at 1480 (offset 7 lines).
+Hunk #5 succeeded at 1595 (offset 7 lines).
+Hunk #6 succeeded at 1637 (offset 7 lines).
+Hunk #7 succeeded at 2320 (offset 67 lines).
+Hunk #8 succeeded at 2482 (offset 67 lines).
+patching file include/wlr/types/wlr_output.h
+patching file include/wlr/types/wlr_scene.h
+patching file include/wlr/types/wlr_xdg_output_v1.h
+patching file types/output/output.c
+patching file types/scene/surface.c
+Hunk #5 succeeded at 410 (offset 2 lines).
+Hunk #6 succeeded at 439 (offset 2 lines).
+Hunk #7 succeeded at 519 (offset 2 lines).
+patching file types/wlr_xdg_output_v1.c
+patching file include/wlr/types/wlr_compositor.h
+patching file types/wlr_compositor.c
+Hunk #2 succeeded at 1281 (offset -1 lines).
+patching file types/scene/surface.c
+Hunk #1 succeeded at 56 (offset 7 lines).
+Hunk #2 succeeded at 186 (offset 1 line).
+Hunk #3 succeeded at 554 (offset -23 lines).
+patching file backend/drm/drm.c
+patching file backend/drm/libliftoff.c
+patching file include/backend/drm/drm.h
+patching file include/wlr/types/wlr_output_layer.h
+patching file include/wlr/types/wlr_scene.h
+patching file types/scene/wlr_scene.c
+Hunk #4 succeeded at 2550 (offset 3 lines).
+Hunk #5 succeeded at 2856 (offset 5 lines).
+Hunk #6 succeeded at 3038 (offset 5 lines).
+Hunk #7 succeeded at 3067 (offset 5 lines).
+Hunk #8 succeeded at 3209 (offset 5 lines).
+Hunk #9 succeeded at 3281 (offset 5 lines).
+patching file include/types/wlr_fifo_v1.h
+patching file include/wlr/types/wlr_fifo_v1.h
+patching file protocol/meson.build
+patching file types/meson.build
+patching file types/scene/surface.c
+patching file types/wlr_compositor.c
+patching file types/wlr_fifo_v1.c
+patching file types/wlr_subcompositor.c
+patching file include/types/screencopy_sdr.h
+patching file types/wlr_screencopy_v1.c
+patching file include/types/capture_output.h
+patching file include/types/capture_shm.h
+patching file include/types/screencopy_sdr.h
+patching file include/wlr/types/wlr_ext_image_copy_capture_v1.h
+patching file protocol/aqueous-capture-color-v1.xml
+patching file protocol/meson.build
+patching file types/ext_image_capture_source_v1/base.c
+patching file types/ext_image_capture_source_v1/output.c
+patching file types/ext_image_capture_source_v1/scene.c
+patching file types/meson.build
+patching file types/wlr_aqueous_capture_color_v1.c
+patching file types/wlr_ext_image_copy_capture_v1.c
+patching file types/wlr_screencopy_v1.c
+patching file types/wlr_xdg_toplevel_icon_v1.c
+patching file types/wlr_shm.c
+patching file include/wlr/types/wlr_shm.h
+patching file include/wlr/types/wlr_xdg_toplevel_icon_v1.h
+patching file include/types/wlr_data_device.h
+patching file include/wlr/types/wlr_data_device.h
+patching file include/wlr/types/wlr_xdg_toplevel_drag_v1.h
+patching file protocol/meson.build
+Hunk #1 succeeded at 43 (offset 1 line).
+patching file types/data_device/wlr_data_device.c
+patching file types/data_device/wlr_drag.c
+patching file types/meson.build
+Hunk #1 succeeded at 102 (offset 2 lines).
+patching file types/wlr_xdg_toplevel_drag_v1.c
+patching file include/wlr/types/wlr_scene.h
+patching file include/backend/drm/drm.h
+patching file include/backend/drm/iface.h
+patching file backend/drm/drm.c
+patching file backend/drm/atomic.c
+Hunk #2 succeeded at 513 (offset 5 lines).
+patching file backend/drm/libliftoff.c
+patching file include/render/vulkan.h
+patching file render/vulkan/pass.c
+patching file render/vulkan/renderer.c
+patching file render/vulkan/pass.c
+patching file backend/drm/backend.c
+patching file backend/drm/drm.c
+patching file include/backend/drm/drm.h
+patching file include/wlr/types/wlr_drm_lease_v1.h
+patching file types/wlr_drm_lease_v1.c
+patching file include/types/pointer_enter_serial.h
+patching file include/wlr/types/wlr_seat.h
+patching file types/seat/wlr_seat_pointer.c
+patching file include/types/wlr_commit_timing_v1.h
+patching file include/types/wlr_surface_guard.h
+patching file include/types/wlr_subcompositor.h
+patching file include/wlr/types/wlr_commit_timing_v1.h
+patching file protocol/meson.build
+patching file types/meson.build
+patching file types/wlr_commit_timing_v1.c
+patching file types/wlr_compositor.c
+patching file types/wlr_subcompositor.c
+patching file include/wlr/types/wlr_text_input_v3.h
+patching file types/tablet_v2/wlr_tablet_v2.c
+patching file types/tablet_v2/wlr_tablet_v2_tablet.c
+patching file types/wlr_linux_dmabuf_v1.c
+Hunk #8 succeeded at 1212 (offset 3 lines).
+patching file types/wlr_text_input_v3.c
+patching file types/wlr_xdg_decoration_v1.c
+patching file backend/drm/atomic.c
+Hunk #2 succeeded at 431 (offset 5 lines).
+Hunk #3 succeeded at 588 (offset 5 lines).
+patching file backend/drm/color_pipeline.c
+patching file backend/drm/drm.c
+patching file backend/drm/fb.c
+patching file backend/drm/libliftoff.c
+Hunk #2 succeeded at 449 (offset 4 lines).
+Hunk #3 succeeded at 558 (offset 4 lines).
+Hunk #4 succeeded at 589 (offset 4 lines).
+patching file backend/drm/meson.build
+patching file include/backend/drm/color_pipeline.h
+patching file include/backend/drm/drm.h
+patching file include/render/color_pipeline.h
+patching file include/wlr/backend/drm.h
+patching file include/wlr/render/color.h
+patching file render/color_pipeline.c
+patching file render/meson.build
+patching file include/wlr/types/wlr_scene.h
+patching file types/scene/wlr_scene.c
+Hunk #11 succeeded at 2715 (offset 3 lines).
+Hunk #12 succeeded at 2785 (offset 3 lines).
+Hunk #13 succeeded at 2813 (offset 3 lines).
+Hunk #14 succeeded at 2964 (offset 5 lines).
+Hunk #15 succeeded at 3058 (offset 5 lines).
+Hunk #16 succeeded at 3247 (offset 5 lines).
+Hunk #17 succeeded at 3340 (offset 5 lines).
+Hunk #18 succeeded at 3482 (offset 5 lines).
+Hunk #19 succeeded at 3510 (offset 5 lines).
+patching file xwayland/xwm.c
+patching file types/output/output.c
+patching file types/wlr_gamma_control_v1.c
+patching file include/wlr/types/wlr_output.h
+patching file include/types/screencopy_sdr.h
+patching file types/meson.build
+patching file types/screencopy_sdr.c
+patching file include/render/vulkan.h
+Hunk #4 succeeded at 516 (offset 10 lines).
+patching file include/wlr/render/vulkan.h
+patching file include/wlr/types/wlr_output_presentation.h
+patching file render/allocator/allocator.c
+patching file render/vulkan/copy.c
+patching file render/vulkan/copy_allocator.c
+patching file render/vulkan/meson.build
+patching file render/vulkan/pass.c
+Hunk #4 succeeded at 817 (offset 5 lines).
+Hunk #5 succeeded at 1466 (offset 5 lines).
+Hunk #6 succeeded at 1488 (offset 5 lines).
+patching file render/vulkan/pixel_format.c
+patching file render/vulkan/renderer.c
+Hunk #1 succeeded at 791 (offset 13 lines).
+Hunk #2 succeeded at 1070 (offset 13 lines).
+Hunk #3 succeeded at 1125 (offset 13 lines).
+Hunk #4 succeeded at 1194 (offset 13 lines).
+Hunk #5 succeeded at 1221 (offset 13 lines).
+Hunk #6 succeeded at 1296 (offset 14 lines).
+Hunk #7 succeeded at 1307 (offset 14 lines).
+Hunk #8 succeeded at 1434 (offset 14 lines).
+Hunk #9 succeeded at 1555 (offset 14 lines).
+Hunk #10 succeeded at 1613 (offset 14 lines).
+Hunk #11 succeeded at 2750 (offset 14 lines).
+patching file render/vulkan/texture.c
+Hunk #1 succeeded at 242 (offset 4 lines).
+Hunk #2 succeeded at 817 (offset 4 lines).
+patching file render/vulkan/vulkan.c
+patching file types/meson.build
+patching file types/output/presentation.c
+patching file types/output/render.c
+patching file types/output/swapchain.c
+patching file types/scene/wlr_scene.c
+Hunk #2 succeeded at 3300 (offset 5 lines).
+patching file types/wlr_output_swapchain_manager.c
+patching file include/render/vulkan.h
+patching file include/wlr/render/vulkan.h
+patching file render/vulkan/renderer.c
+patching file render/vulkan/vulkan.c
+patching file types/output/presentation.c
+patching file types/scene/wlr_scene.c
+patching file types/scene/wlr_scene.c
+Hunk #1 succeeded at 1723 (offset -3 lines).
+patching file types/wlr_linux_dmabuf_v1.c
+patching file backend/drm/atomic.c
+patching file render/drm_syncobj_merger.c
+patching file include/render/drm_syncobj_merger.h
+patching file include/wlr/types/wlr_linux_drm_syncobj_v1.h
+patching file include/wlr/types/wlr_scene.h
+patching file render/drm_syncobj.c
+patching file render/drm_syncobj_merger.c
+patching file types/scene/surface.c
+patching file types/scene/wlr_scene.c
+Hunk #6 succeeded at 3554 (offset 5 lines).
+patching file include/render/vulkan.h
+patching file render/vulkan/pass.c
+patching file render/vulkan/renderer.c
+patching file render/vulkan/copy.c
+patching file types/scene/wlr_scene.c
+patching file types/output/swapchain.c
+patching file types/wlr_output_swapchain_manager.c
+patching file types/wlr_fifo_v1.c
+patching file types/wlr_compositor.c
+Hunk #1 succeeded at 1177 (offset 43 lines).
+patching file include/render/vulkan.h
+patching file render/vulkan/pass.c
+patching file render/vulkan/renderer.c
+patching file include/render/vulkan.h
+patching file include/wlr/render/pass.h
+patching file include/wlr/render/vulkan.h
+patching file include/wlr/types/wlr_scene.h
+patching file render/vulkan/pass.c
+patching file render/vulkan/renderer.c
+patching file types/scene/wlr_scene.c
+Hunk #2 succeeded at 3234 (offset 5 lines).
+Hunk #3 succeeded at 3451 (offset 5 lines).
+patching file include/render/vulkan/render_path.h
+patching file include/wlr/types/wlr_scene.h
+Hunk #1 succeeded at 237 (offset 4 lines).
+Hunk #2 succeeded at 632 (offset 6 lines).
+patching file types/scene/surface.c
+patching file types/scene/wlr_scene.c
+patching file types/wlr_color_management_v1.c
+patching file include/wlr/types/wlr_scene.h
+patching file include/wlr/render/vulkan.h
+patching file types/scene/wlr_scene.c
+Hunk #16 succeeded at 2883 (offset 3 lines).
+Hunk #17 succeeded at 3822 (offset 5 lines).
+patching file backend/drm/color_pipeline.c
+patching file include/wlr/types/wlr_scene.h
+patching file types/scene/wlr_scene.c
+Hunk #2 succeeded at 3242 (offset 5 lines).
+Hunk #3 succeeded at 3314 (offset 5 lines).
+patching file xwayland/selection/incoming.c
+patching file xwayland/selection/outgoing.c
+patching file types/output/cursor.c
+patching file render/vulkan/renderer.c
+patching file render/vulkan/texture.c
+Hunk #1 succeeded at 509 (offset 4 lines).
+Hunk #2 succeeded at 573 (offset 4 lines).
+Hunk #3 succeeded at 757 (offset 4 lines).
+patching file render/vulkan/copy.c
+patching file include/render/vulkan.h
+patching file backend/drm/color_pipeline.c
+patching file backend/drm/color_pipeline.c
+Hunk #2 succeeded at 176 (offset -1 lines).
+Hunk #3 succeeded at 418 (offset -1 lines).
+Hunk #4 succeeded at 489 (offset -1 lines).
+patching file types/scene/surface.c
+Hunk #1 succeeded at 447 (offset -154 lines).
+patching file types/wlr_fifo_v1.c
+patching file backend/drm/atomic.c
+Hunk #2 succeeded at 397 (offset 5 lines).
+patching file backend/drm/color_pipeline.c
+Hunk #1 succeeded at 546 (offset 93 lines).
+patching file backend/drm/drm.c
+patching file include/backend/drm/drm.h
+patching file include/wlr/types/wlr_cursor.h
+patching file include/types/wlr_output.h
+patching file types/wlr_cursor.c
+patching file types/output/cursor.c
+patching file include/wlr/types/wlr_output.h
+patching file include/wlr/interfaces/wlr_output.h
+patching file types/output/output.c
+patching file types/output/cursor.c
+patching file include/backend/drm/drm.h
+patching file backend/drm/atomic.c
+Hunk #2 succeeded at 582 (offset 5 lines).
+patching file backend/drm/drm.c
+patching file backend/drm/backend.c
+Hunk #1 succeeded at 250 (offset 1 line).
+patching file backend/drm/libliftoff.c
+Hunk #1 succeeded at 568 (offset 4 lines).
+patching file backend/backend.c
+patching file backend/multi/backend.c
+patching file include/backend/backend.h
+patching file include/types/wlr_presentation_time.h
+patching file include/wlr/types/wlr_scene.h
+patching file types/output/output.c
+patching file types/output/state.c
+patching file types/scene/surface.c
+patching file types/scene/wlr_scene.c
+patching file types/wlr_presentation_time.c
+patching file backend/drm/drm.c
+patching file include/backend/drm/drm.h
+patching file include/types/wlr_presentation_time.h
+patching file include/wlr/types/wlr_output.h
+patching file include/wlr/types/wlr_presentation_time.h
+patching file protocol/meson.build
+patching file types/output/output.c
+patching file types/wlr_compositor.c
+patching file types/wlr_presentation_time.c
+patching file include/wlr/types/wlr_scene.h
+Hunk #1 succeeded at 340 (offset 4 lines).
+Hunk #2 succeeded at 761 (offset 4 lines).
+patching file types/scene/wlr_scene.c
+Hunk #1 succeeded at 2401 (offset 3 lines).
+Hunk #2 succeeded at 2705 (offset 3 lines).
+Hunk #3 succeeded at 2732 (offset 3 lines).
+Hunk #4 succeeded at 2803 (offset 3 lines).
+Hunk #5 succeeded at 2853 (offset 3 lines).
+Hunk #6 succeeded at 2977 (offset 8 lines).
+Hunk #7 succeeded at 3050 (offset 8 lines).
+Hunk #8 succeeded at 3164 (offset 10 lines).
+Hunk #9 succeeded at 3204 (offset 10 lines).
+Hunk #10 succeeded at 3227 (offset 10 lines).
+Hunk #11 succeeded at 3237 (offset 10 lines).
+Hunk #12 succeeded at 3564 (offset 10 lines).
+patching file include/wlr/types/wlr_commit_timing_v1.h
+patching file types/wlr_commit_timing_v1.c
+patching file include/wlr/types/wlr_scene.h
+patching file types/scene/surface.c
+Hunk #2 succeeded at 437 (offset 2 lines).
+patching file include/wlr/types/wlr_presentation_time.h
+patching file types/wlr_presentation_time.c
+Hunk #1 succeeded at 192 (offset 1 line).
+patching file include/wlr/types/wlr_fifo_v1.h
+patching file types/wlr_fifo_v1.c
+patching file backend/libinput/switch.c
+patching file types/wlr_linux_dmabuf_v1.c
+Hunk #3 succeeded at 1184 (offset 3 lines).
+Hunk #4 succeeded at 1218 (offset 3 lines).
+The Meson build system
+Version: 1.12.1
+Source dir: /tmp/aqueous-wlroots-render-hook.89ryOg/source
+Build dir: /tmp/aqueous-wlroots-render-hook.89ryOg/build
+Build type: native build
+Project name: wlroots
+Project version: 0.20.3
+C compiler for the host machine: cc (gcc 16.2.1 "cc (GCC) 16.2.1 20260810")
+C linker for the host machine: cc ld.bfd 2.47
+Host machine cpu family: x86_64
+Host machine cpu: x86_64
+Compiler for C supports arguments -Wundef: YES 
+Compiler for C supports arguments -Wlogical-op: YES 
+Compiler for C supports arguments -Wmissing-include-dirs: YES 
+Compiler for C supports arguments -Wold-style-definition: YES 
+Compiler for C supports arguments -Wpointer-arith: YES 
+Compiler for C supports arguments -Winit-self: YES 
+Compiler for C supports arguments -Wstrict-prototypes: YES 
+Compiler for C supports arguments -Wimplicit-fallthrough=2: YES 
+Compiler for C supports arguments -Wendif-labels: YES 
+Compiler for C supports arguments -Wstrict-aliasing=2: YES 
+Compiler for C supports arguments -Woverflow: YES 
+Compiler for C supports arguments -Wmissing-prototypes: YES 
+Compiler for C supports arguments -Walloca: YES 
+Compiler for C supports arguments -Wno-missing-braces: YES 
+Compiler for C supports arguments -Wno-missing-field-initializers: YES 
+Compiler for C supports arguments -Wno-unused-parameter: YES 
+Compiler for C supports arguments -fmacro-prefix-map=/prefix/to/hide=: YES 
+Found pkg-config: YES (/usr/bin/pkg-config) 3.0.11
+Run-time dependency wayland-server found: YES 1.26.0
+Run-time dependency libdrm found: YES 2.4.134
+Run-time dependency xkbcommon found: YES 1.13.2
+Run-time dependency pixman-1 found: YES 0.46.4
+Library m found: YES
+Library rt found: YES
+Run-time dependency wayland-protocols found: YES 1.50
+Run-time dependency wayland-scanner found: YES 1.26.0
+Program /usr/bin/wayland-scanner found: YES (/usr/bin/wayland-scanner)
+Has header "linux/dma-buf.h" : YES 
+Checking if define "DMA_BUF_IOCTL_IMPORT_SYNC_FILE" exists: YES 
+Has header "sys/eventfd.h" : YES 
+Has header "linux/sync_file.h" : YES 
+Run-time dependency vulkan found: YES 1.4.370
+Check usable header "vulkan/vulkan.h" with dependency vulkan: YES 
+Program glslang found: YES (/usr/bin/glslang)
+Dependency pixman-1 for host machine found: YES 0.46.4 (cached)
+Run-time dependency gbm found: YES 26.3.2-arch1.1
+Run-time dependency lcms2 found: YES 2.19
+Run-time dependency libudev found: YES 262
+Run-time dependency libseat found: YES 0.9.3
+Checking if "DRM color pipeline UAPI" with dependency libdrm compiles: YES 
+Run-time dependency hwdata found: YES 0.412
+Run-time dependency libdisplay-info found: YES 0.3.0
+Run-time dependency libliftoff found: YES 0.5.0
+Run-time dependency libinput found: YES 1.32.0
+Run-time dependency xcb found: YES 1.17.0
+Run-time dependency xcb-dri3 found: YES 1.17.0
+Run-time dependency xcb-present found: YES 1.17.0
+Run-time dependency xcb-render found: YES 1.17.0
+Run-time dependency xcb-renderutil found: YES 0.3.10
+Run-time dependency xcb-shm found: YES 1.17.0
+Run-time dependency xcb-xfixes found: YES 1.17.0
+Run-time dependency xcb-xinput found: YES 1.17.0
+Run-time dependency wayland-client found: YES 1.26.0
+Run-time dependency threads found: YES
+Run-time dependency xwayland found: YES 24.1.15
+Dependency xcb for host machine found: YES 1.17.0 (cached)
+Run-time dependency xcb-composite found: YES 1.17.0
+Run-time dependency xcb-ewmh found: YES 0.4.2
+Run-time dependency xcb-icccm found: YES 0.4.2
+Dependency xcb-render for host machine found: YES 1.17.0 (cached)
+Run-time dependency xcb-res found: YES 1.17.0
+Dependency xcb-xfixes for host machine found: YES 1.17.0 (cached)
+Run-time dependency xcb-errors found: YES 1.0.1
+Configuring config.h using configuration
+Configuring version.h using configuration
+Configuring config.h using configuration
+Found pkg-config: YES (/usr/bin/pkg-config) 3.0.11
+Build targets in project: 180
+
+wlroots 0.20.3
+
+    drm-backend      : YES
+    x11-backend      : YES
+    libinput-backend : YES
+    xwayland         : YES
+    gles2-renderer   : NO
+    vulkan-renderer  : YES
+    gbm-allocator    : YES
+    udmabuf-allocator: NO
+    session          : YES
+    color-management : YES
+    xcb-errors       : YES
+    egl              : NO
+    libliftoff       : YES
+
+  User defined options
+    allocators       : gbm
+    backends         : drm,libinput,x11
+    buildtype        : debugoptimized
+    color-management : enabled
+    examples         : false
+    libdir           : lib
+    libliftoff       : enabled
+    prefix           : /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook
+    renderers        : vulkan
+    session          : enabled
+    xwayland         : enabled
+
+Found ninja-1.13.2 at /usr/bin/ninja
+Generating targets:   0%|          | 0/180 eta ?                                                Writing build.ninja:   0%|          | 0/470 eta ?                                                 ninja: Entering directory `/tmp/aqueous-wlroots-render-hook.89ryOg/build'
+[1/396] Generating protocol/presentation_time_c with a custom command
+[2/396] Generating protocol/ext_idle_notify_v1_c with a custom command
+[3/396] Generating protocol/ext_idle_notify_v1_server_h with a custom command
+[4/396] Generating protocol/ext_image_capture_source_v1_server_h with a custom command
+[5/396] Generating protocol/linux_dmabuf_v1_c with a custom command
+[6/396] Generating protocol/presentation_time_server_h with a custom command
+[7/396] Generating protocol/viewporter_c with a custom command
+[8/396] Generating protocol/viewporter_server_h with a custom command
+[9/396] Generating protocol/viewporter_client_h with a custom command
+[10/396] Generating protocol/content_type_v1_c with a custom command
+[11/396] Generating protocol/content_type_v1_server_h with a custom command
+[12/396] Generating protocol/cursor_shape_v1_c with a custom command
+[13/396] Generating protocol/cursor_shape_v1_server_h with a custom command
+[14/396] Generating protocol/drm_lease_v1_server_h with a custom command
+[15/396] Generating protocol/ext_foreign_toplevel_list_v1_c with a custom command
+[16/396] Generating protocol/ext_image_capture_source_v1_c with a custom command
+[17/396] Generating protocol/linux_dmabuf_v1_server_h with a custom command
+[18/396] Generating protocol/linux_dmabuf_v1_client_h with a custom command
+[19/396] Generating protocol/presentation_time_client_h with a custom command
+[20/396] Generating protocol/tablet_v2_c with a custom command
+[21/396] Generating protocol/tablet_v2_server_h with a custom command
+[22/396] Generating protocol/tablet_v2_client_h with a custom command
+[23/396] Generating protocol/xdg_shell_c with a custom command
+[24/396] Generating protocol/xdg_shell_server_h with a custom command
+[25/396] Generating protocol/xdg_shell_client_h with a custom command
+[26/396] Generating protocol/alpha_modifier_v1_c with a custom command
+[27/396] Generating protocol/alpha_modifier_v1_server_h with a custom command
+[28/396] Generating protocol/color_management_v1_c with a custom command
+[29/396] Generating protocol/color_representation_v1_c with a custom command
+[30/396] Generating protocol/color_representation_v1_server_h with a custom command
+[31/396] Generating protocol/drm_lease_v1_c with a custom command
+[32/396] Generating protocol/ext_foreign_toplevel_list_v1_server_h with a custom command
+[33/396] Generating protocol/ext_image_copy_capture_v1_c with a custom command
+[34/396] Generating protocol/color_management_v1_server_h with a custom command
+[35/396] Generating protocol/ext_image_copy_capture_v1_server_h with a custom command
+[36/396] Generating protocol/ext_session_lock_v1_c with a custom command
+[37/396] Generating protocol/ext_session_lock_v1_server_h with a custom command
+[38/396] Generating protocol/ext_data_control_v1_c with a custom command
+[39/396] Generating protocol/ext_data_control_v1_server_h with a custom command
+[40/396] Generating protocol/ext_workspace_v1_c with a custom command
+[41/396] Generating protocol/ext_workspace_v1_server_h with a custom command
+[42/396] Generating protocol/commit_timing_v1_c with a custom command
+[43/396] Generating protocol/commit_timing_v1_server_h with a custom command
+[44/396] Generating protocol/fifo_v1_c with a custom command
+[45/396] Generating protocol/fifo_v1_server_h with a custom command
+[46/396] Generating protocol/fractional_scale_v1_c with a custom command
+[47/396] Generating protocol/fractional_scale_v1_server_h with a custom command
+[48/396] Generating protocol/linux_drm_syncobj_v1_c with a custom command
+[49/396] Generating protocol/linux_drm_syncobj_v1_server_h with a custom command
+[50/396] Generating protocol/linux_drm_syncobj_v1_client_h with a custom command
+[51/396] Generating protocol/security_context_v1_c with a custom command
+[52/396] Generating protocol/security_context_v1_server_h with a custom command
+[53/396] Generating protocol/single_pixel_buffer_v1_c with a custom command
+[54/396] Generating protocol/single_pixel_buffer_v1_server_h with a custom command
+[55/396] Generating protocol/xdg_activation_v1_c with a custom command
+[56/396] Generating protocol/xdg_activation_v1_server_h with a custom command
+[57/396] Generating protocol/xdg_activation_v1_client_h with a custom command
+[58/396] Generating protocol/xdg_toplevel_drag_v1_c with a custom command
+[59/396] Generating protocol/xdg_toplevel_drag_v1_server_h with a custom command
+[60/396] Generating protocol/xdg_dialog_v1_c with a custom command
+[61/396] Generating protocol/xdg_dialog_v1_server_h with a custom command
+[62/396] Generating protocol/xdg_system_bell_v1_c with a custom command
+[63/396] Generating protocol/xdg_system_bell_v1_server_h with a custom command
+[64/396] Generating protocol/xdg_toplevel_icon_v1_c with a custom command
+[65/396] Generating protocol/xdg_toplevel_icon_v1_server_h with a custom command
+[66/396] Generating protocol/xdg_toplevel_tag_v1_server_h with a custom command
+[67/396] Generating protocol/xdg_toplevel_tag_v1_c with a custom command
+[68/396] Generating protocol/xwayland_shell_v1_c with a custom command
+[69/396] Generating protocol/xwayland_shell_v1_server_h with a custom command
+[70/396] Generating protocol/tearing_control_v1_c with a custom command
+[71/396] Generating protocol/tearing_control_v1_server_h with a custom command
+[72/396] Generating protocol/idle_inhibit_unstable_v1_c with a custom command
+[73/396] Generating protocol/idle_inhibit_unstable_v1_server_h with a custom command
+[74/396] Generating protocol/keyboard_shortcuts_inhibit_unstable_v1_c with a custom command
+[75/396] Generating protocol/keyboard_shortcuts_inhibit_unstable_v1_server_h with a custom command
+[76/396] Generating protocol/pointer_constraints_unstable_v1_c with a custom command
+[77/396] Generating protocol/pointer_constraints_unstable_v1_server_h with a custom command
+[78/396] Generating protocol/pointer_gestures_unstable_v1_c with a custom command
+[79/396] Generating protocol/pointer_gestures_unstable_v1_server_h with a custom command
+[80/396] Generating protocol/pointer_gestures_unstable_v1_client_h with a custom command
+[81/396] Generating protocol/primary_selection_unstable_v1_c with a custom command
+[82/396] Generating protocol/primary_selection_unstable_v1_server_h with a custom command
+[83/396] Generating protocol/relative_pointer_unstable_v1_c with a custom command
+[84/396] Generating protocol/relative_pointer_unstable_v1_server_h with a custom command
+[85/396] Generating protocol/relative_pointer_unstable_v1_client_h with a custom command
+[86/396] Generating protocol/text_input_unstable_v3_c with a custom command
+[87/396] Generating protocol/text_input_unstable_v3_server_h with a custom command
+[88/396] Generating protocol/xdg_decoration_unstable_v1_c with a custom command
+[89/396] Generating protocol/xdg_decoration_unstable_v1_server_h with a custom command
+[90/396] Generating protocol/xdg_decoration_unstable_v1_client_h with a custom command
+[91/396] Generating protocol/xdg_foreign_unstable_v1_c with a custom command
+[92/396] Generating protocol/xdg_foreign_unstable_v1_server_h with a custom command
+[93/396] Generating protocol/ext_transient_seat_v1_c with a custom command
+[94/396] Generating protocol/ext_transient_seat_v1_server_h with a custom command
+[95/396] Generating protocol/xdg_foreign_unstable_v2_c with a custom command
+[96/396] Generating protocol/xdg_foreign_unstable_v2_server_h with a custom command
+[97/396] Generating protocol/xdg_output_unstable_v1_c with a custom command
+[98/396] Generating protocol/xdg_output_unstable_v1_server_h with a custom command
+[99/396] Generating protocol/aqueous_capture_color_v1_c with a custom command
+[100/396] Generating protocol/aqueous_capture_color_v1_server_h with a custom command
+[101/396] Generating protocol/drm_c with a custom command
+[102/396] Generating protocol/drm_server_h with a custom command
+[103/396] Generating protocol/drm_client_h with a custom command
+[104/396] Generating protocol/input_method_unstable_v2_c with a custom command
+[105/396] Generating protocol/input_method_unstable_v2_server_h with a custom command
+[106/396] Generating protocol/kde_server_decoration_c with a custom command
+[107/396] Generating protocol/kde_server_decoration_server_h with a custom command
+[108/396] Generating protocol/virtual_keyboard_unstable_v1_c with a custom command
+[109/396] Generating protocol/virtual_keyboard_unstable_v1_server_h with a custom command
+[110/396] Generating protocol/wlr_data_control_unstable_v1_c with a custom command
+[111/396] Generating protocol/wlr_data_control_unstable_v1_server_h with a custom command
+[112/396] Generating protocol/wlr_export_dmabuf_unstable_v1_c with a custom command
+[113/396] Generating protocol/wlr_export_dmabuf_unstable_v1_server_h with a custom command
+[114/396] Generating protocol/wlr_foreign_toplevel_management_unstable_v1_c with a custom command
+[115/396] Generating protocol/wlr_foreign_toplevel_management_unstable_v1_server_h with a custom command
+[116/396] Generating protocol/wlr_gamma_control_unstable_v1_c with a custom command
+[117/396] Generating protocol/wlr_gamma_control_unstable_v1_server_h with a custom command
+[118/396] Generating protocol/wlr_layer_shell_unstable_v1_c with a custom command
+[119/396] Generating protocol/wlr_layer_shell_unstable_v1_server_h with a custom command
+[120/396] Generating protocol/wlr_output_management_unstable_v1_c with a custom command
+[121/396] Generating protocol/wlr_output_power_management_unstable_v1_c with a custom command
+[122/396] Generating protocol/wlr_output_power_management_unstable_v1_server_h with a custom command
+[123/396] Generating protocol/wlr_screencopy_unstable_v1_c with a custom command
+[124/396] Generating protocol/wlr_output_management_unstable_v1_server_h with a custom command
+[125/396] Generating protocol/wlr_virtual_pointer_unstable_v1_c with a custom command
+[126/396] Generating protocol/wlr_virtual_pointer_unstable_v1_server_h with a custom command
+[127/396] Generating protocol/wlr_screencopy_unstable_v1_server_h with a custom command
+[128/396] Generating backend/drm/pnpids.c with a custom command (wrapped by meson to capture output, to feed input)
+[129/396] Generating render/vulkan/shaders/quad.frag_spv with a custom command
+[130/396] Generating render/vulkan/shaders/texture.frag_spv with a custom command
+[131/396] Generating render/vulkan/shaders/common.vert_spv with a custom command
+[132/396] Generating render/vulkan/shaders/output.frag_spv with a custom command
+[133/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_ext-foreign-toplevel-list-v1-protocol.c.o
+[134/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_ext-idle-notify-v1-protocol.c.o
+[135/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_xdg-system-bell-v1-protocol.c.o
+[136/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_xwayland-shell-v1-protocol.c.o
+[137/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_presentation-time-protocol.c.o
+[138/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_viewporter-protocol.c.o
+[139/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_xdg-shell-protocol.c.o
+[140/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_color-representation-v1-protocol.c.o
+[141/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_content-type-v1-protocol.c.o
+[142/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_cursor-shape-v1-protocol.c.o
+[143/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_ext-session-lock-v1-protocol.c.o
+[144/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_ext-workspace-v1-protocol.c.o
+[145/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_fifo-v1-protocol.c.o
+[146/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_fractional-scale-v1-protocol.c.o
+[147/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_security-context-v1-protocol.c.o
+[148/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_single-pixel-buffer-v1-protocol.c.o
+[149/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_xdg-activation-v1-protocol.c.o
+[150/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_xdg-toplevel-drag-v1-protocol.c.o
+[151/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_xdg-dialog-v1-protocol.c.o
+[152/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_tearing-control-v1-protocol.c.o
+[153/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_color-management-v1-protocol.c.o
+[154/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_ext-image-copy-capture-v1-protocol.c.o
+[155/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_ext-data-control-v1-protocol.c.o
+[156/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_commit-timing-v1-protocol.c.o
+[157/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_linux-drm-syncobj-v1-protocol.c.o
+[158/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_xdg-toplevel-icon-v1-protocol.c.o
+[159/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_xdg-toplevel-tag-v1-protocol.c.o
+[160/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_idle-inhibit-unstable-v1-protocol.c.o
+[161/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_alpha-modifier-v1-protocol.c.o
+[162/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_drm-lease-v1-protocol.c.o
+[163/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_ext-image-capture-source-v1-protocol.c.o
+[164/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_keyboard-shortcuts-inhibit-unstable-v1-protocol.c.o
+[165/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_linux-dmabuf-v1-protocol.c.o
+[166/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_tablet-v2-protocol.c.o
+[167/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_input-method-unstable-v2-protocol.c.o
+[168/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_pointer-constraints-unstable-v1-protocol.c.o
+[169/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_aqueous-capture-color-v1-protocol.c.o
+[170/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_wlr-export-dmabuf-unstable-v1-protocol.c.o
+[171/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_xdg-foreign-unstable-v2-protocol.c.o
+[172/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_wlr-output-management-unstable-v1-protocol.c.o
+[173/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_server-decoration-protocol.c.o
+[174/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_wlr-layer-shell-unstable-v1-protocol.c.o
+[175/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_xdg-foreign-unstable-v1-protocol.c.o
+[176/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_primary-selection-unstable-v1-protocol.c.o
+[177/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_relative-pointer-unstable-v1-protocol.c.o
+[178/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_xdg-decoration-unstable-v1-protocol.c.o
+[179/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_xdg-output-unstable-v1-protocol.c.o
+[180/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_ext-transient-seat-v1-protocol.c.o
+[181/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_text-input-unstable-v3-protocol.c.o
+[182/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_drm-protocol.c.o
+[183/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_wlr-foreign-toplevel-management-unstable-v1-protocol.c.o
+[184/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_wlr-gamma-control-unstable-v1-protocol.c.o
+[185/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_wlr-output-power-management-unstable-v1-protocol.c.o
+[186/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_wlr-screencopy-unstable-v1-protocol.c.o
+[187/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_pointer-gestures-unstable-v1-protocol.c.o
+[188/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_virtual-keyboard-unstable-v1-protocol.c.o
+[189/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_wlr-data-control-unstable-v1-protocol.c.o
+[190/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._protocol_wlr-virtual-pointer-unstable-v1-protocol.c.o
+[191/396] Compiling C object libwlroots-0.20.so.p/render_dmabuf_linux.c.o
+[192/396] Compiling C object libwlroots-0.20.so.p/render_dmabuf.c.o
+[193/396] Compiling C object libwlroots-0.20.so.p/render_swapchain.c.o
+[194/396] Compiling C object libwlroots-0.20.so.p/render_color_lcms2.c.o
+[195/396] Compiling C object libwlroots-0.20.so.p/render_pixman_pixel_format.c.o
+[196/396] Compiling C object libwlroots-0.20.so.p/render_pixel_format.c.o
+[197/396] Compiling C object libwlroots-0.20.so.p/render_pass.c.o
+[198/396] Compiling C object libwlroots-0.20.so.p/render_wlr_texture.c.o
+[199/396] Compiling C object libwlroots-0.20.so.p/render_allocator_shm.c.o
+[200/396] Compiling C object libwlroots-0.20.so.p/render_pixman_pass.c.o
+[201/396] Compiling C object libwlroots-0.20.so.p/render_drm_syncobj.c.o
+[202/396] Compiling C object libwlroots-0.20.so.p/render_allocator_drm_dumb.c.o
+[203/396] Compiling C object libwlroots-0.20.so.p/render_allocator_gbm.c.o
+[204/396] Compiling C object libwlroots-0.20.so.p/render_drm_syncobj_merger.c.o
+[205/396] Compiling C object libwlroots-0.20.so.p/render_allocator_allocator.c.o
+[206/396] Compiling C object libwlroots-0.20.so.p/render_drm_format_set.c.o
+[207/396] Compiling C object libwlroots-0.20.so.p/backend_drm_backend.c.o
+[208/396] Compiling C object libwlroots-0.20.so.p/render_color.c.o
+[209/396] Compiling C object libwlroots-0.20.so.p/render_color_pipeline.c.o
+[210/396] Compiling C object libwlroots-0.20.so.p/render_pixman_renderer.c.o
+[211/396] Compiling C object libwlroots-0.20.so.p/render_vulkan_util.c.o
+[212/396] Compiling C object libwlroots-0.20.so.p/backend_drm_properties.c.o
+[213/396] Compiling C object libwlroots-0.20.so.p/backend_drm_monitor.c.o
+[214/396] Compiling C object libwlroots-0.20.so.p/backend_drm_renderer.c.o
+[215/396] Compiling C object libwlroots-0.20.so.p/backend_libinput_switch.c.o
+[216/396] Compiling C object libwlroots-0.20.so.p/render_wlr_renderer.c.o
+[217/396] Compiling C object libwlroots-0.20.so.p/backend_drm_fb.c.o
+[218/396] Compiling C object libwlroots-0.20.so.p/backend_libinput_keyboard.c.o
+[219/396] Compiling C object libwlroots-0.20.so.p/render_vulkan_copy.c.o
+[220/396] Compiling C object libwlroots-0.20.so.p/backend_backend.c.o
+[221/396] Compiling C object libwlroots-0.20.so.p/render_vulkan_copy_allocator.c.o
+[222/396] Compiling C object libwlroots-0.20.so.p/backend_session_session.c.o
+[223/396] Compiling C object libwlroots-0.20.so.p/backend_libinput_backend.c.o
+[224/396] Compiling C object libwlroots-0.20.so.p/backend_drm_legacy.c.o
+[225/396] Compiling C object libwlroots-0.20.so.p/backend_libinput_touch.c.o
+[226/396] Compiling C object libwlroots-0.20.so.p/backend_libinput_events.c.o
+[227/396] Compiling C object libwlroots-0.20.so.p/backend_libinput_tablet_pad.c.o
+[228/396] Compiling C object libwlroots-0.20.so.p/backend_drm_util.c.o
+[229/396] Compiling C object libwlroots-0.20.so.p/backend_libinput_tablet_tool.c.o
+[230/396] Compiling C object libwlroots-0.20.so.p/backend_headless_backend.c.o
+[231/396] Compiling C object libwlroots-0.20.so.p/render_vulkan_pixel_format.c.o
+[232/396] Compiling C object libwlroots-0.20.so.p/types_screencopy_sdr.c.o
+[233/396] Compiling C object libwlroots-0.20.so.p/backend_headless_output.c.o
+[234/396] Compiling C object libwlroots-0.20.so.p/backend_libinput_pointer.c.o
+[235/396] Compiling C object libwlroots-0.20.so.p/backend_drm_atomic.c.o
+[236/396] Compiling C object libwlroots-0.20.so.p/backend_x11_input_device.c.o
+[237/396] Compiling C object libwlroots-0.20.so.p/types_data_device_wlr_data_offer.c.o
+[238/396] Compiling C object libwlroots-0.20.so.p/backend_multi_backend.c.o
+[239/396] Compiling C object libwlroots-0.20.so.p/types_ext_image_capture_source_v1_foreign_toplevel.c.o
+[240/396] Compiling C object libwlroots-0.20.so.p/backend_drm_color_pipeline.c.o
+[241/396] Compiling C object libwlroots-0.20.so.p/types_ext_image_capture_source_v1_base.c.o
+[242/396] Compiling C object libwlroots-0.20.so.p/backend_wayland_seat.c.o
+[243/396] Compiling C object libwlroots-0.20.so.p/types_data_device_wlr_data_device.c.o
+[244/396] Compiling C object libwlroots-0.20.so.p/types_data_device_wlr_data_source.c.o
+[245/396] Compiling C object libwlroots-0.20.so.p/backend_wayland_pointer.c.o
+[246/396] Compiling C object libwlroots-0.20.so.p/types_scene_drag_icon.c.o
+[247/396] Compiling C object libwlroots-0.20.so.p/types_ext_image_capture_source_v1_output.c.o
+[248/396] Compiling C object libwlroots-0.20.so.p/types_output_state.c.o
+[249/396] Compiling C object libwlroots-0.20.so.p/render_vulkan_texture.c.o
+[250/396] Compiling C object libwlroots-0.20.so.p/types_scene_output_layout.c.o
+[251/396] Compiling C object libwlroots-0.20.so.p/types_scene_xdg_shell.c.o
+[252/396] Compiling C object libwlroots-0.20.so.p/types_data_device_wlr_drag.c.o
+[253/396] Compiling C object libwlroots-0.20.so.p/types_scene_layer_shell_v1.c.o
+[254/396] Compiling C object libwlroots-0.20.so.p/types_ext_image_capture_source_v1_scene.c.o
+[255/396] Compiling C object libwlroots-0.20.so.p/backend_drm_libliftoff.c.o
+[256/396] Compiling C object libwlroots-0.20.so.p/types_scene_subsurface_tree.c.o
+[257/396] Compiling C object libwlroots-0.20.so.p/backend_wayland_backend.c.o
+[258/396] Compiling C object libwlroots-0.20.so.p/backend_wayland_tablet_v2.c.o
+[259/396] Compiling C object libwlroots-0.20.so.p/types_output_presentation.c.o
+[260/396] Compiling C object libwlroots-0.20.so.p/backend_x11_backend.c.o
+[261/396] Compiling C object libwlroots-0.20.so.p/types_output_swapchain.c.o
+[262/396] Compiling C object libwlroots-0.20.so.p/types_tablet_v2_wlr_tablet_v2_tablet.c.o
+[263/396] Compiling C object libwlroots-0.20.so.p/types_output_render.c.o
+[264/396] Compiling C object libwlroots-0.20.so.p/types_buffer_resource.c.o
+[265/396] Compiling C object libwlroots-0.20.so.p/backend_x11_output.c.o
+[266/396] Compiling C object libwlroots-0.20.so.p/types_buffer_client.c.o
+[267/396] Compiling C object libwlroots-0.20.so.p/types_buffer_dmabuf.c.o
+[268/396] Compiling C object libwlroots-0.20.so.p/types_xdg_shell_wlr_xdg_shell.c.o
+[269/396] Compiling C object libwlroots-0.20.so.p/types_buffer_readonly_data.c.o
+[270/396] Compiling C object libwlroots-0.20.so.p/types_buffer_buffer.c.o
+[271/396] Compiling C object libwlroots-0.20.so.p/types_tablet_v2_wlr_tablet_v2.c.o
+[272/396] Compiling C object libwlroots-0.20.so.p/types_wlr_alpha_modifier_v1.c.o
+[273/396] Compiling C object libwlroots-0.20.so.p/render_vulkan_vulkan.c.o
+[274/396] Compiling C object libwlroots-0.20.so.p/types_output_cursor.c.o
+[275/396] Compiling C object libwlroots-0.20.so.p/meson-generated_.._backend_drm_pnpids.c.o
+[276/396] Compiling C object libwlroots-0.20.so.p/types_seat_wlr_seat.c.o
+[277/396] Compiling C object libwlroots-0.20.so.p/types_xdg_shell_wlr_xdg_popup.c.o
+[278/396] Compiling C object libwlroots-0.20.so.p/types_scene_surface.c.o
+[279/396] Compiling C object libwlroots-0.20.so.p/types_seat_wlr_seat_keyboard.c.o
+[280/396] Compiling C object libwlroots-0.20.so.p/render_vulkan_pass.c.o
+[281/396] Compiling C object libwlroots-0.20.so.p/backend_wayland_output.c.o
+[282/396] Compiling C object libwlroots-0.20.so.p/types_seat_wlr_seat_touch.c.o
+[283/396] Compiling C object libwlroots-0.20.so.p/types_wlr_content_type_v1.c.o
+[284/396] Compiling C object libwlroots-0.20.so.p/types_seat_wlr_seat_pointer.c.o
+[285/396] Compiling C object libwlroots-0.20.so.p/types_wlr_damage_ring.c.o
+[286/396] Compiling C object libwlroots-0.20.so.p/types_xdg_shell_wlr_xdg_positioner.c.o
+[287/396] Compiling C object libwlroots-0.20.so.p/types_output_output.c.o
+[288/396] Compiling C object libwlroots-0.20.so.p/types_xdg_shell_wlr_xdg_surface.c.o
+[289/396] Compiling C object libwlroots-0.20.so.p/types_wlr_input_device.c.o
+[290/396] Compiling C object libwlroots-0.20.so.p/types_wlr_export_dmabuf_v1.c.o
+[291/396] Compiling C object libwlroots-0.20.so.p/types_wlr_fixes.c.o
+[292/396] Compiling C object libwlroots-0.20.so.p/types_wlr_color_representation_v1.c.o
+[293/396] Compiling C object libwlroots-0.20.so.p/types_wlr_cursor_shape_v1.c.o
+[294/396] Compiling C object libwlroots-0.20.so.p/types_wlr_drm.c.o
+[295/396] Compiling C object libwlroots-0.20.so.p/types_tablet_v2_wlr_tablet_v2_pad.c.o
+[296/396] Compiling C object libwlroots-0.20.so.p/types_wlr_ext_foreign_toplevel_list_v1.c.o
+[297/396] Compiling C object libwlroots-0.20.so.p/types_tablet_v2_wlr_tablet_v2_tool.c.o
+[298/396] Compiling C object libwlroots-0.20.so.p/types_wlr_idle_inhibit_v1.c.o
+[299/396] Compiling C object libwlroots-0.20.so.p/types_wlr_fractional_scale_v1.c.o
+[300/396] Compiling C object libwlroots-0.20.so.p/types_xdg_shell_wlr_xdg_toplevel.c.o
+[301/396] Compiling C object libwlroots-0.20.so.p/types_wlr_gamma_control_v1.c.o
+[302/396] Compiling C object libwlroots-0.20.so.p/types_wlr_idle_notify_v1.c.o
+[303/396] Compiling C object libwlroots-0.20.so.p/types_wlr_output_layer.c.o
+[304/396] Compiling C object libwlroots-0.20.so.p/types_wlr_keyboard_shortcuts_inhibit_v1.c.o
+[305/396] Compiling C object libwlroots-0.20.so.p/types_wlr_fifo_v1.c.o
+[306/396] Compiling C object libwlroots-0.20.so.p/types_wlr_aqueous_capture_color_v1.c.o
+[307/396] Compiling C object libwlroots-0.20.so.p/types_wlr_output_power_management_v1.c.o
+[308/396] Compiling C object libwlroots-0.20.so.p/types_wlr_data_control_v1.c.o
+[309/396] Compiling C object libwlroots-0.20.so.p/types_wlr_ext_data_control_v1.c.o
+[310/396] Compiling C object libwlroots-0.20.so.p/types_wlr_pointer.c.o
+[311/396] Compiling C object libwlroots-0.20.so.p/types_wlr_keyboard_group.c.o
+[312/396] Compiling C object libwlroots-0.20.so.p/types_wlr_keyboard.c.o
+[313/396] Compiling C object libwlroots-0.20.so.p/render_vulkan_renderer.c.o
+[314/396] Compiling C object libwlroots-0.20.so.p/types_wlr_region.c.o
+[315/396] Compiling C object libwlroots-0.20.so.p/types_wlr_primary_selection.c.o
+[316/396] Compiling C object libwlroots-0.20.so.p/types_wlr_pointer_constraints_v1.c.o
+[317/396] Compiling C object libwlroots-0.20.so.p/types_wlr_switch.c.o
+[318/396] Compiling C object libwlroots-0.20.so.p/types_wlr_pointer_gestures_v1.c.o
+[319/396] Compiling C object libwlroots-0.20.so.p/types_wlr_linux_drm_syncobj_v1.c.o
+[320/396] Compiling C object libwlroots-0.20.so.p/types_wlr_relative_pointer_v1.c.o
+[321/396] Compiling C object libwlroots-0.20.so.p/types_wlr_input_method_v2.c.o
+[322/396] Compiling C object libwlroots-0.20.so.p/types_wlr_foreign_toplevel_management_v1.c.o
+[323/396] Compiling C object libwlroots-0.20.so.p/types_wlr_tablet_tool.c.o
+[324/396] Compiling C object libwlroots-0.20.so.p/types_wlr_tablet_pad.c.o
+[325/396] Compiling C object libwlroots-0.20.so.p/types_wlr_primary_selection_v1.c.o
+[326/396] Compiling C object libwlroots-0.20.so.p/types_wlr_layer_shell_v1.c.o
+[327/396] Compiling C object libwlroots-0.20.so.p/types_wlr_single_pixel_buffer_v1.c.o
+[328/396] Compiling C object libwlroots-0.20.so.p/types_wlr_output_layout.c.o
+[329/396] Compiling C object libwlroots-0.20.so.p/types_wlr_touch.c.o
+[330/396] Compiling C object libwlroots-0.20.so.p/types_wlr_commit_timing_v1.c.o
+[331/396] Compiling C object libwlroots-0.20.so.p/types_wlr_server_decoration.c.o
+[332/396] Compiling C object libwlroots-0.20.so.p/types_wlr_tearing_control_v1.c.o
+[333/396] Compiling C object libwlroots-0.20.so.p/types_wlr_output_swapchain_manager.c.o
+[334/396] Compiling C object libwlroots-0.20.so.p/types_wlr_xcursor_manager.c.o
+[335/396] Compiling C object libwlroots-0.20.so.p/types_wlr_cursor.c.o
+[336/396] Compiling C object libwlroots-0.20.so.p/types_wlr_subcompositor.c.o
+[337/396] Compiling C object libwlroots-0.20.so.p/types_wlr_transient_seat_v1.c.o
+[338/396] Compiling C object libwlroots-0.20.so.p/types_wlr_color_management_v1.c.o
+[339/396] Compiling C object libwlroots-0.20.so.p/backend_drm_drm.c.o
+[340/396] Compiling C object libwlroots-0.20.so.p/types_wlr_viewporter.c.o
+[341/396] Compiling C object libwlroots-0.20.so.p/types_wlr_security_context_v1.c.o
+[342/396] Compiling C object libwlroots-0.20.so.p/types_wlr_session_lock_v1.c.o
+[343/396] Compiling C object libwlroots-0.20.so.p/types_wlr_ext_workspace_v1.c.o
+[344/396] Compiling C object libwlroots-0.20.so.p/types_wlr_xdg_foreign_registry.c.o
+[345/396] Compiling C object libwlroots-0.20.so.p/types_wlr_virtual_keyboard_v1.c.o
+[346/396] Compiling C object libwlroots-0.20.so.p/util_fd.c.o
+[347/396] Compiling C object libwlroots-0.20.so.p/util_mem.c.o
+[348/396] Compiling C object libwlroots-0.20.so.p/types_wlr_text_input_v3.c.o
+[349/396] Compiling C object libwlroots-0.20.so.p/util_addon.c.o
+[350/396] Compiling C object libwlroots-0.20.so.p/types_wlr_xdg_system_bell_v1.c.o
+[351/396] Compiling C object libwlroots-0.20.so.p/util_array.c.o
+[352/396] Compiling C object libwlroots-0.20.so.p/types_wlr_ext_image_copy_capture_v1.c.o
+[353/396] Compiling C object libwlroots-0.20.so.p/types_wlr_shm.c.o
+[354/396] Compiling C object libwlroots-0.20.so.p/util_global.c.o
+[355/396] Compiling C object libwlroots-0.20.so.p/util_set.c.o
+[356/396] Compiling C object libwlroots-0.20.so.p/util_env.c.o
+[357/396] Compiling C object libwlroots-0.20.so.p/types_wlr_xdg_dialog_v1.c.o
+[358/396] Compiling C object libwlroots-0.20.so.p/types_wlr_presentation_time.c.o
+[359/396] Compiling C object libwlroots-0.20.so.p/types_wlr_xdg_toplevel_tag_v1.c.o
+[360/396] Compiling C object libwlroots-0.20.so.p/util_time.c.o
+[361/396] Compiling C object libwlroots-0.20.so.p/util_version.c.o
+[362/396] Compiling C object libwlroots-0.20.so.p/types_wlr_compositor.c.o
+[363/396] Compiling C object libwlroots-0.20.so.p/util_token.c.o
+[364/396] Compiling C object libwlroots-0.20.so.p/util_rect_union.c.o
+[365/396] Compiling C object libwlroots-0.20.so.p/types_wlr_virtual_pointer_v1.c.o
+[366/396] Compiling C object libwlroots-0.20.so.p/util_shm.c.o
+[367/396] Compiling C object libwlroots-0.20.so.p/util_utf8.c.o
+[368/396] Compiling C object libwlroots-0.20.so.p/types_wlr_xdg_foreign_v2.c.o
+[369/396] Compiling C object libwlroots-0.20.so.p/types_wlr_xdg_toplevel_drag_v1.c.o
+[370/396] Compiling C object libwlroots-0.20.so.p/util_log.c.o
+[371/396] Compiling C object libwlroots-0.20.so.p/util_transform.c.o
+[372/396] Compiling C object libwlroots-0.20.so.p/util_matrix.c.o
+[373/396] Compiling C object libwlroots-0.20.so.p/types_wlr_xdg_activation_v1.c.o
+[374/396] Compiling C object libwlroots-0.20.so.p/types_wlr_output_management_v1.c.o
+[375/396] Compiling C object libwlroots-0.20.so.p/types_wlr_xdg_decoration_v1.c.o
+[376/396] Compiling C object libwlroots-0.20.so.p/types_wlr_xdg_foreign_v1.c.o
+[377/396] Compiling C object libwlroots-0.20.so.p/util_box.c.o
+[378/396] Compiling C object libwlroots-0.20.so.p/types_wlr_xdg_output_v1.c.o
+[379/396] Compiling C object libwlroots-0.20.so.p/types_wlr_screencopy_v1.c.o
+[380/396] Compiling C object libwlroots-0.20.so.p/xwayland_sockets.c.o
+[381/396] Compiling C object libwlroots-0.20.so.p/types_wlr_linux_dmabuf_v1.c.o
+[382/396] Compiling C object libwlroots-0.20.so.p/xwayland_shell.c.o
+[383/396] Compiling C object libwlroots-0.20.so.p/types_wlr_xdg_toplevel_icon_v1.c.o
+[384/396] Compiling C object libwlroots-0.20.so.p/util_region.c.o
+[385/396] Compiling C object libwlroots-0.20.so.p/xwayland_xwayland.c.o
+[386/396] Compiling C object libwlroots-0.20.so.p/xcursor_wlr_xcursor.c.o
+[387/396] Compiling C object libwlroots-0.20.so.p/xwayland_selection_dnd.c.o
+[388/396] Compiling C object libwlroots-0.20.so.p/xwayland_selection_selection.c.o
+[389/396] Compiling C object libwlroots-0.20.so.p/types_wlr_drm_lease_v1.c.o
+[390/396] Compiling C object libwlroots-0.20.so.p/xwayland_server.c.o
+[391/396] Compiling C object libwlroots-0.20.so.p/xwayland_selection_incoming.c.o
+[392/396] Compiling C object libwlroots-0.20.so.p/xwayland_selection_outgoing.c.o
+[393/396] Compiling C object libwlroots-0.20.so.p/xcursor_xcursor.c.o
+[394/396] Compiling C object libwlroots-0.20.so.p/types_scene_wlr_scene.c.o
+[395/396] Compiling C object libwlroots-0.20.so.p/xwayland_xwm.c.o
+[396/396] Linking target libwlroots-0.20.so
+INFO: autodetecting backend as ninja
+INFO: calculating backend command to run: /usr/bin/ninja -C /tmp/aqueous-wlroots-render-hook.89ryOg/build
+ninja: Entering directory `/tmp/aqueous-wlroots-render-hook.89ryOg/build'
+ninja: no work to do.
+Installing subdir /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/backend.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/xcursor.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/xwayland.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/interfaces/wlr_pointer.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/interfaces
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/interfaces/wlr_buffer.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/interfaces
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/interfaces/wlr_tablet_pad.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/interfaces
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/interfaces/wlr_switch.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/interfaces
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/interfaces/wlr_output.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/interfaces
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/interfaces/wlr_touch.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/interfaces
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/interfaces/wlr_keyboard.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/interfaces
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/interfaces/wlr_ext_image_capture_source_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/interfaces
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/interfaces/wlr_tablet_tool.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/interfaces
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/backend/session.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/backend
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/backend/libinput.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/backend
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/backend/wayland.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/backend
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/backend/multi.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/backend
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/backend/interface.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/backend
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/backend/headless.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/backend
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/backend/drm.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/backend
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/backend/x11.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/backend
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/xwayland/shell.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/xwayland
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/xwayland/server.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/xwayland
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/xwayland/xwayland.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/xwayland
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/render/wlr_renderer.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/render
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/render/allocator.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/render
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/render/color.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/render
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/render/pixman.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/render
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/render/vulkan.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/render
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/render/dmabuf.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/render
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/render/interface.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/render
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/render/drm_syncobj.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/render
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/render/drm_format_set.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/render
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/render/wlr_texture.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/render
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/render/swapchain.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/render
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/render/pass.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/render
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xdg_foreign_v2.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_subcompositor.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_data_control_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_pointer.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_output_swapchain_manager.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_compositor.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xdg_shell.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_keyboard_group.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_buffer.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_damage_ring.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_output_layer.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_idle_inhibit_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_tablet_pad.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_fractional_scale_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_output_presentation.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_switch.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_virtual_keyboard_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xdg_decoration_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_layer_shell_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xcursor_manager.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xdg_output_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_linux_dmabuf_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_screencopy_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xdg_foreign_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_presentation_time.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_output.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_touch.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_ext_foreign_toplevel_list_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_scene.h.orig to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_color_management_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_tablet_v2.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_foreign_toplevel_management_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xdg_foreign_registry.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_security_context_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_drm_lease_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_ext_data_control_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_gamma_control_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_content_type_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_linux_drm_syncobj_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xdg_activation_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xdg_toplevel_drag_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_output_management_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_drm.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_alpha_modifier_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_fifo_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xdg_toplevel_tag_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_server_decoration.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_data_device.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_single_pixel_buffer_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_pointer_gestures_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_ext_workspace_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xdg_toplevel_icon_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_keyboard.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_transient_seat_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_cursor.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_cursor_shape_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_viewporter.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_text_input_v3.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_primary_selection.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_shm.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_color_representation_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_commit_timing_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_ext_image_copy_capture_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xdg_dialog_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_virtual_pointer_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_relative_pointer_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_fixes.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_scene.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_tearing_control_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_xdg_system_bell_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_idle_notify_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_output_power_management_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_seat.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_ext_image_capture_source_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_tablet_tool.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_export_dmabuf_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_output_layout.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_pointer_constraints_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_input_method_v2.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_input_device.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_session_lock_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/types/wlr_primary_selection_v1.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/types
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/util/addon.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/util
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/util/transform.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/util
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/util/box.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/util
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/util/edges.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/util
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/util/log.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/util
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/source/include/wlr/util/region.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr/util
+Installing libwlroots-0.20.so to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/lib
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/build/include/wlr/config.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/build/include/wlr/version.h to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/include/wlroots-0.20/wlr
+Installing /tmp/aqueous-wlroots-render-hook.89ryOg/build/meson-private/wlroots-0.20.pc to /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/lib/pkgconfig
+PASS exact pointer enter history: duplicates, wrap, age, eviction, event provenance
+PASS: shared gamma initialization, boundaries, clipping, dense/random encoder equivalence
+PASS: byte-exact HDR/SDR pixels, gamuts, white changes, odd dimensions, unaligned rows and padding
+PASS: 10-bit screencopy formats, packing, stride, HDR colors and SDR white levels
+PASS: scRGB snapshots, committed color transitions, live presentation pacing, source/clone lifetimes
+PASS: logical input, visual clipping/occlusion, old/new damage, output membership, nested transforms and lifetime
+PASS: render path requirements, color transforms and completion-gated retirement
+PASS: xdg-output v1 change detection, client isolation, completion and lifetime
+PASS: xdg-output v2 change detection, client isolation, completion and lifetime
+PASS: xdg-output v3 change detection, client isolation, completion and lifetime
+PASS empty damage: buffer replacement, texture invalidation, wait reset, real/full damage, resize and map/unmap
+PASS actual pointer handlers: focus/late binds, multiple resources, same-client surfaces, seat isolation, non-enter serials, inert resources and cleanup
+PASS text-input v1/v2: buffering, events, panel hints, focus, inert requests and invalid actions
+PASS DMA-BUF v4/v5/v6: scanout and sampling feedback, main_device version, sampling selection and params errors
+PASS presentation-time v1/v2/v3: refresh flags, frame attribution, retries, overlay promotion and lifetime
+PASS: startup fallback policy, HDR/SDR connector state, fence transitions
+00:00:00.000 [ERROR] [/tmp/aqueous-wlroots-render-hook.89ryOg/source/backend/drm/color_pipeline.c:64] Invalid AQUEOUS_DRM_COLOR_PIPELINE (expected on, auto or off)
+00:00:00.000 [ERROR] [/tmp/aqueous-wlroots-render-hook.89ryOg/source/backend/drm/color_pipeline.c:64] Invalid AQUEOUS_DRM_COLOR_PIPELINE (expected on, auto or off)
+00:00:00.000 [ERROR] [/tmp/aqueous-wlroots-render-hook.89ryOg/source/backend/drm/color_pipeline.c:64] Invalid AQUEOUS_DRM_COLOR_PIPELINE (expected on, auto or off)
+00:00:00.000 [ERROR] [/tmp/aqueous-wlroots-render-hook.89ryOg/source/backend/drm/color_pipeline.c:64] Invalid AQUEOUS_DRM_COLOR_PIPELINE (expected on, auto or off)
+00:00:00.000 [ERROR] [/tmp/aqueous-wlroots-render-hook.89ryOg/source/backend/drm/color_pipeline.c:64] Invalid AQUEOUS_DRM_COLOR_PIPELINE (expected on, auto or off)
+00:00:00.000 [ERROR] [/tmp/aqueous-wlroots-render-hook.89ryOg/source/backend/drm/color_pipeline.c:64] Invalid AQUEOUS_DRM_COLOR_PIPELINE (expected on, auto or off)
+PASS: color pipelines default on; auto/on enable AMD, NVIDIA/nouveau and Intel; off stays disabled
+PASS: amdgpu matrix clamp compensates via the pre-CTM multiplier; missing multiplier and over-range offsets compose; other vendors unchanged
+PASS: 512 speculative commits, failure cleanup, plane assignment, retained overlays, bypass, LUT resampling, PQ normalization
+PASS: color pipeline topology, numeric mapping, buffer ownership, atomic cleanup
+PASS: 6000 two-output atomic transactions + 2000 disable/re-enable transactions, RLIMIT_NOFILE=64, exports=9000, commits=4000, baseline=3; zero retained FDs/blobs after teardown
+PASS: 6000 two-output atomic transactions + 2000 disable/re-enable transactions, RLIMIT_NOFILE=64, exports=9000, commits=4000, baseline=3; zero retained FDs/blobs after teardown
+PASS: negative control rejected (lost input fence)
+PASS: original synchronization errno survives logging, syncobj destruction and FD cleanup
+PASS: original synchronization errno survives logging, syncobj destruction and FD cleanup
+PASS: negative control rejected (lost-original-error)
+PASS: 6000 two-output releases; scene submission ordering, surface detach, rejected/completed failures, multi-output fences, EMFILE diagnostics, bounded recovery, no early release; RLIMIT_NOFILE=64 baseline=3
+PASS: 6000 two-output releases; scene submission ordering, surface detach, rejected/completed failures, multi-output fences, EMFILE diagnostics, bounded recovery, no early release; RLIMIT_NOFILE=64 baseline=3
+PASS: negative control rejected (lost waiter allocation)
+PASS: negative control rejected (drop-earlier-fence)
+PASS: negative control rejected (availability-as-completion)
+PASS: negative control rejected (ignored-publication)
+PASS: negative control rejected (ignored-deferred-failure)
+PASS: negative control rejected (ignored-scene-failure)
+PASS: negative control rejected (pre-submit-release)
+PASS: negative control rejected (lost-generation-ref)
+PASS: negative control rejected (wait-rejected-frame)
+PASS: negative control rejected (missing-submitted-release)
+PASS: DRM synchronization production functions (plain + ASan/UBSan)
+PASS: 6000 Vulkan frames (retain_until_destroy=0), two output buffers/command slots, RLIMIT_NOFILE=64, baseline=3 after each frame and teardown
+PASS: 6000 Vulkan frames (retain_until_destroy=1), two output buffers/command slots, RLIMIT_NOFILE=64, baseline=3 after each frame and teardown
+PASS: acquire/export/import/publication faults, FD/lock ownership, recovery, stage scopes, callbacks
+PASS: 6000 Vulkan frames (retain_until_destroy=0), two output buffers/command slots, RLIMIT_NOFILE=64, baseline=3 after each frame and teardown
+PASS: 6000 Vulkan frames (retain_until_destroy=1), two output buffers/command slots, RLIMIT_NOFILE=64, baseline=3 after each frame and teardown
+PASS: acquire/export/import/publication faults, FD/lock ownership, recovery, stage scopes, callbacks
+PASS: negative control rejected (acquire-continues)
+PASS: negative control rejected (publication-ignored)
+PASS: negative control rejected (copy-readiness-bypassed)
+PASS: negative control rejected (wait-after-ownership)
+PASS: negative control rejected (signal-empty-scope)
+PASS: negative control rejected (device-loss-cancelled)
+PASS: negative control rejected (timeout-completed)
+PASS: negative control rejected (timeout-no-retry)
+PASS: negative control rejected (device-loss-not-replaced)
+PASS: negative control rejected (copy-device-loss-published)
+PASS: negative control rejected (recover-allocated-point)
+PASS: negative control rejected (wait-semaphores-pooled)
+PASS: negative control rejected (unsignaled-sync-file-skipped)
+PASS: negative control rejected (unsignaled-timeline-skipped)
+PASS: negative control rejected (acquire-streak-ignored)
+PASS: Vulkan synchronization production functions (plain + ASan/UBSan)
+PASS: Vulkan candidate ordering, restrictions, failure continuation and ownership (plain)
+PASS: Vulkan candidate ordering, restrictions, failure continuation and ownership (asan)
+PASS: negative control rejected (software-first)
+PASS: negative control rejected (preference-ignored)
+PASS: negative control rejected (explicit-device-ignored)
+PASS: negative control rejected (stop-after-first-failure)
+PASS: negative control rejected (headless-backend-preferred)
+PASS: negative control rejected (output-count-reversed)
+PASS XWayland hint flags, fallback sizes, and removal notifications
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-protocol-7fgvzrw6/drm-lease-source.h:181] wlr_drm_create_lease failed
+PASS protocol: failure
+PASS protocol: reject
+PASS protocol: ignore
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-protocol-7fgvzrw6/drm-lease-source.h:325] Invalid request
+PASS protocol: withdraw-pending
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-protocol-7fgvzrw6/drm-lease-source.h:255] Failed to request connector
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-protocol-7fgvzrw6/drm-lease-source.h:325] Invalid request
+PASS protocol: stale-before
+PASS protocol: device-removed
+PASS protocol: empty
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-protocol-7fgvzrw6/drm-lease-source.h:274] The connector has already been requested
+PASS protocol: duplicate
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-protocol-7fgvzrw6/drm-lease-source.h:263] The connector belongs to another device
+PASS protocol: wrong-device
+PASS protocol: oom
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-protocol-7fgvzrw6/drm-lease-source.h:391] Failed to allocate wlr_drm_lease_request_v1
+PASS protocol: request-oom
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-protocol-7fgvzrw6/drm-lease-source.h:288] Failed to grow connectors request array
+PASS protocol: connector-oom
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-protocol-7fgvzrw6/drm-lease-source.h:325] Invalid request
+PASS protocol: grant-release
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-protocol-7fgvzrw6/drm-lease-source.h:325] Invalid request
+PASS protocol: grant-crash
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-protocol-7fgvzrw6/drm-lease-source.h:325] Invalid request
+PASS protocol: compete
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-backend-8jcuwns_/drm-lease-backend-functions.h:318] Failed to allocate connector CRTC
+00:00:00.000 [ERROR] [/tmp/aqueous-drm-lease-backend-8jcuwns_/drm-lease-backend-functions.h:550] Cannot confirm DRM lease revocation; aborting: Permission denied
+00:00:00.026 [ERROR] [/tmp/aqueous-drm-lease-backend-8jcuwns_/drm-lease-backend-functions.h:582] Cannot blank leased CRTC; aborting: Input/output error
+PASS backend: leased connector retention, unplug/removal, kernel release, deferred rediscovery, inactive/shutdown and revocation errors
+PASS allocator: multi-connector lease, failed grant and leased CRTC exclusion preserve the desktop
+PASS cursor-plane: unsupported guards, imminent-commit OK, sticky probe, out-fence tracking
+PASS cursor-plane: BUSY never falls back, fence-signal convergence, EBUSY vs fatal errors, legacy ioctl
+patched wlroots 0.20.3 installed at /home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook
+export PKG_CONFIG_PATH=/home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/lib/pkgconfig
+export LD_LIBRARY_PATH=/home/zoey/Projects/Aqueous/compositor/.deps/wlroots-render-hook/lib

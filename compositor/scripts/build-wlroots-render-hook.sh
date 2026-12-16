@@ -153,6 +153,9 @@ liftoff_source="$source_dir/backend/drm/libliftoff.c"
 grep -Fq 'connector_update_layers_acceptance(&state->connectors[i], test_only)' \
     "$liftoff_source" ||
     die "patched wlroots does not enforce output-layer TEST_ONLY acceptance"
+grep -Fq 'bool is_atomic = conn->backend->iface != &legacy_iface;' \
+    "$source_dir/backend/drm/util.c" ||
+    die "patched wlroots does not advertise HDR colorimetry on the libliftoff interface"
 scene_header="$source_dir/include/wlr/types/wlr_scene.h"
 grep -Fq 'struct wlr_scene_output_layer_candidate' "$scene_header" &&
     grep -Fq 'WLR_AQUEOUS_OUTPUT_LAYER_PROMOTION_VERSION 3' "$scene_header" &&
