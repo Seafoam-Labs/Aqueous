@@ -76,7 +76,7 @@
         ])
       );
   },
-  version ? "1.4.5",
+  version ? "1.4.7",
 }:
 
 assert lib.assertMsg (lib.versionAtLeast wayland-protocols.version "1.50")
