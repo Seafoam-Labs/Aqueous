@@ -14,7 +14,7 @@ python3 compositor/scripts/capture/build.py --output /tmp/aqueous-capture
 python3 compositor/scripts/capture/test_analysis.py
 ```
 
-Aqueous and aqueousctl must already exist under `compositor/zig-out/bin/`, or pass `--compositor` and `--ctl`. The builder verifies SHA-256 hashes of portal 0.8.4 and wlroots 0.20.2 archives, applies the repository's production patch series, then adds diagnostics to **private extracted sources**. Saved patches and build manifests make those changes reviewable. Nothing is installed globally.
+Aqueous and aqueousctl must already exist under `compositor/zig-out/bin/`, or pass `--compositor` and `--ctl`. The builder verifies SHA-256 hashes of portal 0.8.4 and wlroots 0.20.3 archives, applies the repository's production patch series, then adds diagnostics to **private extracted sources**. Saved patches and build manifests make those changes reviewable. Nothing is installed globally.
 
 `--portal-archive PATH` avoids downloading the portal. `--wlroots-archive PATH` overrides the default archive in `compositor/.deps/downloads/`. Use a new build directory for another portal/wlroots build; extraction fails rather than overwriting an existing source tree. `--stage probes` can rebuild just the fixtures in an existing directory.
 

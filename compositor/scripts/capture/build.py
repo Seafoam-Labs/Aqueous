@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 COMPOSITOR = HERE.parents[1]
 REPO = COMPOSITOR.parent
 PORTAL_SHA = '3122966d46ab108f505525bcb2498f9121b446ee8438fbfceb73a7a1fa1ad400'
-WLROOTS_SHA = '972c7ac44b17828f4702bfae7cd8347346a3fb5b2c1076cfa2c3fcedac5ec343'
+WLROOTS_SHA = '5824878b5fde4092656406ff9aa95057329ad4ab62b8e3b346e7afbe6137379f'
 
 
 def run(cmd, **kw):
@@ -165,7 +165,7 @@ def main():
     ap.add_argument('--output', type=Path, required=True)
     ap.add_argument('--stage', choices=['probes', 'portal', 'wlroots', 'all'], default='all')
     ap.add_argument('--portal-archive', type=Path)
-    ap.add_argument('--wlroots-archive', type=Path, default=COMPOSITOR / '.deps/downloads/wlroots-0.20.2.tar.gz')
+    ap.add_argument('--wlroots-archive', type=Path, default=COMPOSITOR / '.deps/downloads/wlroots-0.20.3.tar.gz')
     ap.add_argument('--unrenamed', action='store_true')
     args = ap.parse_args()
     out = args.output.resolve(); out.mkdir(parents=True, exist_ok=True)

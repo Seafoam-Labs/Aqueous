@@ -59,7 +59,7 @@ pkgbase = aqueous
 	options = !strip
 	options = !debug
 	source = aqueous::git+https://github.com/Seafoam-Labs/Aqueous.git#tag=v1.4.7
-	source = wlroots-0.20.2.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.2/wlroots-0.20.2.tar.gz
+	source = wlroots-0.20.3.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.3/wlroots-0.20.3.tar.gz
 	sha256sums = SKIP
 	sha256sums = SKIP
 

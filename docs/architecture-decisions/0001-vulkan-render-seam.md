@@ -22,7 +22,7 @@ presentation feedback, and output synchronization.
 
 ## Decision
 
-Carry a small, versioned downstream patch against wlroots 0.20.2.
+Carry a small, versioned downstream patch against wlroots 0.20.3.
 
 The patch adds:
 
@@ -62,9 +62,9 @@ disabled only when the sole visible buffer has effect metadata that requires
 the custom draw; fullscreen and effect-free buffers retain the normal scanout
 path.
 
-The dependency is pinned to the official wlroots 0.20.2 source archive with
+The dependency is pinned to the official wlroots 0.20.3 source archive with
 SHA-256
-`972c7ac44b17828f4702bfae7cd8347346a3fb5b2c1076cfa2c3fcedac5ec343`.
+`5824878b5fde4092656406ff9aa95057329ad4ab62b8e3b346e7afbe6137379f`.
 The patch has a compile-time API version check, a reproducible build script,
 and a CI job that builds Aqueous against the patched library.
 

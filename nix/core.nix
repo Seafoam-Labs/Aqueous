@@ -96,7 +96,7 @@ let
 
   aqueousWlroots = wlroots_0_20.overrideAttrs (old: {
     pname = "aqueous-wlroots";
-    version = "0.20.2";
+    version = "0.20.3";
     patchFlags = (old.patchFlags or [ "-p1" ]) ++ [
       "--batch"
       "--forward"
@@ -104,13 +104,12 @@ let
     ];
     buildInputs = (old.buildInputs or [ ]) ++ [ libliftoff ];
     src = fetchurl {
-      url = "https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.2/wlroots-0.20.2.tar.gz";
-      hash = "sha256-lyx6xEsXgo9HAr+ufNg0c0aj+1ssEHbPosP87axew0M=";
+      url = "https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.3/wlroots-0.20.3.tar.gz";
+      hash = "sha256-WCSHi1/eQJJlZAb/mqlQVzKa1KtiuOOzRuevvmE3N58=";
     };
 
     patches = (old.patches or [ ]) ++ [
       "${src}/compositor/patches/wlroots/0001-aqueous-vulkan-render-hook.patch"
-      "${src}/compositor/patches/wlroots/0002-fix-hdr-min-luminance.patch"
       "${src}/compositor/patches/wlroots/0003-color-management-v1-srgb-compat.patch"
       "${src}/compositor/patches/wlroots/0004-scene-sdr-white-level.patch"
       "${src}/compositor/patches/wlroots/0005-drm-expose-edid-hdr-static-metadata.patch"
@@ -120,13 +119,11 @@ let
       "${src}/compositor/patches/wlroots/0009-surface-preferred-scale-override.patch"
       "${src}/compositor/patches/wlroots/0010-output-layer-sync-and-test.patch"
       "${src}/compositor/patches/wlroots/0011-scene-output-layer-promotion.patch"
-      "${src}/compositor/patches/wlroots/0012-syncobj-release-on-buffer-detach.patch"
       "${src}/compositor/patches/wlroots/0013-fifo-v1.patch"
       "${src}/compositor/patches/wlroots/0014-screencopy-10bit-sdr-shm.patch"
       "${src}/compositor/patches/wlroots/0015-ext-capture-formats-and-color.patch"
       "${src}/compositor/patches/wlroots/0016-toplevel-icon-lifetime.patch"
       "${src}/compositor/patches/wlroots/0017-xdg-toplevel-drag-v1.patch"
-      "${src}/compositor/patches/wlroots/0018-pointer-constraint-initial-region.patch"
       "${src}/compositor/patches/wlroots/0019-overlay-backend-recovery.patch"
       # 0020a before 0020b: submit-dependencies depends on sync-failure-handling's
       # stage-wait restructuring; the a/b suffixes preserve that under any order.

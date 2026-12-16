@@ -1,4 +1,4 @@
-Aqueous commit-timing v1 and synchronized commit snapshots for wlroots 0.20.2.
+Aqueous commit-timing v1 and synchronized commit snapshots for wlroots 0.20.3.
 
 Surface addons preserve zig-wlroots public layouts. Deadlines use the pinned
 presentation clock (CLOCK_MONOTONIC), and are released by the event loop.

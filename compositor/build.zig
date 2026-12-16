@@ -224,16 +224,10 @@ pub fn build(b: *Build) !void {
     const pixman = b.dependency("pixman", .{}).module("pixman");
 
     const wlroots_dep = b.dependency("wlroots", .{});
-    // Upstream v0.20.2 still uses @cImport for these two header-only modules.
-    // Keep the upstream package pinned; generate adapters in the build cache.
-    const wlroots_sources = b.addWriteFiles();
-    const wlroots_source_dir = wlroots_sources.addCopyDirectory(wlroots_dep.path("src"), "wlroots", .{
-        .exclude_extensions = &.{ "config.zig", "version.zig" },
-    });
-    _ = wlroots_sources.add("wlroots/config.zig", @embedFile("build/wlroots-config.zig"));
-    _ = wlroots_sources.add("wlroots/version.zig", @embedFile("build/wlroots-version.zig"));
+    // Upstream v0.20.3 reads its config/version constants from a "c" module;
+    // alias the headers translated against the patched wlroots build to it.
     const wlroots = b.createModule(.{
-        .root_source_file = wlroots_source_dir.path(b, "wlroots.zig"),
+        .root_source_file = wlroots_dep.path("src/wlroots.zig"),
         .target = target,
     });
     const wlroots_headers: Translator = .init(b.dependency("translate_c", .{}), .{
@@ -243,7 +237,7 @@ pub fn build(b: *Build) !void {
         .optimize = optimize,
         .link_system_libs = &.{.{ .name = wlroots_pkgconf }},
     });
-    wlroots.addImport("wlroots_headers", wlroots_headers.mod);
+    wlroots.addImport("c", wlroots_headers.mod);
     wlroots.addImport("wayland", wayland);
     wlroots.addImport("xkbcommon", xkbcommon);
     wlroots.addImport("pixman", pixman);

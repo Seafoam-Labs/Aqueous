@@ -3,7 +3,7 @@ Aqueous: buffer-scoped DRM color pipelines with atomic and libliftoff integratio
 Reference: https://gitlab.freedesktop.org/wlroots/wlroots/-/merge_requests/5220
 Reference author: Simon Ser <contact@emersion.fr>
 Reference head: e67d45a31e2df6492a00dc94498774e1dbaaf7e3
-Adapted implementation for wlroots 0.20.2; preserves output/state ABI.
+Adapted implementation for wlroots 0.20.3; preserves output/state ABI.
 Default: auto (disabled on NVIDIA). Disable with AQUEOUS_DRM_COLOR_PIPELINE=off.
 
 --- a/backend/drm/atomic.c

@@ -41,9 +41,9 @@ let
       hash = "sha256-brMxhLUvS4+DTJD1Od+y/A7HzlkxiW+ttMPqtyC4ybg=";
     }
     {
-      name = "wlroots-0.20.2-jmOlcnNzBABWqu98eO4JyEcBzw0ktfhwn-G7hNuWS91i";
-      url = "https://codeberg.org/ifreund/zig-wlroots/archive/v0.20.2.tar.gz";
-      hash = "sha256-CzMSrWDr78x7g3M2KdmFLSx6H9cD6pTzl40/FKo1ltM=";
+      name = "wlroots-0.20.3-jmOlcsh0BACce9rpfvzUI4V3AalGg9GE0QQkvRFoHo1c";
+      url = "https://codeberg.org/ifreund/zig-wlroots/archive/v0.20.3.tar.gz";
+      hash = "sha256-2H9yDHqXmtRa96IAb5MtIrA8HUiZb2dFPk/KfjCL4C0=";
     }
     {
       name = "xkbcommon-0.5.0-VDqIe8y3AgDU-cGL02xZplwABH3WbpTimrrgbgTgD_3g";

@@ -22,7 +22,7 @@ conflicts=('aqueous-bin' 'aqueous-core' 'aqueous-core-bin'
            'aqueous-git<1.0.2.r6' 'aqueous-git-intel' 'aqueous-git-dms')
 options=('!strip' '!debug')
 source=("aqueous::git+${url}.git#tag=v${pkgver}"
-        'wlroots-0.20.2.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.2/wlroots-0.20.2.tar.gz')
+        'wlroots-0.20.3.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.3/wlroots-0.20.3.tar.gz')
 sha256sums=('SKIP' 'SKIP')
 
 build() {

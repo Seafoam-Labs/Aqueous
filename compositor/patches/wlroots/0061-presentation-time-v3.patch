@@ -4,7 +4,7 @@ Based on wlroots !5522 by llyyr <llyyr.public@gmail.com>:
 https://gitlab.freedesktop.org/wlroots/wlroots/-/merge_requests/5522
 Upstream commits: 2985ada3, 093ebdc0, 2aeb093d, 70da9c7d, 5cacfd29.
 
-For 0.20.2, track which applied commit first requested an output frame.
+For 0.20.3, track which applied commit first requested an output frame.
 Multiple surfaces can commit in one Wayland dispatch, and FIFO or timed
 commits can be applied later. Keep the tracking private to preserve the
 ABI of the pinned Zig bindings. Async DRM flips do not guarantee the
