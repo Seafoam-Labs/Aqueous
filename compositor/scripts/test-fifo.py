@@ -135,6 +135,9 @@ def main():
         for name in ('CONFIG', 'RULES', 'OUTPUTS', 'INPUT', 'LAYOUT'):
             path = work / f'{name.lower()}.toml'; path.write_text('')
             env[f'AQUEOUS_{name}'] = str(path)
+        # The pacing regression's second client must stay visible above a
+        # fullscreen driver: the pip layer stacks above fullscreen.
+        (work / 'rules.toml').write_text('')
         (work / 'config.toml').write_text('''[layout]
 default = "floating"
 gaps_outer = 0
@@ -186,6 +189,92 @@ focus_follows_mouse = false
         wait(lambda: any(e['event'] == 'presented' for e in events('fast')), 'fast output did not present')
         time.sleep(.3)
         record('144hz-queued-numbered-frames', samples=burst(fast, 'fast'))
+        # Pacing regression: a recovering output must keep pacing its clients at
+        # the refresh cadence. Six consecutive commit rejects used to silence
+        # frame callbacks for the whole doubling backoff (~440 ms at 144 Hz),
+        # starving FIFO present loops on this output while the other output
+        # kept presenting (the fullscreen-video stutter class). Callbacks pace
+        # clients; commits pace the panel.
+        def concurrent_bursts():
+            # Drive both outputs at once: the perturbed one must keep pacing
+            # its client while the healthy one presents straight through.
+            before_slow = max(e['frame'] for e in events() if e['event'] == 'submitted')
+            before_fast = max(e['frame'] for e in events('fast') if e['event'] == 'submitted')
+            last_ms = max(e['ms'] for e in events('fast') if e['event'] == 'presented')
+            client.stdin.write(b'b'); client.stdin.flush()
+            fast.stdin.write(b'b'); fast.stdin.flush()
+            wait(lambda: len([e for e in events() if e['event'] == 'presented'
+                              and before_slow < e['frame'] <= before_slow + 8]) == 8,
+                 'slow output stalled during fast-output recovery')
+            wait(lambda: len([e for e in events('fast') if e['event'] == 'presented'
+                              and before_fast < e['frame'] <= before_fast + 8]) == 8,
+                 'fast output stalled during recovery')
+            slow_samples = [e for e in events() if e['event'] == 'presented'
+                            and before_slow < e['frame'] <= before_slow + 8]
+            fast_samples = [e for e in events('fast') if e['event'] == 'presented'
+                            and before_fast < e['frame'] <= before_fast + 8]
+            return (fast_samples[0]['ms'] - last_ms,
+                    [b['ms'] - a['ms'] for a, b in zip(fast_samples, fast_samples[1:])],
+                    [b['ms'] - a['ms'] for a, b in zip(slow_samples, slow_samples[1:])])
+
+        # Six transient rejects at one refresh period each plus one period of
+        # presentation latency; the old doubling ladder needed ~440 ms of
+        # client silence at 144 Hz and ~1 s at 60 Hz.
+        def assert_paced(first_gap, fast_gaps, slow_gaps, period_ms, first_periods=7):
+            # first_gap spans the whole injected episode (panel pause); the
+            # client-starvation bounds are the within-burst gaps and the
+            # callback-cadence probe below.
+            assert first_gap <= first_periods * period_ms + 20, (first_gap, fast_gaps)
+            assert max(fast_gaps) <= 2.5 * period_ms + 8, fast_gaps
+            assert max(slow_gaps) <= 60, slow_gaps
+
+        # (a) A rejected direct-scanout framebuffer is rebuilt as plain
+        # composition in the same frame: no recovery episode, no client stall.
+        request(op='test_output_retry', name=names[1], action='arm', stage='output_commit', count=6)
+        first_gap, fast_gaps, slow_gaps = concurrent_bursts()
+        assert_paced(first_gap, fast_gaps, slow_gaps, 1000 / 144)
+        probe = request(op='test_output_retry', name=names[1])
+        assert probe['fault_remaining'] == 0, probe
+        assert probe['retry_episodes'] == 0 or probe['pacing_max_gap_ms'] <= 40, probe
+        record('scanout-reject-rebuilt-same-frame', first_gap_ms=first_gap, fast_gaps=fast_gaps,
+               slow_gaps=slow_gaps, retry_episodes=probe['retry_episodes'])
+        # (b) A genuine consecutive-failure recovery episode on the 60 Hz
+        # output. Opacity forces GPU composition, so there is no scanout buffer
+        # to rebuild and six injected output_commit rejects stay consecutive:
+        # the old doubling ladder silenced callbacks for ~1 s here. The client
+        # must keep presenting at the refresh cadence.
+        (work / 'rules.toml').write_text('[[window]]\napp_id = "aqueous.fifo"\nopacity = 0.9\n')
+        ctl('session', 'reload')
+        time.sleep(.3)
+        before_fast = max(e['frame'] for e in events('fast') if e['event'] == 'submitted')
+        before_slow = max(e['frame'] for e in events() if e['event'] == 'submitted')
+        arm_ms = request(op='test_output_retry', name=names[0], action='arm',
+                         stage='output_commit', count=6)['now_ms']
+        client.stdin.write(b'b'); client.stdin.flush()
+        fast.stdin.write(b'b'); fast.stdin.flush()
+        wait(lambda: len([e for e in events('fast') if e['event'] == 'presented'
+                          and before_fast < e['frame'] <= before_fast + 8]) == 8,
+             'healthy output stalled during other-output recovery')
+        wait(lambda: len([e for e in events() if e['event'] == 'presented'
+                          and before_slow < e['frame'] <= before_slow + 8]) == 8,
+             'recovering output stopped pacing its client')
+        fast_samples = [e for e in events('fast') if e['event'] == 'presented'
+                        and before_fast < e['frame'] <= before_fast + 8]
+        slow_samples = [e for e in events() if e['event'] == 'presented'
+                        and before_slow < e['frame'] <= before_slow + 8]
+        first_gap = slow_samples[0]['ms'] - arm_ms
+        fast_gaps = [b['ms'] - a['ms'] for a, b in zip(slow_samples, slow_samples[1:])]
+        slow_gaps = [b['ms'] - a['ms'] for a, b in zip(fast_samples, fast_samples[1:])]
+        assert_paced(first_gap, fast_gaps, slow_gaps, 1000 / 60, first_periods=12)
+        probe = request(op='test_output_retry', name=names[0])
+        assert probe['retry_episodes'] >= 1, probe
+        assert probe['pacing_max_gap_ms'] <= 40, probe
+        record('recovering-output-paces-clients', first_gap_ms=first_gap, client_gaps=fast_gaps,
+               healthy_gaps=slow_gaps, pacing_max_gap_ms=probe['pacing_max_gap_ms'],
+               retry_episodes=probe['retry_episodes'])
+        (work / 'rules.toml').write_text('')
+        ctl('session', 'reload')
+        time.sleep(.3)
         for stage in ('scene_build', 'output_commit', 'fallback_build', 'fallback_commit'):
             request(op='test_output_retry', name=names[0], action='arm', stage=stage, count=2,
                     overlay=stage.startswith('fallback'))

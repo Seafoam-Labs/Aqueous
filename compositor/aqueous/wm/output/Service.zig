@@ -585,6 +585,9 @@ fn handleRetryTest(service: *Service, client: *Client, request: std.json.ObjectM
             .now_ms = Output.retryNowMs(),
             .retry = output.retry,
             .timer_armed = output.retry_timer_armed,
+            .pacing_timer_armed = output.pacing_timer_armed,
+            .pacing_max_gap_ms = output.pacing_max_gap_ms,
+            .retry_episodes = output.retry_episodes,
             .frame_pending = wlr_output.frame_pending,
             .commit_seq = wlr_output.commit_seq,
             .render_locks = wlr_output.attach_render_locks,
@@ -1003,6 +1006,8 @@ fn writeOutputs(_: *Service, json: *std.json.Stringify) !void {
         try field(json, "effective_tearing", output.tearingTarget(state));
         try field(json, "tearing_active", output.tearing_active);
         try field(json, "actual_vrr", output.actualAdaptiveSync());
+        try field(json, "pacing_max_gap_ms", output.pacing_max_gap_ms);
+        try field(json, "retry_episodes", output.retry_episodes);
         const refresh_now = util.timestamp();
         const refresh_now_ns: i64 = @as(i64, @intCast(refresh_now.sec)) * std.time.ns_per_s + @as(i64, @intCast(refresh_now.nsec));
         try field(json, "live_refresh_mhz", output.refresh_tracker.liveMhz());

@@ -56,11 +56,18 @@ pub const State = struct {
         state.scene_build_failures = 0;
     }
 
-    pub fn delayMs(refresh_mhz: i32, failures: u32) u32 {
+    /// Atomic-commit rejects are transient: another output's commit can
+    /// invalidate device-global state (framebuffers, blobs, plane assignment)
+    /// between test and submit, so the next refresh is the right retry point.
+    /// Exponential backoff is reserved for scene-build/renderer loss, where
+    /// waiting actually helps; doubling it for commit rejects turned a few
+    /// cross-output rejects into >100 ms of client pacing silence.
+    pub fn delayMs(refresh_mhz: i32, failures: u32, stage: Stage) u32 {
         const period: u32 = if (refresh_mhz > 0)
             @intCast((@as(u64, 1_000_000) + @as(u32, @intCast(refresh_mhz)) - 1) / @as(u32, @intCast(refresh_mhz)))
         else
             16;
+        if (stage == .output_commit or stage == .fallback_commit) return @max(1, period);
         const base = std.math.clamp(period, 8, 1000);
         return @min(1000, base << @as(u5, @intCast(@min(failures -| 1, 7))));
     }
@@ -84,7 +91,7 @@ pub const State = struct {
         state.failures +|= 1;
         state.total_failures +|= 1;
         state.last_stage = stage;
-        state.deadline_ms = now_ms +| delayMs(refresh_mhz, state.failures);
+        state.deadline_ms = now_ms +| delayMs(refresh_mhz, state.failures, stage);
         state.frame_requested = false;
         state.recovery_commit = null;
         const should_log = first or now_ms -| state.last_log_ms >= 5000;
@@ -277,15 +284,15 @@ test "copy fallback requires five failed commits on the same output and resets o
 }
 
 test "backoff respects refresh, caps rate, and saturates counters" {
-    try std.testing.expectEqual(@as(u32, 8), State.delayMs(180000, 1));
-    try std.testing.expectEqual(@as(u32, 17), State.delayMs(60000, 1));
-    try std.testing.expectEqual(@as(u32, 16), State.delayMs(0, 1));
-    try std.testing.expectEqual(@as(u32, 1000), State.delayMs(1, 1));
+    try std.testing.expectEqual(@as(u32, 8), State.delayMs(180000, 1, .scene_build));
+    try std.testing.expectEqual(@as(u32, 17), State.delayMs(60000, 1, .scene_build));
+    try std.testing.expectEqual(@as(u32, 16), State.delayMs(0, 1, .scene_build));
+    try std.testing.expectEqual(@as(u32, 1000), State.delayMs(1, 1, .scene_build));
     var state: State = .{};
     var now: u64 = 100;
     for (0..30) |_| {
         state.attempted(now);
-        _ = state.failed(.output_commit, now, 180000);
+        _ = state.failed(.scene_build, now, 180000);
         try std.testing.expect(!state.ready(state.deadline_ms - 1));
         try std.testing.expect(state.ready(state.deadline_ms));
         now = state.deadline_ms;
@@ -296,6 +303,27 @@ test "backoff respects refresh, caps rate, and saturates counters" {
     _ = state.failed(.scene_build, std.math.maxInt(u64) - 1, 180000);
     try std.testing.expectEqual(std.math.maxInt(u64), state.deadline_ms);
     try std.testing.expectEqual(std.math.maxInt(u32), state.failures);
+}
+
+test "transient commit rejects retry at one refresh period, never the ladder" {
+    // 360 Hz: a six-failure episode used to silence clients for ~189 ms.
+    try std.testing.expectEqual(@as(u32, 3), State.delayMs(360000, 1, .output_commit));
+    try std.testing.expectEqual(@as(u32, 3), State.delayMs(360000, 6, .output_commit));
+    try std.testing.expectEqual(@as(u32, 3), State.delayMs(360000, 30, .fallback_commit));
+    try std.testing.expectEqual(@as(u32, 10), State.delayMs(100000, 6, .output_commit));
+    try std.testing.expectEqual(@as(u32, 1), State.delayMs(2_000_000, 6, .output_commit));
+    var state: State = .{};
+    var now: u64 = 100;
+    for (0..6) |_| {
+        state.attempted(now);
+        _ = state.failed(.output_commit, now, 360000);
+        now = state.deadline_ms;
+    }
+    try std.testing.expectEqual(@as(u64, 18), state.deadline_ms - state.started_ms);
+    // Build failures in the same episode still escalate (7th failure: 8<<6).
+    state.attempted(now);
+    _ = state.failed(.scene_build, now, 360000);
+    try std.testing.expectEqual(@as(u64, 512), state.deadline_ms - now);
 }
 
 test "unrelated frame requests cannot reset or postpone recovery; commit does" {

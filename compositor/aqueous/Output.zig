@@ -272,6 +272,21 @@ cursor_timer: ?*wl.EventSource = null,
 cursor_timer_armed: bool = false,
 repaint_timer: ?*wl.EventSource = null,
 repaint_delay: enum { idle, waiting, due } = .idle,
+/// Client pacing during commit recovery. A failing or deferred commit delays
+/// the panel, never the clients: frame callbacks and FIFO bookkeeping keep
+/// flowing at the refresh cadence while the commit waits for its deadline.
+/// The timer owns the wake-ups because a failed commit leaves no pending flip
+/// and scheduleFrame would otherwise spin the event loop.
+pacing_timer: ?*wl.EventSource = null,
+pacing_timer_armed: bool = false,
+/// Longest gap between consecutive client pacing deliveries *inside* a commit
+/// recovery / VRR deferral window (ms). Idle gaps are excluded: an idle output
+/// legitimately delivers nothing. Observability for pacing starvation.
+pacing_max_gap_ms: u32 = 0,
+pacing_last_ms: u64 = 0,
+pacing_last_delayed: bool = false,
+/// Commit-recovery episodes started since creation (observability).
+retry_episodes: u64 = 0,
 /// Driver selection computed at the last VRR frame, exposed to the
 /// output-retry probe for tests. Persists while the output is idle and is
 /// cleared when VRR is inactive; it is not a live "this instant" signal.
@@ -644,6 +659,8 @@ pub fn create(wlr_output: *wlr.Output) !void {
     errdefer cursor_timer.remove();
     const repaint_timer = try server.wl_server.getEventLoop().addTimer(*Output, handleRepaintTimer, output);
     errdefer repaint_timer.remove();
+    const pacing_timer = try server.wl_server.getEventLoop().addTimer(*Output, handlePacingTimer, output);
+    errdefer pacing_timer.remove();
 
     {
         const title = try fmt.allocPrintSentinel(util.gpa, "river - {s}", .{wlr_output.name}, 0);
@@ -686,6 +703,7 @@ pub fn create(wlr_output: *wlr.Output) !void {
         .retry_timer = retry_timer,
         .cursor_timer = cursor_timer,
         .repaint_timer = repaint_timer,
+        .pacing_timer = pacing_timer,
         .scheduled = initial,
         .sent = initial,
         .current = initial,
@@ -2034,6 +2052,8 @@ fn handleDestroy(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
     output.cursor_timer = null;
     if (output.repaint_timer) |timer| timer.remove();
     output.repaint_timer = null;
+    if (output.pacing_timer) |timer| timer.remove();
+    output.pacing_timer = null;
 
     log.debug("wlr_output '{s}' destroyed", .{wlr_output.name});
     server.aqueous.forgetOutput(output.policyId());
@@ -2378,6 +2398,7 @@ fn disarmRetryTimer(output: *Output) void {
 
 pub fn cancelRetry(output: *Output) void {
     output.disarmRetryTimer();
+    output.disarmPacingTimer();
     output.retry.cancel();
     output.early_present = null;
 }
@@ -2445,6 +2466,77 @@ fn handleRetryTimer(output: *Output) c_int {
     return 0;
 }
 
+fn refreshPeriodMs(output: *const Output) u32 {
+    const wlr_output = output.wlr_output orelse return 16;
+    if (wlr_output.refresh <= 0) return 16;
+    const period = (@as(u64, 1_000_000) + @as(u64, @intCast(wlr_output.refresh)) - 1) /
+        @as(u64, @intCast(wlr_output.refresh));
+    return @intCast(std.math.clamp(period, 1, 1000));
+}
+
+fn armPacingTimer(output: *Output) void {
+    if (output.pacing_timer_armed) return;
+    const timer = output.pacing_timer orelse return;
+    timer.timerUpdate(@intCast(output.refreshPeriodMs())) catch {
+        log.err("output {s}: cannot arm client pacing timer", .{output.policyName()});
+        return;
+    };
+    output.pacing_timer_armed = true;
+}
+
+fn disarmPacingTimer(output: *Output) void {
+    if (output.pacing_timer_armed) {
+        if (output.pacing_timer) |timer| timer.timerUpdate(0) catch log.err("unable to disarm client pacing timer", .{});
+    }
+    output.pacing_timer_armed = false;
+}
+
+fn handlePacingTimer(output: *Output) c_int {
+    output.pacing_timer_armed = false;
+    if (!output.retryEnabled() or !output.retry.pending or output.retryDisabledForTest()) return 0;
+    if (output.retry.ready(retryNowMs())) {
+        if (output.wlr_output) |w| w.scheduleFrame();
+        return 0;
+    }
+    if (output.current.mirror_of.empty()) output.paceClients(false, true);
+    output.armPacingTimer();
+    return 0;
+}
+
+/// Deliver client pacing for one frame event, independent of the commit result.
+/// Frame callbacks pace clients; commits pace the panel. Silencing these on a
+/// deferred or recovering commit starves FIFO present loops: the recovery
+/// backoff used to add up to >100 ms of silence per episode on fast outputs.
+fn paceClients(output: *Output, committed: bool, delayed: bool) void {
+    const wlr_output = output.wlr_output orelse return;
+    const now_ms = retryNowMs();
+    if (delayed and output.pacing_last_delayed and output.pacing_last_ms != 0) {
+        const gap: u32 = @intCast(@min(now_ms -| output.pacing_last_ms, std.math.maxInt(u32)));
+        output.pacing_max_gap_ms = @max(output.pacing_max_gap_ms, gap);
+    }
+    output.pacing_last_ms = now_ms;
+    output.pacing_last_delayed = delayed;
+    var now = util.timestamp();
+    if (!output.current.mirror_of.empty()) {
+        // Mirrors consume compositor buffers, never client frame callbacks.
+        output.mirror.notifyStatus(output);
+        wlr_output.scheduleFrame();
+        return;
+    }
+    output.scene_output.?.sendFrameDone(&now);
+    // Clones carry textures rather than scene-surface frame callbacks. Keep only
+    // the three presented clients live, without an idle thumbnail polling loop.
+    if (server.overview.deck and server.overview.activeOn(output.policyId())) {
+        for (server.overview.entries.items) |entry| {
+            const ref: Window.Ref = @bitCast(entry.handle);
+            // keep_render windows are paced by the global keep-render timer.
+            // Sending here too would drive them at refresh rate plus 60 Hz.
+            if (ref.get()) |window| if (window.state == .mapped and !window.keep_render) window.sendFrameDone();
+        }
+    }
+    server.fifo.finish(wlr_output, committed);
+}
+
 fn handleFrame(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) void {
     const output: *Output = @fieldParentPtr("frame", listener);
     if (!output.retryEnabled()) {
@@ -2452,8 +2544,15 @@ fn handleFrame(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) voi
         return;
     }
     const recovering = output.retry.pending and !output.retryDisabledForTest();
-    if (recovering and !output.retry.ready(retryNowMs())) return;
+    if (recovering and !output.retry.ready(retryNowMs())) {
+        // Recovery backoff delays the commit, never client pacing. Mirrors have
+        // no client callbacks to deliver; their loop resumes on recovery.
+        if (output.current.mirror_of.empty()) output.paceClients(false, true);
+        output.armPacingTimer();
+        return;
+    }
     output.disarmRetryTimer();
+    output.disarmPacingTimer();
     if (output.retry.ready(retryNowMs())) output.retry.attempted(retryNowMs());
 
     const animation_changed_scene = if (output.current.mirror_of.empty()) output.stepAnimations() else false;
@@ -2465,14 +2564,19 @@ fn handleFrame(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) voi
 
     const outcome = output.renderAndCommit(animation_changed_scene or recovering, recovering);
     switch (outcome) {
-        .deferred => return,
+        .deferred => {
+            // The VRR wait holds the panel, not the clients' pacing.
+            output.paceClients(false, true);
+            return;
+        },
         .skipped => {},
         .committed => {
             const failures = output.retry.failures;
+            const stage = output.retry.last_stage;
             const elapsed = retryNowMs() -| output.retry.started_ms;
             if (output.retry.committed(wlr_output.commit_seq)) {
-                log.info("output {s}: commit recovered after {} failures in {}ms, sequence={} (awaiting presentation)", .{
-                    wlr_output.name, failures, elapsed, wlr_output.commit_seq,
+                log.info("output {s}: commit recovered after {} failures ({s}) in {}ms, sequence={}, max callback gap {}ms (awaiting presentation)", .{
+                    wlr_output.name, failures, @tagName(stage), elapsed, wlr_output.commit_seq, output.pacing_max_gap_ms,
                 });
             }
             // Some backends present synchronously inside commitState(). Replay
@@ -2481,6 +2585,7 @@ fn handleFrame(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) voi
             server.checkFdPressure(retryNowMs());
         },
         .failed => |stage| {
+            if (!output.retry.pending) output.retry_episodes += 1;
             output.discardRenderMetric();
             const presentation = @import("render/Presentation.zig");
             if (!presentation.usesCopy(wlr_output) and output.retry.allowCopyAfterFailure(stage) and
@@ -2503,28 +2608,10 @@ fn handleFrame(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) voi
     }
     output.early_present = null;
 
-    var now = util.timestamp();
-    if (!output.current.mirror_of.empty()) {
-        output.mirror.notifyStatus(output);
-        // Mirrors consume compositor buffers, never client frame callbacks.
-        wlr_output.scheduleFrame();
-        return;
-    }
-    output.scene_output.?.sendFrameDone(&now);
-    // Clones carry textures rather than scene-surface frame callbacks. Keep only
-    // the three presented clients live, without an idle thumbnail polling loop.
-    if (server.overview.deck and server.overview.activeOn(output.policyId())) {
-        for (server.overview.entries.items) |entry| {
-            const ref: Window.Ref = @bitCast(entry.handle);
-            // keep_render windows are paced by the global keep-render timer.
-            // Sending here too would drive them at refresh rate plus 60 Hz.
-            if (ref.get()) |window| if (window.state == .mapped and !window.keep_render) window.sendFrameDone();
-        }
-    }
-
     // Release queued commits after sending callbacks for the submitted frame.
     // Otherwise an empty FIFO wait can request another repaint for the same callback.
-    server.fifo.finish(wlr_output, outcome == .committed);
+    output.paceClients(outcome == .committed, false);
+    if (!output.current.mirror_of.empty()) return;
 
     // renderAndCommit early-returns when the scene reports no pending changes, so
     // re-arm the frame loop ourselves while any window on this output is still
@@ -2683,6 +2770,48 @@ fn repaintDriver(output: *Output, now_ns: i64, fullscreen: ?*Window) RepaintDriv
     return driver;
 }
 
+/// Probe for visible clients other than the VRR pacing driver that still need
+/// this frame: a pending frame callback, a FIFO barrier, or undisplayed damage.
+const PacingProbe = struct {
+    scene_output: *wlr.SceneOutput,
+    driver: ?*wlr.Surface,
+    last_frame_ns: i64,
+    needed: bool = false,
+
+    fn consider(buffer: *wlr.SceneBuffer, _: c_int, _: c_int, probe: *PacingProbe) void {
+        if (probe.needed) return;
+        if (buffer.primary_output != probe.scene_output or buffer.opacity <= 0) return;
+        const scene_surface = wlr.SceneSurface.tryFromBuffer(buffer) orelse return;
+        if (probe.driver) |driver| if (driver == scene_surface.surface) return;
+        const surface: *c.struct_wlr_scene_surface = @ptrCast(scene_surface);
+        if (!scene_surface.surface.current.frame_callback_list.empty() or
+            c.wlr_fifo_v1_surface_has_barrier(@ptrCast(scene_surface.surface)) or
+            surface.WLR_PRIVATE.last_damage_ns > probe.last_frame_ns)
+        {
+            probe.needed = true;
+        }
+    }
+};
+
+/// True when a visible client other than the pacing driver still needs this
+/// frame. Deferring the repaint must not hold those clients' content: the
+/// desktop independence rule applies above fullscreen windows too.
+fn otherClientNeedsFrame(output: *const Output, driver: ?*wlr.Surface, last_frame_ns: i64) bool {
+    const workspace = output.active_workspace orelse return false;
+    var probe: PacingProbe = .{
+        .scene_output = output.scene_output.?,
+        .driver = driver,
+        .last_frame_ns = last_frame_ns,
+    };
+    var windows = workspace.windows.iterator(.forward);
+    while (windows.next()) |window| {
+        if (window.state != .mapped or !window.tree.node.enabled or window.overview_hidden) continue;
+        window.surfaces.tree.node.forEachBuffer(*PacingProbe, PacingProbe.consider, &probe);
+        if (probe.needed) return true;
+    }
+    return false;
+}
+
 fn cancelRepaintDelay(output: *Output) void {
     if (output.repaint_delay == .waiting) {
         output.repaint_timer.?.timerUpdate(0) catch log.err("cannot cancel VRR repaint timer", .{});
@@ -2732,7 +2861,9 @@ fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.
         // On the desktop other visible windows and pointer motion must
         // progress independently of the focused application's frame rate.
         if (fullscreen != null and can_delay and !pace_cursor and
-            driver.canWait(output.last_frame_ns) and output.delayRepaint())
+            driver.canWait(output.last_frame_ns) and
+            !output.otherClientNeedsFrame(driver.surface, output.last_frame_ns) and
+            output.delayRepaint())
         {
             return .deferred;
         }
@@ -2818,8 +2949,15 @@ fn renderAndCommit(output: *Output, force: bool, recovering: bool) output_retry.
             (if (comptime build_options.output_retry_testing) output.retry_test.simulate_color_pipeline and !recovering else false);
         output.commitOverlayState(false);
         // Optional plane/color failures first retry ordinary GPU composition.
+        // A rejected direct-scanout framebuffer is device-global state too:
+        // another output's commit can invalidate its FB/blob between test and
+        // submit. Rebuild once as plain composition in the same frame instead
+        // of paying a recovery episode for a transient cross-output reject.
         // Only the final failed frame counts toward the CPU-copy threshold.
-        if (!promoted_attempt and !color_pipeline_attempt) return .{ .failed = .output_commit };
+        // The scene records the current build's scanout decision before the
+        // commit, so this reads the attempt that just failed.
+        const scanout_attempt = output.directScanoutActive();
+        if (!promoted_attempt and !color_pipeline_attempt and !scanout_attempt) return .{ .failed = .output_commit };
 
         // The failed state may omit an overlay or contain a primary buffer
         // awaiting hardware color conversion. Rebuild the complete renderer
