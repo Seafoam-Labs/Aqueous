@@ -21,15 +21,17 @@
  	if (state->base->committed & WLR_OUTPUT_STATE_COLOR_TRANSFORM) {
  		size_t dim = 0;
  		uint16_t *lut = NULL;
-@@ -350,24 +353,24 @@
- 				return false;
- 			}
- 		} else {
+@@ -343,7 +346,7 @@
+ 		}
+ 
+ 		if (crtc->props.gamma_lut != 0) {
 -			if (!create_gamma_lut_blob(drm, dim, lut, &gamma_lut)) {
 +			if (!create_gamma_lut_blob(drm, dim, lut, &state->gamma_lut)) {
  				return false;
  			}
- 		}
+ 		} else if (crtc->legacy_gamma_size != 0) {
+@@ -361,18 +364,18 @@
+ 		// Resetting the gamma LUT of a CRTC without one is a no-op
  	}
  
 -	uint32_t fb_damage_clips = 0;
@@ -38,12 +40,10 @@
  			crtc->primary->props.fb_damage_clips != 0) {
  		create_fb_damage_clips_blob(drm, state->primary_fb->wlr_buf->width,
 -			state->primary_fb->wlr_buf->height, &state->base->damage, &fb_damage_clips);
--	}
--
--	int in_fence_fd = -1;
 +			state->primary_fb->wlr_buf->height, &state->base->damage, &state->fb_damage_clips);
-+	}
-+
+ 	}
+ 
+-	int in_fence_fd = -1;
 +	state->primary_in_fence_fd = -1;
  	if (state->wait_timeline != NULL) {
 -		in_fence_fd = wlr_drm_syncobj_timeline_export_sync_file(state->wait_timeline,
@@ -54,24 +54,21 @@
  			return false;
  		}
  	}
-@@ -388,19 +391,13 @@
+@@ -393,19 +396,13 @@
  			state->base->image_description ? state->base->image_description->primaries : 0);
  	}
  
 -	uint32_t hdr_output_metadata = conn->hdr_output_metadata;
  	if ((state->base->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION) &&
 -			!create_hdr_output_metadata_blob(drm, state->base->image_description, &hdr_output_metadata)) {
--		return false;
--	}
--
++			!create_hdr_output_metadata_blob(drm, state->base->image_description, &state->hdr_output_metadata)) {
+ 		return false;
+ 	}
+ 
 -	state->mode_id = mode_id;
 -	state->gamma_lut = gamma_lut;
 -	state->fb_damage_clips = fb_damage_clips;
 -	state->primary_in_fence_fd = in_fence_fd;
-+			!create_hdr_output_metadata_blob(drm, state->base->image_description, &state->hdr_output_metadata)) {
-+		return false;
-+	}
-+
  	state->vrr_enabled = vrr_enabled;
  	state->colorspace = colorspace;
 -	state->hdr_output_metadata = hdr_output_metadata;

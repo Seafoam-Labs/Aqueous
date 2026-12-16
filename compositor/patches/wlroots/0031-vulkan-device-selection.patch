@@ -1,18 +1,3 @@
-From: Aqueous maintainers
-Subject: [PATCH] vulkan: enumerate hardware candidates before software
-
-Keep each physical device/ICD as a distinct candidate. Honor explicit render
-node and software restrictions. Prefer the GPU driving connected outputs over
-the firmware boot_vga/backend device so clients whose GBM node enumeration and
-EGL device selection follow different policies (Chromium) share one render
-device; without connected outputs retain the backend/first accessible DRM node
-preference. Failed renderer creation advances instead of masking the remaining
-hardware. Share an instance safely across candidates and renderers; allow
-recovery to recreate the selected physical device without re-selection. The
-compositor validates effects, allocation and initial commits before accepting
-a candidate. Synchronous SDR copy is a supported failure path.
-
-diff --git a/include/render/vulkan.h b/include/render/vulkan.h
 --- a/include/render/vulkan.h
 +++ b/include/render/vulkan.h
 @@ -18,6 +18,7 @@
@@ -23,7 +8,6 @@ diff --git a/include/render/vulkan.h b/include/render/vulkan.h
  	VkInstance instance;
  	VkDebugUtilsMessengerEXT messenger;
  
-diff --git a/include/wlr/render/vulkan.h b/include/wlr/render/vulkan.h
 --- a/include/wlr/render/vulkan.h
 +++ b/include/wlr/render/vulkan.h
 @@ -21,6 +21,24 @@
@@ -51,7 +35,6 @@ diff --git a/include/wlr/render/vulkan.h b/include/wlr/render/vulkan.h
  struct wlr_vk_image_attribs {
  	VkImage image;
  	VkImageLayout layout;
-diff --git a/render/vulkan/renderer.c b/render/vulkan/renderer.c
 --- a/render/vulkan/renderer.c
 +++ b/render/vulkan/renderer.c
 @@ -2746,6 +2746,9 @@
@@ -86,7 +69,6 @@ diff --git a/render/vulkan/renderer.c b/render/vulkan/renderer.c
  VkPhysicalDevice wlr_vk_renderer_get_physical_device(struct wlr_renderer *renderer) {
  	struct wlr_vk_renderer *vk_renderer = vulkan_get_renderer(renderer);
  	return vk_renderer->dev->phdev;
-diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
 --- a/render/vulkan/vulkan.c
 +++ b/render/vulkan/vulkan.c
 @@ -10,12 +10,16 @@
@@ -187,15 +169,6 @@ diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
  	}
  
  	bool exportable_semaphore = false, importable_semaphore = false;
-@@ -679,7 +709,7 @@
- 		vkDestroyDevice(dev->dev, NULL);
- 	}
- 
--	if (dev->drm_fd > 0) {
-+	if (dev->drm_fd >= 0) {
- 		close(dev->drm_fd);
- 	}
- 
 @@ -694,3 +724,258 @@
  	free(dev->format_props);
  	free(dev);
@@ -455,7 +428,6 @@ diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
 +		free(candidates);
 +	}
 +}
-diff --git a/types/output/presentation.c b/types/output/presentation.c
 --- a/types/output/presentation.c
 +++ b/types/output/presentation.c
 @@ -97,7 +97,7 @@
