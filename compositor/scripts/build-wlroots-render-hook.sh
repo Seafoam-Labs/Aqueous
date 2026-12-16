@@ -73,6 +73,7 @@ patch_files=(
     "$here/patches/wlroots/0070-vrr-repaint-driver.patch"
     "$here/patches/wlroots/0073-libinput-switch-default-case.patch"
     "$here/patches/wlroots/0074-dmabuf-v6-feedback.patch"
+    "$here/patches/wlroots/0075-liftoff-register-planes-in-id-order.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
@@ -153,6 +154,9 @@ liftoff_source="$source_dir/backend/drm/libliftoff.c"
 grep -Fq 'connector_update_layers_acceptance(&state->connectors[i], test_only)' \
     "$liftoff_source" ||
     die "patched wlroots does not enforce output-layer TEST_ONLY acceptance"
+grep -Fq 'Register every plane up front, in ascending plane-ID order.' \
+    "$liftoff_source" ||
+    die "patched wlroots registers libliftoff planes out of ID order (invisible cursor on zpos-less drivers)"
 grep -Fq 'bool is_atomic = conn->backend->iface != &legacy_iface;' \
     "$source_dir/backend/drm/util.c" ||
     die "patched wlroots does not advertise HDR colorimetry on the libliftoff interface"

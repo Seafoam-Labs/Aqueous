@@ -1,0 +1,26 @@
+diff --git a/backend/drm/libliftoff.c b/backend/drm/libliftoff.c
+--- a/backend/drm/libliftoff.c
++++ b/backend/drm/libliftoff.c
+@@ -50,11 +50,19 @@
+ 		return false;
+ 	}
+ 
++	// Register every plane up front, in ascending plane-ID order. wlroots
++	// leaves the previous session's primary/cursor planes active, so the
++	// old initial_crtc_id deferral registered an idle overlay before any
++	// primary existed. On drivers without a zpos property (NVIDIA)
++	// libliftoff then guesses that overlay's zpos as 0, defeating its
++	// "layer zpos under primary" guard: the allocator scans the cursor out
++	// on the primary plane beneath a desktop placed on the overlay, hiding
++	// the cursor. Ascending ID order registers each CRTC's primary before
++	// its overlays, so the guessed overlay zpos is 1 and the cursor stays
++	// on top. possible_crtcs filtering and libliftoff's TEST_ONLY probes
++	// still prevent stealing planes active on another CRTC.
+ 	for (size_t i = 0; i < drm->num_planes; i++) {
+ 		struct wlr_drm_plane *plane = &drm->planes[i];
+-		if (plane->initial_crtc_id != 0) {
+-			continue;
+-		}
+ 		plane->liftoff = liftoff_plane_create(drm->liftoff, plane->id);
+ 		if (plane->liftoff == NULL) {
+ 			wlr_log(WLR_ERROR, "Failed to create liftoff plane");
