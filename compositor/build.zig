@@ -819,6 +819,7 @@ pub fn build(b: *Build) !void {
             .flags = &.{ "-std=c99", "-O2" },
         });
         const run_keyboard_test = b.addRunArtifact(keyboard_test);
+        b.step("test-keyboard", "Test keyboard policy (Num Lock reload, group matching)").dependOn(&run_keyboard_test.step);
 
         const layout_test = b.addTest(.{
             .root_module = b.createModule(.{

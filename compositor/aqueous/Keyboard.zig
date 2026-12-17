@@ -228,6 +228,26 @@ pub fn processKey(keyboard: *Keyboard, key: *const wlr.Keyboard.event.Key) void 
         _ = keyboard.pressed.swapRemove(key.keycode);
     } else {
         assert(key.state == .pressed);
+        // A press for a keycode this device already reports as held means the
+        // previous release never arrived (dropped from the seat queue, lost over
+        // a wireless link, or swallowed across an Xwayland grab transition).
+        // Without reconciliation the group's press count never returns to zero
+        // and every later press of this key is silently swallowed. Release the
+        // stale group press first; the group recomputes update_state from the
+        // stored consumer exactly as for a real release, and the fresh press
+        // below is then dispatched normally. A different keyboard pressing the
+        // same keycode is unaffected: its own pressed set does not contain the
+        // key, so no synthetic release is generated for it.
+        if (keyboard.pressed.contains(key.keycode)) {
+            if (keyboard.group) |group| {
+                group.processKey(&.{
+                    .time_msec = key.time_msec,
+                    .keycode = key.keycode,
+                    .update_state = true,
+                    .state = .released,
+                });
+            }
+        }
         if (keyboard.pressed.count() < KeyboardGroup.pressed_count_max) {
             keyboard.pressed.putAssumeCapacity(key.keycode, {});
         }
