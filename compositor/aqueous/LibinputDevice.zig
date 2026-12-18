@@ -16,6 +16,7 @@ const util = @import("util.zig");
 
 const InputDevice = @import("InputDevice.zig");
 const LibinputAccelConfig = @import("LibinputAccelConfig.zig");
+const MouseRotation = @import("MouseRotation.zig");
 
 const log = std.log.scoped(.input);
 const PolicyInput = @import("wm/config/wm.zig").Input;
@@ -28,11 +29,15 @@ objects: wl.list.Head(aqueous.LibinputDeviceV1, null),
 /// LibinputConfig.devices
 link: wl.list.Link,
 
+/// Tracks TOML ownership so removing the setting can restore the device default.
+rotation_policy: ?u32 = null,
+
 pub fn init(device: *LibinputDevice, handle: *c.libinput_device) void {
     device.* = .{
         .libinput = handle,
         .objects = undefined,
         .link = undefined,
+        .rotation_policy = null,
     };
     device.objects.init();
     server.libinput_config.devices.append(device);
@@ -64,6 +69,67 @@ pub fn policyApply(device: *LibinputDevice, input: *const PolicyInput) void {
             .no_scroll => c.LIBINPUT_CONFIG_SCROLL_NO_SCROLL,
             .unset => unreachable,
         });
+    }
+    device.applyRotationPolicy(policy);
+}
+
+fn applyRotationPolicy(device: *LibinputDevice, policy: PolicyDevice) void {
+    const outcome = MouseRotation.apply(&device.rotation_policy, policy.rotation_angle, rotationBackend(device));
+    switch (outcome) {
+        .no_update => {},
+        .update => |changed| if (changed) sendRotationUpdate(device, true),
+        .failure => |failure| {
+            if (failure.restore) {
+                log.err("failed to restore default rotation angle: libinput status {d}", .{failure.status});
+            } else {
+                log.err("failed to set rotation angle to {d}: libinput status {d}", .{ failure.angle, failure.status });
+            }
+        },
+    }
+}
+
+fn rotationBackend(device: *LibinputDevice) MouseRotation.Backend {
+    return .{
+        .context = device.libinput,
+        .is_available = rotationIsAvailable,
+        .get_default_angle = rotationGetDefaultAngle,
+        .get_angle = rotationGetAngle,
+        .set_angle = rotationSetAngle,
+    };
+}
+
+fn rotationDevice(context: *anyopaque) *c.libinput_device {
+    return @ptrCast(@alignCast(context));
+}
+
+fn rotationIsAvailable(context: *anyopaque) bool {
+    return c.libinput_device_config_rotation_is_available(rotationDevice(context)) != 0;
+}
+
+fn rotationGetDefaultAngle(context: *anyopaque) u32 {
+    return c.libinput_device_config_rotation_get_default_angle(rotationDevice(context));
+}
+
+fn rotationGetAngle(context: *anyopaque) u32 {
+    return c.libinput_device_config_rotation_get_angle(rotationDevice(context));
+}
+
+fn rotationSetAngle(context: *anyopaque, angle: u32) u32 {
+    return c.libinput_device_config_rotation_set_angle(rotationDevice(context), angle);
+}
+
+const RotationResult = MouseRotation.Result;
+
+fn setRotation(device: *LibinputDevice, angle: u32) RotationResult {
+    return MouseRotation.setAngle(rotationBackend(device), angle);
+}
+
+fn sendRotationUpdate(device: *LibinputDevice, include_done: bool) void {
+    const current = c.libinput_device_config_rotation_get_angle(device.libinput);
+    var it = device.objects.iterator(.forward);
+    while (it.next()) |object| {
+        object.sendRotationCurrent(current);
+        if (include_done and object.getVersion() >= 2) object.sendDone();
     }
 }
 
@@ -568,11 +634,9 @@ fn handleRequest(
         },
         .set_rotation => |args| {
             const result = Result.create(object, args.result) orelse return;
-            const status = c.libinput_device_config_rotation_set_angle(device.libinput, args.angle);
-            if (result.send(status)) {
-                const current = c.libinput_device_config_rotation_get_angle(device.libinput);
-                var it = device.objects.iterator(.forward);
-                while (it.next()) |o| o.sendRotationCurrent(current);
+            const rotation = setRotation(device, args.angle);
+            if (result.send(rotation.status)) {
+                sendRotationUpdate(device, false);
                 send_done = true;
             }
         },

@@ -29,6 +29,12 @@
 # repeat_rate = 40                   # characters per second; 0 disables repeat
 # repeat_delay = 400                 # milliseconds before repeat begins
 
+# Optional rotation_angle (degrees clockwise, [0, 360)) may be set in
+# [input.mouse] or [input.touchpad]. Integer-valued values are accepted;
+# fractional and out-of-range values are not applied. Devices without rotation
+# support ignore it. Removing the effective setting on reload restores
+# libinput's default. This affects pointer input only, not outputs or tablets.
+
 # Mouse and other non-touchpad pointer devices.
 # [input.mouse]
 # accel_profile = "flat"             # flat | adaptive
@@ -37,6 +43,7 @@
 # left_handed = false
 # middle_emulation = false
 # dwt = false                        # disable-while-typing, when supported
+# rotation_angle = 90
 
 # Touchpads. These keys ship active and match the built-in touchpad defaults.
 # tap, click_method, and scroll_method are accepted in every device section
@@ -51,9 +58,10 @@ scroll_method = "two-finger"       # two-finger | edge | no-scroll
 # accel_speed = 0.0                  # -1.0 through 1.0
 # left_handed = false
 # middle_emulation = false
+# rotation_angle = 90
 
 # Trackpoints are accepted and retained by the parser; [input.mouse] is
-# presently the effective policy for them.
+# presently the effective policy for them, including rotation_angle.
 # [input.trackpoint]
 # accel_profile = "adaptive"
 # accel_speed = 0.0

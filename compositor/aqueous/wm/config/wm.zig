@@ -74,6 +74,7 @@ pub const Device = struct {
     click_method: enum { unset, clickfinger, button_areas } = .unset,
     scroll_method: enum { unset, two_finger, edge, no_scroll } = .unset,
     middle_emulation: ?bool = null,
+    rotation_angle: ?u32 = null,
 
     /// Fill unset fields from `defaults`, keeping explicit user values. The
     /// null/unset "omitted" representation is preserved so sidecar merging
@@ -89,6 +90,7 @@ pub const Device = struct {
         if (result.click_method == .unset) result.click_method = defaults.click_method;
         if (result.scroll_method == .unset) result.scroll_method = defaults.scroll_method;
         if (result.middle_emulation == null) result.middle_emulation = defaults.middle_emulation;
+        if (result.rotation_angle == null) result.rotation_angle = defaults.rotation_angle;
         return result;
     }
 };
@@ -471,6 +473,7 @@ fn applyDevice(device: *Device, raw_key: []const u8, value: []const u8) void {
         if (std.mem.eql(u8, value, "adaptive")) device.accel_profile = .adaptive;
     }
     if (std.mem.eql(u8, key, "accel_speed")) device.accel_speed = parseSpeed(value) orelse device.accel_speed;
+    if (std.mem.eql(u8, key, "rotation_angle")) device.rotation_angle = parseRotationAngle(value) orelse device.rotation_angle;
     if (std.mem.eql(u8, key, "natural_scroll")) device.natural_scroll = parseBool(value) orelse device.natural_scroll;
     if (std.mem.eql(u8, key, "tap")) device.tap = parseBool(value) orelse device.tap;
     if (std.mem.eql(u8, key, "dwt")) device.dwt = parseBool(value) orelse device.dwt;
@@ -596,6 +599,13 @@ fn parseSpeed(value: []const u8) ?f64 {
     const result = std.fmt.parseFloat(f64, value) catch return null;
     return if (std.math.isFinite(result) and result >= -1 and result <= 1) result else null;
 }
+fn parseRotationAngle(value: []const u8) ?u32 {
+    const angle = std.fmt.parseFloat(f64, value) catch return null;
+    if (!std.math.isFinite(angle) or angle < 0 or angle >= 360) return null;
+    const result: u32 = @intFromFloat(angle);
+    if (@as(f64, @floatFromInt(result)) != angle) return null;
+    return result;
+}
 fn eqlIgnoreCase(a: []const u8, b: []const u8) bool {
     return std.ascii.eqlIgnoreCase(a, b);
 }
@@ -696,10 +706,12 @@ test "touchpad defaults fill unset policy without overriding explicit values" {
     try std.testing.expectEqual(@as(?bool, true), effective.dwt);
     try std.testing.expectEqual(@as(?bool, null), effective.left_handed);
     try std.testing.expectEqual(@as(?f64, null), effective.accel_speed);
+    try std.testing.expectEqual(@as(?u32, null), effective.rotation_angle);
     try std.testing.expect(effective.click_method == .clickfinger);
     try std.testing.expect(effective.scroll_method == .two_finger);
 
     const explicit: Device = .{
+        .rotation_angle = 45,
         .natural_scroll = false,
         .tap = false,
         .dwt = false,
@@ -707,11 +719,43 @@ test "touchpad defaults fill unset policy without overriding explicit values" {
         .scroll_method = .edge,
     };
     const kept = explicit.withDefaults(touchpad_defaults);
+    try std.testing.expectEqual(@as(?u32, 45), kept.rotation_angle);
     try std.testing.expectEqual(@as(?bool, false), kept.natural_scroll);
     try std.testing.expectEqual(@as(?bool, false), kept.tap);
     try std.testing.expectEqual(@as(?bool, false), kept.dwt);
     try std.testing.expect(kept.click_method == .button_areas);
     try std.testing.expect(kept.scroll_method == .edge);
+}
+
+test "device rotation angles accept integer values and reject invalid overrides" {
+    var snapshot: Snapshot = .{};
+    var layout_snapshot: layout.Snapshot = .{};
+    apply(&snapshot, &layout_snapshot,
+        \\[input.mouse]
+        \\rotation_angle = 90
+        \\[input.touchpad]
+        \\rotation-angle = 180.0
+    );
+    try std.testing.expectEqual(@as(?u32, 90), snapshot.input.mouse.rotation_angle);
+    try std.testing.expectEqual(@as(?u32, 180), snapshot.input.touchpad.rotation_angle);
+
+    const invalid_sources = [_][]const u8{
+        "[input.mouse]\nrotation_angle = -1",
+        "[input.mouse]\nrotation_angle = 360",
+        "[input.mouse]\nrotation_angle = 90.5",
+        "[input.mouse]\nrotation_angle = nan",
+        "[input.mouse]\nrotation_angle = inf",
+        "[input.mouse]\nrotation_angle = invalid",
+    };
+    for (invalid_sources) |source| {
+        apply(&snapshot, &layout_snapshot, source);
+        try std.testing.expectEqual(@as(?u32, 90), snapshot.input.mouse.rotation_angle);
+    }
+
+    apply(&snapshot, &layout_snapshot, "[input.mouse]\nrotation_angle = 0");
+    try std.testing.expectEqual(@as(?u32, 0), snapshot.input.mouse.rotation_angle);
+    apply(&snapshot, &layout_snapshot, "[input.mouse]\nrotation_angle = 359");
+    try std.testing.expectEqual(@as(?u32, 359), snapshot.input.mouse.rotation_angle);
 }
 
 test "wm and input config validates mappings, struts, and device settings" {

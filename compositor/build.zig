@@ -31,6 +31,18 @@ pub fn build(b: *Build) !void {
     const run_gpu_pin_tests = b.addRunArtifact(gpu_pin_tests);
     b.step("test-gpu-pin", "Verify GPU identity policy and stale selector cleanup").dependOn(&run_gpu_pin_tests.step);
 
+    const mouse_rotation_test = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("aqueous/MouseRotation.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    const run_mouse_rotation_test = b.addRunArtifact(mouse_rotation_test);
+    b.step("test-mouse-rotation", "Run headless mouse rotation policy tests").dependOn(&run_mouse_rotation_test.step);
+
     const strip = b.option(bool, "strip", "Omit debug information") orelse false;
     const pie = b.option(bool, "pie", "Build a Position Independent Executable") orelse false;
 
@@ -1011,6 +1023,7 @@ pub fn build(b: *Build) !void {
 
         const test_step = b.step("test", "Run the tests");
         test_step.dependOn(&run_gpu_pin_tests.step);
+        test_step.dependOn(&run_mouse_rotation_test.step);
         if (run_dpi_worker_test) |run| test_step.dependOn(&run.step);
         const adaptive_sync_test = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("aqueous/adaptive_sync_policy.zig"), .target = target, .optimize = optimize }) });
         test_step.dependOn(&b.addRunArtifact(adaptive_sync_test).step);

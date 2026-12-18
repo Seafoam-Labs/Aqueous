@@ -722,6 +722,7 @@ fn mergeDevice(base: *wm.Device, overlay: wm.Device) void {
     if (overlay.click_method != .unset) base.click_method = overlay.click_method;
     if (overlay.scroll_method != .unset) base.scroll_method = overlay.scroll_method;
     if (overlay.middle_emulation != null) base.middle_emulation = overlay.middle_emulation;
+    if (overlay.rotation_angle != null) base.rotation_angle = overlay.rotation_angle;
 }
 
 test "cursor shake config defaults, ranges and sidecar presence" {
@@ -928,6 +929,35 @@ test "touchpad defaults apply when unset and sidecar omission retains wm values"
     try std.testing.expectEqual(@as(?bool, true), snapshot.wm.input.touchpad.natural_scroll);
     applyInputSource(&snapshot, "[input.touchpad]\nnatural_scroll = false\n");
     try std.testing.expectEqual(@as(?bool, false), snapshot.wm.input.touchpad.natural_scroll);
+}
+
+test "rotation angle sidecar overrides inherit and removal restores base policy" {
+    const wm_source = "[input.mouse]\nrotation_angle = 90\n[input.touchpad]\nrotation_angle = 180";
+    var initial: Snapshot = .{};
+    wm.apply(&initial.wm, &initial.layout, wm_source);
+    applyInputSource(&initial, "[input.mouse]\nrotation_angle = 270");
+    try std.testing.expectEqual(@as(?u32, 270), initial.wm.input.mouse.rotation_angle);
+    try std.testing.expectEqual(@as(?u32, 180), initial.wm.input.touchpad.rotation_angle);
+
+    // Invalid and omitted sidecar values do not erase the inherited policy.
+    applyInputSource(&initial, "[input.mouse]\nrotation_angle = 360");
+    try std.testing.expectEqual(@as(?u32, 270), initial.wm.input.mouse.rotation_angle);
+    applyInputSource(&initial, "[input]\nrepeat_rate = 55");
+    try std.testing.expectEqual(@as(?u32, 270), initial.wm.input.mouse.rotation_angle);
+
+    // A reload starts with wm.toml and then applies the current sidecar.
+    var replacement: Snapshot = .{};
+    wm.apply(&replacement.wm, &replacement.layout, wm_source);
+    applyInputSource(&replacement, "[input]\nrepeat_rate = 55");
+    try std.testing.expectEqual(@as(?u32, 90), replacement.wm.input.mouse.rotation_angle);
+    try std.testing.expectEqual(@as(?u32, 180), replacement.wm.input.touchpad.rotation_angle);
+
+    var standalone: Snapshot = .{};
+    applyInputSource(&standalone, "[input.touchpad]\nrotation_angle = 45");
+    try std.testing.expectEqual(@as(?u32, 45), standalone.wm.input.touchpad.rotation_angle);
+    var standalone_reload: Snapshot = .{};
+    applyInputSource(&standalone_reload, "[input]\nrepeat_rate = 55");
+    try std.testing.expectEqual(@as(?u32, null), standalone_reload.wm.input.touchpad.rotation_angle);
 }
 
 test "layout sidecar applies workspace mappings as well as layout engines" {
