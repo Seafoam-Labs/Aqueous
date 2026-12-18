@@ -924,7 +924,7 @@ pub fn build(b: *Build) !void {
 
         const input_drag_test = b.addTest(.{
             .root_module = b.createModule(.{
-                .root_source_file = b.path("aqueous/wm/input_tests.zig"),
+                .root_source_file = b.path("aqueous/input_tests.zig"),
                 .target = target,
                 .optimize = optimize,
             }),
