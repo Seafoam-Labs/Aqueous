@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/interfaces/wlr_buffer.h>
+#include <wlr/util/addon.h>
 #include <wlr/backend/headless.h>
 #include <wlr/render/dmabuf.h>
 #include <wlr/render/swapchain.h>
@@ -166,6 +167,39 @@ bool liftoff_layer_needs_composition(struct liftoff_layer *layer) { return layer
 
 static void source_destroy(struct wlr_buffer *b) { destroyed_sources++; }
 static const struct wlr_buffer_impl source_impl = { .destroy = source_destroy };
+
+/* Models the DRM backend's FB addon contract: the addon is attached to the
+ * wrapper by drm_fb_import(), and its destroy (drm_fb_destroy -> rmFB) must
+ * run when the wrapper is destroyed. */
+static unsigned wrapper_addon_destroys;
+static void wrapper_addon_destroy(struct wlr_addon *addon) {
+	wrapper_addon_destroys++;
+	wlr_addon_finish(addon);
+}
+static const struct wlr_addon_interface wrapper_addon_impl = {
+	.name = "fixture_drm_fb",
+	.destroy = wrapper_addon_destroy,
+};
+
+static void wrapper_teardown(void) {
+	struct color_pipeline_recipe recipe = {0};
+	assert(color_pipeline_add_decode(&recipe, WLR_COLOR_TRANSFER_FUNCTION_SRGB));
+	struct wlr_buffer source;
+	wlr_buffer_init(&source, &source_impl, 64, 64);
+	struct wlr_buffer *wrapped = color_pipeline_wrap(&source, &recipe);
+	assert(wrapped && source.n_locks == 1);
+	wlr_buffer_drop(&source);
+	unsigned before = destroyed_sources;
+	static int owner;
+	struct wlr_addon addon;
+	wlr_addon_init(&addon, &wrapped->addons, &owner, &wrapper_addon_impl);
+	wlr_buffer_lock(wrapped); // drm_fb_import()
+	wlr_buffer_drop(wrapped); // scene drops its creation reference
+	assert(!wrapper_addon_destroys && destroyed_sources == before);
+	wlr_buffer_unlock(wrapped); // plane releases the FB
+	assert(wrapper_addon_destroys == 1);
+	assert(destroyed_sources == before + 1);
+}
 
 static void numeric(void) {
 	uint64_t u;
@@ -556,5 +590,6 @@ int main(void) {
 	assert(destroyed_sources == 2);
 	amd_clamp();
 	scene_resources();
-	puts("PASS: 512 speculative commits, failure cleanup, plane assignment, retained overlays, bypass, LUT resampling, PQ normalization");
+	wrapper_teardown();
+	puts("PASS: 512 speculative commits, failure cleanup, plane assignment, retained overlays, bypass, LUT resampling, PQ normalization, wrapper addon teardown");
 }

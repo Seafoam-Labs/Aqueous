@@ -918,7 +918,7 @@ Default: auto (disabled on NVIDIA). Disable with AQUEOUS_DRM_COLOR_PIPELINE=off.
  #endif
 --- /dev/null
 +++ b/render/color_pipeline.c
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,243 @@
 +#include "render/color_pipeline.h"
 +#include <math.h>
 +#include <stdlib.h>
@@ -1113,6 +1113,10 @@ Default: auto (disabled on NVIDIA). Disable with AQUEOUS_DRM_COLOR_PIPELINE=off.
 +		wlr_color_transform_unref(b->recipe.ops[i].transform);
 +	}
 +	wlr_buffer_unlock(b->source);
++	/* The DRM FB addon lives on this wrapper; wlr_buffer_finish() fires its
++	 * destroy (drm_fb_destroy -> rmFB). Freeing without it leaks one KMS
++	 * framebuffer per offload commit. */
++	wlr_buffer_finish(buffer);
 +	free(b);
 +}
 +
