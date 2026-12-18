@@ -1,4 +1,4 @@
-# /usr/lib/tmpfiles.d/aqueous.conf
+# /usr/lib/user-tmpfiles.d/aqueous.conf
 # Per-user state/cache/config dirs for Aqueous, the OutputDaemon, and
 # the River supervisor. systemd-tmpfiles --user expands %h to the
 # user's home at login time.
