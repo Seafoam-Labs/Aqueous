@@ -76,7 +76,8 @@ model; they do not replace it.
   Aqueous—no `xwayland-satellite` process is required.
 - **Colorblind accessibility filters.** A display-wide daltonization filter for
   protanopia, deuteranopia, and tritanopia remaps confused hues into
-  distinguishable ones. It rides the DRM hardware color pipeline when
+  distinguishable ones, and a monochrome mode desaturates the whole display.
+  It rides the DRM hardware color pipeline when
   available, falls back to renderer composition, applies live on config
   reload, and leaves screen shares unfiltered. See
   [semantics and limitations](docs/colorblind-filter.md).
@@ -200,7 +201,7 @@ Colorblind accessibility filters are configured under `[accessibility]`:
 
 ```toml
 [accessibility]
-color_filter = "deuteranopia" # off | protanopia | deuteranopia | tritanopia; default off
+color_filter = "deuteranopia" # off | protanopia | deuteranopia | tritanopia | monochrome; default off
 color_filter_strength = 1.0   # 0.0–1.0; 0.0 is no correction, 1.0 is full
 ```
 

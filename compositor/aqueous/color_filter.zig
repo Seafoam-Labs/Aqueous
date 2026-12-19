@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: © 2026 Seafoam Labs
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Colorblind daltonization as linear-light 3x3 matrices.
+//! Output color filters as linear-light 3x3 matrices.
 //!
 //! A daltonization filter recolors hues a dichromat confuses into hues they can
 //! distinguish. Both the simulation and the error-redistribution used here are
@@ -9,6 +9,10 @@
 //! single 3x3 matrix. That lets it ride the DRM plane color pipeline's CTM_3X4
 //! colorop (and the renderer's output color transform as a fallback) instead of
 //! a per-pixel shader pass. See docs/plans/colorblind-filter-hardware-pipeline.md.
+//!
+//! The `monochrome` mode uses the same machinery: desaturation to Rec.709
+//! linear-light luma is also a single 3x3 matrix (every row is the luma
+//! vector), so it rides the same hardware/renderer paths.
 //!
 //! Method (v1, simple linear approximation):
 //!   1. Simulate the deficiency with the Machado et al. 2009 severity-1.0
@@ -30,12 +34,15 @@
 
 const std = @import("std");
 
-/// Deficiency the filter compensates for. `off` is the identity (no filter).
+/// Output color filter. `off` is the identity (no filter); the daltonization
+/// modes compensate for a color-vision deficiency; `monochrome` desaturates
+/// the output to linear-light luma.
 pub const Mode = enum {
     off,
     protanopia,
     deuteranopia,
     tritanopia,
+    monochrome,
 
     pub fn parse(s: []const u8) ?Mode {
         return std.meta.stringToEnum(Mode, s);
@@ -126,6 +133,15 @@ const daltonize_protanopia: Matrix = daltonize(simulate_protanopia, route_rg_to_
 const daltonize_deuteranopia: Matrix = daltonize(simulate_deuteranopia, route_rg_to_blue);
 const daltonize_tritanopia: Matrix = daltonize(simulate_tritanopia, route_blue_to_rg);
 
+/// Monochrome desaturation: every channel becomes the Rec.709 linear-light
+/// luma (0.2126 R + 0.7152 G + 0.0722 B). Row sums are 1, so neutrals are
+/// preserved, and the coefficients stay well inside the amdgpu CTM bound.
+const monochrome_luma: Matrix = .{
+    0.2126, 0.7152, 0.0722,
+    0.2126, 0.7152, 0.0722,
+    0.2126, 0.7152, 0.0722,
+};
+
 /// The filter matrix for a mode at a given strength (0 = identity, 1 = full).
 /// Strength is clamped to [0, 1]; `off` always returns identity.
 pub fn matrix(mode: Mode, strength: f32) Matrix {
@@ -136,18 +152,21 @@ pub fn matrix(mode: Mode, strength: f32) Matrix {
         .protanopia => daltonize_protanopia,
         .deuteranopia => daltonize_deuteranopia,
         .tritanopia => daltonize_tritanopia,
+        .monochrome => monochrome_luma,
     };
     return lerp(identity, base, t);
 }
 
 /// The deficiency simulation matrix (severity 1.0), for preview/testing use.
-/// `off` returns identity. Not used by the v1 correction config.
+/// `off` returns identity; `monochrome` returns the luma matrix (luminance-only
+/// vision). Not used by the v1 correction config.
 pub fn simulationMatrix(mode: Mode) Matrix {
     return switch (mode) {
         .off => identity,
         .protanopia => simulate_protanopia,
         .deuteranopia => simulate_deuteranopia,
         .tritanopia => simulate_tritanopia,
+        .monochrome => monochrome_luma,
     };
 }
 
@@ -231,6 +250,16 @@ test "daltonization moves red-green error into blue for protanopia" {
     try std.testing.expectApproxEqAbs(@as(f32, 1), green[1], 1e-4);
     // The two primaries remain distinguishable via the blue channel.
     try std.testing.expect(@abs(red[2] - green[2]) > 0.1);
+}
+
+test "monochrome desaturates primaries to Rec.709 luma" {
+    const m = matrix(.monochrome, 1);
+    try expectVecNear(.{ 0.2126, 0.2126, 0.2126 }, transform(m, .{ 1, 0, 0 }), 1e-4);
+    try expectVecNear(.{ 0.7152, 0.7152, 0.7152 }, transform(m, .{ 0, 1, 0 }), 1e-4);
+    try expectVecNear(.{ 0.0722, 0.0722, 0.0722 }, transform(m, .{ 0, 0, 1 }), 1e-4);
+    // Half strength keeps half the chroma: 0.5 * red + 0.5 * luma(red).
+    const half = transform(matrix(.monochrome, 0.5), .{ 1, 0, 0 });
+    try expectVecNear(.{ 0.6063, 0.1063, 0.1063 }, half, 1e-4);
 }
 
 test "mode parse round-trips and rejects unknown values" {

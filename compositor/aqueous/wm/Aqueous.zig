@@ -2289,7 +2289,8 @@ fn runBuiltin(aqueous: *Aqueous, value: []const u8) void {
                 .off => .protanopia,
                 .protanopia => .deuteranopia,
                 .deuteranopia => .tritanopia,
-                .tritanopia => .off,
+                .tritanopia => .monochrome,
+                .monochrome => .off,
             };
         }
         var outputs = @import("../main.zig").server.om.outputs.iterator(.forward);

@@ -2,12 +2,14 @@
 
 Aqueous can apply a display-wide colorblind accessibility filter
 (*daltonization*) that remaps hues a colorblind user confuses into
-distinguishable ones. It is configured in the `[accessibility]` section of
+distinguishable ones, or a `monochrome` mode that desaturates the whole
+display to grayscale. It is configured in the `[accessibility]` section of
 `wm.toml`, with per-output overrides in `outputs.toml`.
 
-The filter is a correction, not a simulation: it does not show what a
-colorblind viewer sees. It shifts the color differences a viewer cannot
-perceive onto a chromatic axis they still can.
+The daltonization modes are a correction, not a simulation: they do not show
+what a colorblind viewer sees. They shift the color differences a viewer
+cannot perceive onto a chromatic axis they still can. `monochrome` is neither
+a correction nor a simulation — it simply removes chroma, keeping luma.
 
 ## How it works
 
@@ -17,6 +19,9 @@ redistributes the simulation error onto the intact chromatic axis:
 
 - `protanopia` / `deuteranopia` — red-green error is redistributed into blue.
 - `tritanopia` — blue error is redistributed into red/green.
+- `monochrome` — every channel becomes the Rec.709 linear-light luma
+  (0.2126 R + 0.7152 G + 0.0722 B). Unlike daltonization, this cannot push
+  colors out of gamut.
 
 Neutral grays are preserved: black, white, and gray are unchanged.
 `color_filter_strength` interpolates the matrix toward identity, so `0.0`
@@ -31,7 +36,7 @@ Global keys in `wm.toml`:
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `color_filter` | string | `"off"` | One of `off`, `protanopia`, `deuteranopia`, `tritanopia`. |
+| `color_filter` | string | `"off"` | One of `off`, `protanopia`, `deuteranopia`, `tritanopia`, `monochrome`. |
 | `color_filter_strength` | float | `1.0` | Correction strength, 0.0–1.0. `0.0` is identity (no correction); `1.0` is full. |
 
 ```toml

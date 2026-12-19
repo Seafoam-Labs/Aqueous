@@ -406,22 +406,24 @@
     </request>
 
     <enum name="color_filter_mode">
-      <description summary="colorblind daltonization mode">
-        The color-vision deficiency the filter compensates for. "off" disables
-        the filter (identity).
+      <description summary="output color filter mode">
+        The daltonization modes compensate for a color-vision deficiency;
+        "monochrome" desaturates the output to linear-light luma. "off"
+        disables the filter (identity).
       </description>
       <entry name="off" value="0" summary="no filter"/>
       <entry name="protanopia" value="1" summary="red-blind (L-cone) correction"/>
       <entry name="deuteranopia" value="2" summary="green-blind (M-cone) correction"/>
       <entry name="tritanopia" value="3" summary="blue-blind (S-cone) correction"/>
+      <entry name="monochrome" value="4" summary="monochrome (luma desaturation)"/>
     </enum>
 
     <request name="set_color_filter" since="11">
-      <description summary="configure the colorblind daltonization filter">
-        Set the global colorblind daltonization filter applied to each output.
-        The mode selects the deficiency to compensate for; strength is a
-        fixed-point value in the inclusive range 0 to 1 (0 = identity, 1 = full
-        correction) and is clamped. Outputs with a per-output override in
+      <description summary="configure the output color filter">
+        Set the global output color filter applied to each output. The mode
+        selects a daltonization correction or monochrome desaturation; strength
+        is a fixed-point value in the inclusive range 0 to 1 (0 = identity,
+        1 = full effect) and is clamped. Outputs with a per-output override in
         outputs.toml keep their override; this request sets the global fallback.
 
         The filter is applied in linear light at the display output (hardware
@@ -434,7 +436,7 @@
         This request modifies rendering state and may only be made as part of a
         render sequence, see the aqueous_window_manager_v1 description.
       </description>
-      <arg name="mode" type="uint" enum="color_filter_mode" summary="deficiency to compensate for"/>
+      <arg name="mode" type="uint" enum="color_filter_mode" summary="filter mode"/>
       <arg name="strength" type="fixed" summary="correction strength, 0 to 1"/>
     </request>
   </interface>

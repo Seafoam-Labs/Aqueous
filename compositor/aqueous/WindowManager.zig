@@ -287,6 +287,7 @@ fn handleRequest(
                 .protanopia => .protanopia,
                 .deuteranopia => .deuteranopia,
                 .tritanopia => .tritanopia,
+                .monochrome => .monochrome,
                 else => .off,
             };
             wm.color_filter.strength = std.math.clamp(args.strength.toDouble(), 0, 1);

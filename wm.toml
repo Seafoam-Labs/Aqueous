@@ -269,17 +269,18 @@ focused         = 1.0    # focused-window opacity when focus_sensitive = true
 unfocused       = 0.9    # unfocused-window opacity when focus_sensitive = true
 
 # -----------------------------------------------------------------------------
-# Colorblind accessibility filter (daltonization). Remaps hues confused by
-# protanopia, deuteranopia, or tritanopia into distinguishable ones across the
-# whole display, preserving neutral grays. Applied at the output through the
-# DRM hardware color pipeline (see color_pipeline under [render]) when
-# available, falling back to renderer composition otherwise. Live-reloadable:
-# changes apply on config reload without a restart. Per-output overrides use
-# the same keys in outputs.toml [[output]] blocks. Capture is display-only;
-# see docs/colorblind-filter.md for semantics and limitations.
+# Output color filter. Daltonization remaps hues confused by protanopia,
+# deuteranopia, or tritanopia into distinguishable ones; monochrome
+# desaturates the whole display to luma. Both preserve neutral grays. Applied
+# at the output through the DRM hardware color pipeline (see color_pipeline
+# under [render]) when available, falling back to renderer composition
+# otherwise. Live-reloadable: changes apply on config reload without a
+# restart. Per-output overrides use the same keys in outputs.toml [[output]]
+# blocks. Capture is display-only; see docs/colorblind-filter.md for semantics
+# and limitations.
 # -----------------------------------------------------------------------------
 [accessibility]
-color_filter          = "off" # off | protanopia | deuteranopia | tritanopia
+color_filter          = "off" # off | protanopia | deuteranopia | tritanopia | monochrome
 color_filter_strength = 1.0   # correction strength, 0.0–1.0; 0.0 = none, 1.0 = full
 
 # Client buffer scaling. `native` advertises the exact fractional output scale
