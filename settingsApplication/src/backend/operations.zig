@@ -435,7 +435,42 @@ fn writeSchemaField(json: *std.json.Stringify, files: *const config.ConfigFiles,
         configured_raw = if (resolved) |item| item.value else null;
         inherited = configured_raw != null;
     }
-    const raw = configured_raw orelse schema_field.default_raw;
+    if (schema.isRotationField(schema_field)) {
+        // Match the compositor's wm.toml -> layout.toml -> input.toml load
+        // order. Invalid assignments are ignored, so a bad sidecar cannot hide
+        // a valid inherited value or project NaN/infinity as a JSON string.
+        resolved = null;
+        configured_raw = null;
+        inherited = false;
+        for ([_]schema.FileId{ .wm, .layout, .input }) |file_id| {
+            const document = &files.items[@backingInt(file_id)].document;
+            if (resolveValidRotationFieldRaw(document, schema_field)) |item| {
+                resolved = .{ .section = item.section, .value = item.value };
+                configured_raw = item.value;
+                inherited = file_id != .input;
+            }
+        }
+    } else if (schema_field.removable and schema_field.file == .input) {
+        // The compositor overlays the input sidecar on wm.toml. Resolve both
+        // sources so removing the sidecar value cannot expose a stale base value.
+        resolved = null;
+        configured_raw = null;
+        inherited = false;
+        for ([_]schema.FileId{ .wm, .input }) |file_id| {
+            const document = &files.items[@backingInt(file_id)].document;
+            if (resolveFieldRaw(document, schema_field)) |item| {
+                resolved = .{ .section = item.section, .value = item.value };
+                configured_raw = item.value;
+                inherited = file_id == .wm;
+            }
+        }
+    }
+    const raw: ?[]const u8 = if (configured_raw) |value|
+        value
+    else if (schema_field.removable)
+        null
+    else
+        schema_field.default_raw;
     try json.beginObject();
     try field(json, "id", schema_field.id);
     try field(json, "category", schema_field.category.name());
@@ -450,13 +485,27 @@ fn writeSchemaField(json: *std.json.Stringify, files: *const config.ConfigFiles,
     try field(json, "inherited", inherited);
     try field(json, "advanced", schema_field.advanced);
     try json.objectField("value");
-    try writeTomlValue(json, schema_field, raw);
+    if (raw) |value| {
+        try writeTomlValue(json, schema_field, value);
+    } else {
+        try json.write(@as(?f64, null));
+    }
     try json.objectField("default");
-    try writeTomlValue(json, schema_field, schema_field.default_raw);
+    if (schema_field.removable) {
+        try json.write(@as(?f64, null));
+    } else {
+        try writeTomlValue(json, schema_field, schema_field.default_raw);
+    }
     try json.objectField("raw");
-    try json.write(raw);
+    if (raw) |value| {
+        try json.write(value);
+    } else {
+        try json.write(@as(?[]const u8, null));
+    }
     if (schema_field.min) |value| try field(json, "min", value);
     if (schema_field.max) |value| try field(json, "max", value);
+    if (schema_field.removable) try field(json, "removable", true);
+    if (schema_field.max_exclusive) |value| try field(json, "max_exclusive", value);
     if (schema_field.options.len > 0) {
         try json.objectField("options");
         try json.beginArray();
@@ -470,7 +519,16 @@ fn writeTomlValue(json: *std.json.Stringify, schema_field: *const schema.Field, 
     switch (schema_field.kind) {
         .boolean => try json.write(std.mem.eql(u8, std.mem.trim(u8, raw, " \t\r"), "true")),
         .integer => try json.write(std.fmt.parseInt(i64, std.mem.trim(u8, raw, " \t\r"), 10) catch 0),
-        .double => try json.write(std.fmt.parseFloat(f64, std.mem.trim(u8, raw, " \t\r")) catch 0),
+        .double => {
+            const value = std.fmt.parseFloat(f64, std.mem.trim(u8, raw, " \t\r")) catch {
+                if (schema_field.removable) return json.write(@as(?f64, null));
+                return json.write(0);
+            };
+            if (schema_field.removable) {
+                validateRange(schema_field, value) catch return json.write(@as(?f64, null));
+            }
+            try json.write(value);
+        },
         .string => {
             var buffer: [8192]u8 = undefined;
             const text = if (std.mem.eql(u8, schema_field.id, "bell.sound_file")) try decodeBellPath(raw, &buffer) else unquoteToml(raw);
@@ -664,15 +722,7 @@ fn handleRequest(allocator: Allocator, io: std.Io, writer: *std.Io.Writer, sourc
         } else if (changes != .array) {
             return error.InvalidChanges;
         } else {
-            for (changes.array.items) |change| {
-                if (change != .object) return error.InvalidChange;
-                const id = jsonString(change.object.get("id")) orelse return error.MissingFieldId;
-                const schema_field = schema.find(id) orelse return error.UnknownField;
-                const value = change.object.get("value") orelse return error.MissingValue;
-                const encoded = try encodeTomlValue(allocator, schema_field, value);
-                try setFieldRaw(&files.items[@backingInt(schema_field.file)].document, schema_field, encoded);
-                dirty[@backingInt(schema_field.file)] = true;
-            }
+            for (changes.array.items) |change| try applyFieldChange(allocator, &files, change, &dirty);
         }
     }
 
@@ -882,6 +932,34 @@ fn handleRequest(allocator: Allocator, io: std.Io, writer: *std.Io.Writer, sourc
             .base_preconditions = contract.preconditions,
         } else null,
     );
+}
+
+fn applyFieldChange(allocator: Allocator, files: *config.ConfigFiles, change: Json, dirty: *[schema.file_count]bool) !void {
+    if (change != .object) return error.InvalidChange;
+    const id = jsonString(change.object.get("id")) orelse return error.MissingFieldId;
+    const schema_field = schema.find(id) orelse return error.UnknownField;
+    if (change.object.get("operation")) |operation_value| {
+        const operation = jsonString(operation_value) orelse return error.InvalidChangeOperation;
+        if (std.mem.eql(u8, operation, "unset")) {
+            if (!schema_field.removable) return error.InvalidChangeOperation;
+            const file_index = @backingInt(schema_field.file);
+            if (try unsetFieldRaw(&files.items[file_index].document, schema_field)) dirty[file_index] = true;
+            if (schema_field.file == .input) {
+                const wm_index = @backingInt(schema.FileId.wm);
+                if (try unsetFieldRaw(&files.items[wm_index].document, schema_field)) dirty[wm_index] = true;
+                if (schema.isRotationField(schema_field)) {
+                    const layout_index = @backingInt(schema.FileId.layout);
+                    if (try unsetFieldRaw(&files.items[layout_index].document, schema_field)) dirty[layout_index] = true;
+                }
+            }
+            return;
+        }
+        if (!std.mem.eql(u8, operation, "set")) return error.InvalidChangeOperation;
+    }
+    const value = change.object.get("value") orelse return error.MissingValue;
+    const encoded = try encodeTomlValue(allocator, schema_field, value);
+    try setFieldRaw(&files.items[@backingInt(schema_field.file)].document, schema_field, encoded);
+    dirty[@backingInt(schema_field.file)] = true;
 }
 
 fn writeDisplayDeclarations(json: *std.json.Stringify, files: *const config.ConfigFiles) !void {
@@ -1990,9 +2068,15 @@ fn encodeTomlValue(allocator: Allocator, schema_field: *const schema.Field, valu
             return std.fmt.allocPrint(allocator, "{d}", .{integer});
         },
         .double => {
-            const number = jsonNumber(value) orelse return error.InvalidNumber;
-            try validateRange(schema_field, number);
-            return std.fmt.allocPrint(allocator, "{d}", .{number});
+            const number: ?f64 = if (schema_field.removable) switch (value) {
+                .integer => |integer| @as(f64, @floatFromInt(integer)),
+                .float => |number| number,
+                .number_string => |text| std.fmt.parseFloat(f64, text) catch null,
+                else => null,
+            } else jsonNumber(value);
+            const actual = number orelse return error.InvalidNumber;
+            try validateRange(schema_field, actual);
+            return std.fmt.allocPrint(allocator, "{d}", .{actual});
         },
         .string => {
             const text = jsonString(value) orelse return error.InvalidString;
@@ -2071,48 +2155,79 @@ fn validateRange(schema_field: *const schema.Field, value: f64) !void {
     if (std.mem.eql(u8, schema_field.key, "single_window_aspect_ratio") and value <= 0) return error.ValueTooSmall;
     if (schema_field.min) |minimum| if (value < minimum) return error.ValueTooSmall;
     if (schema_field.max) |maximum| if (value > maximum) return error.ValueTooLarge;
+    if (schema_field.max_exclusive) |maximum| if (value >= maximum) return error.ValueTooLarge;
 }
 
 fn validateKnownFields(files: *const config.ConfigFiles) !void {
     for (&schema.fields) |*schema_field| {
-        const raw = (resolveFieldRaw(&files.items[@backingInt(schema_field.file)].document, schema_field) orelse continue).value;
-        switch (schema_field.kind) {
-            .boolean => if (!std.mem.eql(u8, raw, "true") and !std.mem.eql(u8, raw, "false")) return error.InvalidBoolean,
-            .integer => {
-                const value = std.fmt.parseInt(i64, std.mem.trim(u8, raw, " \t\r"), 10) catch return error.InvalidInteger;
-                try validateRange(schema_field, @floatFromInt(value));
-            },
-            .double => {
-                const value = std.fmt.parseFloat(f64, std.mem.trim(u8, raw, " \t\r")) catch return error.InvalidNumber;
-                try validateRange(schema_field, value);
-            },
-            .select => {
-                const text = schema.normalizeLayout(unquoteToml(raw));
-                var valid = false;
-                for (schema_field.options) |option_value| if (std.mem.eql(u8, text, option_value)) {
-                    valid = true;
-                    break;
-                };
-                if (!valid) return error.InvalidSelection;
-            },
-            .color => if (!validColor(std.mem.trim(u8, raw, " \t\r"))) return error.InvalidColor,
-            .string => if (std.mem.eql(u8, schema_field.id, "bell.sound_file")) {
-                var buffer: [8192]u8 = undefined;
-                try validateBellPath(try decodeBellPath(raw, &buffer));
-            },
-            .string_list => {
-                var buffer: [256]u8 = undefined;
-                var sink: std.Io.Writer.Discarding = .init(&buffer);
-                var json: std.json.Stringify = .{ .writer = &sink.writer };
-                try writeStringList(&json, raw);
-            },
+        if (schema_field.removable) {
+            if (schema_field.file == .input) {
+                try validateRemovableFieldInFile(&files.items[@backingInt(schema.FileId.wm)].document, schema_field);
+                if (schema.isRotationField(schema_field)) {
+                    try validateRemovableFieldInFile(&files.items[@backingInt(schema.FileId.layout)].document, schema_field);
+                }
+                try validateRemovableFieldInFile(&files.items[@backingInt(schema.FileId.input)].document, schema_field);
+            } else {
+                try validateRemovableFieldInFile(&files.items[@backingInt(schema_field.file)].document, schema_field);
+            }
+            continue;
         }
+        const raw = (resolveFieldRaw(&files.items[@backingInt(schema_field.file)].document, schema_field) orelse continue).value;
+        try validateFieldRaw(schema_field, raw);
+    }
+}
+
+fn validateRemovableFieldInFile(document: *const config.Document, schema_field: *const schema.Field) !void {
+    const tables = try document.tables(document.allocator);
+    defer document.allocator.free(tables);
+    const entries = try document.entries(document.allocator);
+    defer document.allocator.free(entries);
+    for (entries) |entry| {
+        if (entry.table_index >= tables.len) continue;
+        if (!schema.fieldSectionMatches(schema_field, tables[entry.table_index].name)) continue;
+        if (!schema.fieldKeyMatches(schema_field, entry.key)) continue;
+        try validateFieldRaw(schema_field, entry.value);
+    }
+}
+
+fn validateFieldRaw(schema_field: *const schema.Field, raw: []const u8) !void {
+    switch (schema_field.kind) {
+        .boolean => if (!std.mem.eql(u8, raw, "true") and !std.mem.eql(u8, raw, "false")) return error.InvalidBoolean,
+        .integer => {
+            const value = std.fmt.parseInt(i64, std.mem.trim(u8, raw, " \t\r"), 10) catch return error.InvalidInteger;
+            try validateRange(schema_field, @floatFromInt(value));
+        },
+        .double => {
+            const value = std.fmt.parseFloat(f64, std.mem.trim(u8, raw, " \t\r")) catch return error.InvalidNumber;
+            try validateRange(schema_field, value);
+        },
+        .select => {
+            const text = schema.normalizeLayout(unquoteToml(raw));
+            var valid = false;
+            for (schema_field.options) |option_value| if (std.mem.eql(u8, text, option_value)) {
+                valid = true;
+                break;
+            };
+            if (!valid) return error.InvalidSelection;
+        },
+        .color => if (!validColor(std.mem.trim(u8, raw, " \t\r"))) return error.InvalidColor,
+        .string => if (std.mem.eql(u8, schema_field.id, "bell.sound_file")) {
+            var buffer: [8192]u8 = undefined;
+            try validateBellPath(try decodeBellPath(raw, &buffer));
+        },
+        .string_list => {
+            var buffer: [256]u8 = undefined;
+            var sink: std.Io.Writer.Discarding = .init(&buffer);
+            var json: std.json.Stringify = .{ .writer = &sink.writer };
+            try writeStringList(&json, raw);
+        },
     }
 }
 
 const FieldRaw = struct {
     section: []const u8,
     value: []const u8,
+    entry_index: ?usize = null,
 };
 
 fn isSingleWindowField(schema_field: *const schema.Field) bool {
@@ -2120,7 +2235,39 @@ fn isSingleWindowField(schema_field: *const schema.Field) bool {
         std.mem.eql(u8, schema_field.key, "single_window_aspect_ratio"));
 }
 
+/// Resolve the last valid rotation assignment in one document. The compositor
+/// ignores malformed values instead of letting them erase an earlier valid value.
+fn resolveValidRotationFieldRaw(document: *const config.Document, schema_field: *const schema.Field) ?FieldRaw {
+    const tables = document.tables(document.allocator) catch return null;
+    defer document.allocator.free(tables);
+    const entries = document.entries(document.allocator) catch return null;
+    defer document.allocator.free(entries);
+    var result: ?FieldRaw = null;
+    for (entries) |entry| {
+        if (entry.table_index >= tables.len) continue;
+        if (!schema.fieldSectionMatches(schema_field, tables[entry.table_index].name)) continue;
+        if (!schema.fieldKeyMatches(schema_field, entry.key)) continue;
+        validateFieldRaw(schema_field, entry.value) catch continue;
+        result = .{ .section = tables[entry.table_index].name, .value = entry.value, .entry_index = entry.index };
+    }
+    return result;
+}
+
 fn resolveFieldRaw(document: *const config.Document, schema_field: *const schema.Field) ?FieldRaw {
+    if (schema_field.removable) {
+        const tables = document.tables(document.allocator) catch return null;
+        defer document.allocator.free(tables);
+        const entries = document.entries(document.allocator) catch return null;
+        defer document.allocator.free(entries);
+        var result: ?FieldRaw = null;
+        for (entries) |entry| {
+            if (entry.table_index >= tables.len) continue;
+            if (!schema.fieldSectionMatches(schema_field, tables[entry.table_index].name)) continue;
+            if (!schema.fieldKeyMatches(schema_field, entry.key)) continue;
+            result = .{ .section = tables[entry.table_index].name, .value = entry.value, .entry_index = entry.index };
+        }
+        return result;
+    }
     if (schema_field.section_aliases.len > 0) {
         const resolved = document.getRawAliases(schema_field.section, schema_field.section_aliases, schema_field.key) orelse return null;
         return .{ .section = resolved.section, .value = resolved.value };
@@ -2129,7 +2276,36 @@ fn resolveFieldRaw(document: *const config.Document, schema_field: *const schema
     return .{ .section = schema_field.section, .value = value };
 }
 
+fn unsetFieldRaw(document: *config.Document, schema_field: *const schema.Field) !bool {
+    const tables = try document.tables(document.allocator);
+    defer document.allocator.free(tables);
+    const entries = try document.entries(document.allocator);
+    defer document.allocator.free(entries);
+    var matching: std.ArrayList(usize) = .empty;
+    defer matching.deinit(document.allocator);
+    for (entries) |entry| {
+        if (entry.table_index >= tables.len) continue;
+        if (!schema.fieldSectionMatches(schema_field, tables[entry.table_index].name)) continue;
+        if (!schema.fieldKeyMatches(schema_field, entry.key)) continue;
+        try matching.append(document.allocator, entry.index);
+    }
+    // Entry metadata borrows the document source. Collect indices before the
+    // first deletion invalidates those slices, then delete backwards so the
+    // remaining indices stay stable.
+    var index = matching.items.len;
+    while (index > 0) {
+        index -= 1;
+        try document.deleteEntry(matching.items[index]);
+    }
+    return matching.items.len != 0;
+}
+
 fn setFieldRaw(document: *config.Document, schema_field: *const schema.Field, encoded: []const u8) !void {
+    if (schema_field.removable) {
+        if (resolveFieldRaw(document, schema_field)) |resolved| {
+            if (resolved.entry_index) |entry_index| return document.setEntryRaw(entry_index, encoded);
+        }
+    }
     if (schema_field.section_aliases.len > 0) {
         return document.setRawAliases(schema_field.section, schema_field.section_aliases, schema_field.key, encoded);
     }
@@ -2345,6 +2521,10 @@ pub fn errorCode(err: anyerror) []const u8 {
         error.InvalidBoolean,
         error.InvalidInteger,
         error.InvalidNumber,
+        error.InvalidChange,
+        error.MissingFieldId,
+        error.MissingValue,
+        error.InvalidChangeOperation,
         error.InvalidBellPath,
         error.InvalidString,
         error.InvalidStringList,
@@ -2440,6 +2620,244 @@ test "schema ids are unique and defaults validate" {
         };
         _ = try encodeTomlValue(arena.allocator(), left, json_value);
     }
+}
+
+test "rotation fields project device defaults and validate finite angles" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var files: config.ConfigFiles = .{ .allocator = a, .items = undefined };
+    for (&files.items) |*item| item.* = .{ .name = "", .path = try a.dupe(u8, ""), .document = try config.Document.init(a, "") };
+
+    const mouse = schema.find("input.mouse.rotation_angle").?;
+    const touchpad = schema.find("input.touchpad.rotation_angle").?;
+    for ([_]*const schema.Field{ mouse, touchpad }) |spec| {
+        try std.testing.expect(spec.removable);
+        try std.testing.expectEqual(@as(f64, 0), spec.min.?);
+        try std.testing.expectEqual(@as(f64, 360), spec.max_exclusive.?);
+        try std.testing.expect(spec.max == null);
+        const projected = try singleWindowTestField(a, &files, spec);
+        try std.testing.expect(projected.object.get("value").? == .null);
+        try std.testing.expect(projected.object.get("default").? == .null);
+        try std.testing.expect(projected.object.get("raw").? == .null);
+        try std.testing.expect(!projected.object.get("configured").?.bool);
+        try std.testing.expect(projected.object.get("removable").?.bool);
+        try std.testing.expectEqual(@as(f64, 360), jsonNumber(projected.object.get("max_exclusive").?).?);
+    }
+
+    const ordinary = schema.find("decoration.corner_radius").?;
+    const ordinary_projected = try singleWindowTestField(a, &files, ordinary);
+    try std.testing.expect(ordinary_projected.object.get("removable") == null);
+    try std.testing.expect(ordinary_projected.object.get("max_exclusive") == null);
+    try std.testing.expectEqual(@as(f64, 15), jsonNumber(ordinary_projected.object.get("value").?).?);
+
+    for ([_][]const u8{ mouse.id, touchpad.id }) |id| {
+        const spec = schema.find(id).?;
+        const document = &files.items[@backingInt(spec.file)].document;
+        for ([_]Json{ .{ .integer = 0 }, .{ .integer = 90 }, .{ .float = 90.5 }, .{ .float = 359.999 } }) |value| {
+            const encoded = try encodeTomlValue(a, spec, value);
+            try setFieldRaw(document, spec, encoded);
+            try validateKnownFields(&files);
+            const projected = try singleWindowTestField(a, &files, spec);
+            const expected: f64 = switch (value) {
+                .integer => |integer| @floatFromInt(integer),
+                .float => |number| number,
+                else => unreachable,
+            };
+            try std.testing.expectEqual(expected, jsonNumber(projected.object.get("value").?).?);
+            try std.testing.expectEqualStrings(encoded, projected.object.get("raw").?.string);
+            try std.testing.expect(projected.object.get("default").? == .null);
+            try std.testing.expect(projected.object.get("configured").?.bool);
+        }
+    }
+
+    const number_string = try encodeTomlValue(a, mouse, .{ .number_string = @constCast("90.5") });
+    try std.testing.expectEqualStrings("90.5", number_string);
+
+    const mouse_document = &files.items[@backingInt(schema.FileId.input)].document;
+    try std.testing.expectError(error.ValueTooSmall, encodeTomlValue(a, mouse, .{ .float = -0.01 }));
+    try std.testing.expectError(error.ValueTooLarge, encodeTomlValue(a, mouse, .{ .float = 360 }));
+    try std.testing.expectError(error.ValueTooLarge, encodeTomlValue(a, mouse, .{ .float = 360.5 }));
+    for ([_]f64{ std.math.nan(f64), std.math.inf(f64), -std.math.inf(f64) }) |invalid| {
+        try std.testing.expectError(error.InvalidNumber, encodeTomlValue(a, mouse, .{ .float = invalid }));
+    }
+    for ([_]Json{ .{ .string = @constCast("90") }, .{ .bool = true }, .{ .number_string = @constCast("not-a-number") } }) |invalid| {
+        try std.testing.expectError(error.InvalidNumber, encodeTomlValue(a, mouse, invalid));
+    }
+    for ([_][]const u8{ "-1", "360", "nan", "inf", "-inf", "\"90\"", "'90'", "true", "invalid" }) |raw| {
+        try setFieldRaw(mouse_document, mouse, raw);
+        const malformed = try singleWindowTestField(a, &files, mouse);
+        try std.testing.expect(malformed.object.get("value").? == .null);
+        try std.testing.expect(malformed.object.get("default").? == .null);
+        try std.testing.expect(malformed.object.get("raw").? == .null);
+        try std.testing.expect(!malformed.object.get("configured").?.bool);
+        if (std.mem.eql(u8, raw, "-1")) {
+            try std.testing.expectError(error.ValueTooSmall, validateKnownFields(&files));
+        } else if (std.mem.eql(u8, raw, "360")) {
+            try std.testing.expectError(error.ValueTooLarge, validateKnownFields(&files));
+        } else {
+            try std.testing.expectError(error.InvalidNumber, validateKnownFields(&files));
+        }
+    }
+
+    const radius = schema.find("decoration.corner_radius").?;
+    try validateRange(radius, 128);
+    try std.testing.expectError(error.ValueTooLarge, validateRange(radius, 129));
+    try validateRange(mouse, 359.999);
+    try std.testing.expectError(error.ValueTooLarge, validateRange(mouse, 360));
+}
+
+test "rotation unset removes effective assignments and preserves document contents" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var files: config.ConfigFiles = .{ .allocator = a, .items = undefined };
+    for (&files.items) |*item| item.* = .{ .name = "", .path = try a.dupe(u8, ""), .document = try config.Document.init(a, "") };
+    const wm = &files.items[@backingInt(schema.FileId.wm)].document;
+    const layout = &files.items[@backingInt(schema.FileId.layout)].document;
+    const input = &files.items[@backingInt(schema.FileId.input)].document;
+    try replaceDocumentSource(wm,
+        \\# wm comment
+        \\[input.mouse]
+        \\# duplicate mouse assignments
+        \\rotation_angle = 10
+        \\rotation-angle = 20
+        \\accel_speed = 0.25 # keep wm inline
+        \\[input.touchpad]
+        \\rotation_angle = 30
+        \\natural_scroll = true
+    );
+    try replaceDocumentSource(layout,
+        \\# layout comment
+        \\[input.mouse]
+        \\rotation_angle = 25
+        \\rotation-angle = 35
+        \\[input.touchpad]
+        \\rotation_angle = 45
+        \\natural_scroll = false # keep layout inline
+    );
+    try replaceDocumentSource(input,
+        \\# input comment
+        \\[input.mouse]
+        \\rotation_angle = 40
+        \\rotation-angle = 50
+        \\[input.touchpad]
+        \\rotation-angle = 60
+        \\tap = false # keep input inline
+    );
+    const mouse = schema.find("input.mouse.rotation_angle").?;
+    const touchpad = schema.find("input.touchpad.rotation_angle").?;
+
+    const initial = try singleWindowTestField(a, &files, mouse);
+    try std.testing.expectEqual(@as(f64, 50), jsonNumber(initial.object.get("value").?).?);
+    try std.testing.expectEqualStrings("50", initial.object.get("raw").?.string);
+    try std.testing.expect(!initial.object.get("inherited").?.bool);
+
+    const unset_mouse = try std.json.parseFromSliceLeaky(Json, a,
+        \\{"id":"input.mouse.rotation_angle","operation":"unset"}
+    , .{});
+    var dirty = @as([schema.file_count]bool, @splat(false));
+    try applyFieldChange(a, &files, unset_mouse, &dirty);
+    try std.testing.expect(dirty[@backingInt(schema.FileId.wm)]);
+    try std.testing.expect(dirty[@backingInt(schema.FileId.layout)]);
+    try std.testing.expect(dirty[@backingInt(schema.FileId.input)]);
+    try std.testing.expect(resolveFieldRaw(wm, mouse) == null);
+    try std.testing.expect(resolveFieldRaw(layout, mouse) == null);
+    try std.testing.expect(resolveFieldRaw(input, mouse) == null);
+    const cleared_mouse = try singleWindowTestField(a, &files, mouse);
+    try std.testing.expect(cleared_mouse.object.get("value").? == .null);
+    try std.testing.expect(cleared_mouse.object.get("default").? == .null);
+    try std.testing.expect(cleared_mouse.object.get("raw").? == .null);
+    try std.testing.expect(!cleared_mouse.object.get("configured").?.bool);
+    try std.testing.expect(std.mem.indexOf(u8, wm.source, "# wm comment") != null);
+    try std.testing.expect(std.mem.indexOf(u8, wm.source, "# duplicate mouse assignments") != null);
+    try std.testing.expect(std.mem.indexOf(u8, wm.source, "accel_speed = 0.25 # keep wm inline") != null);
+    try std.testing.expect(std.mem.indexOf(u8, layout.source, "# layout comment") != null);
+    try std.testing.expect(std.mem.indexOf(u8, layout.source, "natural_scroll = false # keep layout inline") != null);
+    try std.testing.expect(std.mem.indexOf(u8, input.source, "# input comment") != null);
+    try std.testing.expect(std.mem.indexOf(u8, input.source, "tap = false # keep input inline") != null);
+    try validateKnownFields(&files);
+
+    // Removing only the input sidecar exposes the layout override.
+    try std.testing.expect(try unsetFieldRaw(input, touchpad));
+    const inherited = try singleWindowTestField(a, &files, touchpad);
+    try std.testing.expectEqual(@as(f64, 45), jsonNumber(inherited.object.get("value").?).?);
+    try std.testing.expectEqualStrings("45", inherited.object.get("raw").?.string);
+    try std.testing.expect(inherited.object.get("inherited").?.bool);
+    const unset_touchpad = try std.json.parseFromSliceLeaky(Json, a,
+        \\{"id":"input.touchpad.rotation_angle","operation":"unset"}
+    , .{});
+    dirty = @as([schema.file_count]bool, @splat(false));
+    try applyFieldChange(a, &files, unset_touchpad, &dirty);
+    try std.testing.expect(dirty[@backingInt(schema.FileId.wm)]);
+    try std.testing.expect(dirty[@backingInt(schema.FileId.layout)]);
+    try std.testing.expect(!dirty[@backingInt(schema.FileId.input)]);
+    try std.testing.expect(resolveFieldRaw(wm, touchpad) == null);
+    try std.testing.expect(resolveFieldRaw(layout, touchpad) == null);
+    try std.testing.expect(resolveFieldRaw(input, touchpad) == null);
+    try validateKnownFields(&files);
+
+    const wm_after_unset = try a.dupe(u8, wm.source);
+    const layout_after_unset = try a.dupe(u8, layout.source);
+    const input_after_unset = try a.dupe(u8, input.source);
+    dirty = @as([schema.file_count]bool, @splat(false));
+    try applyFieldChange(a, &files, unset_mouse, &dirty);
+    try applyFieldChange(a, &files, unset_touchpad, &dirty);
+    try std.testing.expectEqualStrings(wm_after_unset, wm.source);
+    try std.testing.expectEqualStrings(layout_after_unset, layout.source);
+    try std.testing.expectEqualStrings(input_after_unset, input.source);
+    for (dirty) |is_dirty| try std.testing.expect(!is_dirty);
+}
+
+test "rotation change operations enforce authorization and required values" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var files: config.ConfigFiles = .{ .allocator = a, .items = undefined };
+    for (&files.items) |*item| item.* = .{ .name = "", .path = try a.dupe(u8, ""), .document = try config.Document.init(a, "") };
+    var dirty = @as([schema.file_count]bool, @splat(false));
+
+    for ([_][]const u8{
+        \\{"id":"decoration.corner_radius","operation":"unset"}
+        ,
+        \\{"id":"input.mouse.rotation_angle","operation":"rotate"}
+        ,
+        \\{"id":"input.mouse.rotation_angle","operation":1}
+        ,
+        \\{"id":"decoration.corner_radius","operation":"rotate"}
+    }) |source| {
+        const change = try std.json.parseFromSliceLeaky(Json, a, source, .{});
+        try std.testing.expectError(error.InvalidChangeOperation, applyFieldChange(a, &files, change, &dirty));
+    }
+    for ([_][]const u8{
+        \\{"id":"input.mouse.rotation_angle"}
+        ,
+        \\{"id":"input.mouse.rotation_angle","operation":"set"}
+    }) |source| {
+        const change = try std.json.parseFromSliceLeaky(Json, a, source, .{});
+        try std.testing.expectError(error.MissingValue, applyFieldChange(a, &files, change, &dirty));
+    }
+    for (dirty) |is_dirty| try std.testing.expect(!is_dirty);
+    try std.testing.expectEqualStrings("invalid_value", errorCode(error.InvalidChangeOperation));
+    try std.testing.expectEqualStrings("invalid_value", errorCode(error.MissingValue));
+
+    const set_mouse = try std.json.parseFromSliceLeaky(Json, a,
+        \\{"id":"input.mouse.rotation_angle","operation":"set","value":45.25}
+    , .{});
+    try applyFieldChange(a, &files, set_mouse, &dirty);
+    try std.testing.expect(dirty[@backingInt(schema.FileId.input)]);
+    try validateKnownFields(&files);
+    const mouse = schema.find("input.mouse.rotation_angle").?;
+    const projected = try singleWindowTestField(a, &files, mouse);
+    try std.testing.expectEqual(@as(f64, 45.25), jsonNumber(projected.object.get("value").?).?);
+    try std.testing.expectEqualStrings("45.25", projected.object.get("raw").?.string);
+
+    const unset_mouse = try std.json.parseFromSliceLeaky(Json, a,
+        \\{"id":"input.mouse.rotation_angle","operation":"unset"}
+    , .{});
+    dirty = @as([schema.file_count]bool, @splat(false));
+    try applyFieldChange(a, &files, unset_mouse, &dirty);
+    try std.testing.expect(resolveFieldRaw(&files.items[@backingInt(schema.FileId.input)].document, mouse) == null);
 }
 
 test "corner radius schema validates typed and raw values and projects saved values" {

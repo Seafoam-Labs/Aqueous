@@ -85,6 +85,8 @@ pub const Field = struct {
     options: []const []const u8 = &.{},
     section_aliases: []const []const u8 = &.{},
     advanced: bool = false,
+    removable: bool = false,
+    max_exclusive: ?f64 = null,
 };
 
 const layouts = &.{ "tile", "monocle", "grid", "rows", "dwindle", "reverse-dwindle", "scrolling", "stacking", "game-mode", "composable" };
@@ -202,11 +204,13 @@ pub const fields = [_]Field{
     f("input.repeat_delay", .input, "Repeat delay", "Milliseconds before keyboard repeat begins.", .input, "input", "repeat_delay", .integer, "400", 0, 10000),
     s("input.mouse.accel_profile", .input, "Mouse acceleration profile", "Libinput acceleration profile for mouse devices.", .input, "input.mouse", "accel_profile", "flat", accel_profiles),
     f("input.mouse.accel_speed", .input, "Mouse speed", "Libinput speed for mouse devices.", .input, "input.mouse", "accel_speed", .double, "0.0", -1, 1),
+    rotation("input.mouse.rotation_angle", "Mouse rotation", "Rotate the pointer for mouse devices in degrees clockwise. Omit to use the device's default rotation.", "input.mouse"),
     b("input.mouse.natural_scroll", .input, "Mouse natural scrolling", "Reverse mouse wheel scrolling.", .input, "input.mouse", "natural_scroll", false),
     b("input.mouse.left_handed", .input, "Left-handed mouse", "Swap primary mouse buttons.", .input, "input.mouse", "left_handed", false),
     b("input.mouse.middle_emulation", .input, "Middle-button emulation", "Emulate a middle button chord.", .input, "input.mouse", "middle_emulation", false),
     s("input.touchpad.accel_profile", .input, "Touchpad acceleration", "Libinput acceleration profile for touchpads.", .input, "input.touchpad", "accel_profile", "adaptive", accel_profiles),
     f("input.touchpad.accel_speed", .input, "Touchpad speed", "Libinput speed for touchpads.", .input, "input.touchpad", "accel_speed", .double, "0.0", -1, 1),
+    rotation("input.touchpad.rotation_angle", "Touchpad rotation", "Rotate the pointer for touchpad devices in degrees clockwise. Omit to use the device's default rotation.", "input.touchpad"),
     b("input.touchpad.natural_scroll", .input, "Natural touchpad scrolling", "Move content in the same direction as fingers.", .input, "input.touchpad", "natural_scroll", true),
     b("input.touchpad.tap", .input, "Tap to click", "Use a tap as a primary click.", .input, "input.touchpad", "tap", true),
     b("input.touchpad.dwt", .input, "Disable while typing", "Suppress touchpad motion while typing.", .input, "input.touchpad", "dwt", true),
@@ -367,6 +371,13 @@ fn f(
     return .{ .id = id, .category = category, .label = label, .description = description, .file = file, .section = section, .key = key, .kind = kind, .default_raw = default_raw, .min = min, .max = max };
 }
 
+fn rotation(id: []const u8, label: []const u8, description: []const u8, section: []const u8) Field {
+    var result = f(id, .input, label, description, .input, section, "rotation_angle", .double, "0", 0, null);
+    result.removable = true;
+    result.max_exclusive = 360;
+    return result;
+}
+
 fn b(id: []const u8, category: Category, label: []const u8, description: []const u8, file: FileId, section: []const u8, key: []const u8, default: bool) Field {
     return f(id, category, label, description, file, section, key, .boolean, if (default) "true" else "false", null, null);
 }
@@ -417,6 +428,36 @@ pub fn normalizeLayout(value: []const u8) []const u8 {
 pub fn find(id: []const u8) ?*const Field {
     for (&fields) |*field| if (std.mem.eql(u8, field.id, id)) return field;
     return null;
+}
+
+pub fn isRotationField(field: *const Field) bool {
+    return field.removable and field.file == .input and
+        std.mem.eql(u8, field.key, "rotation_angle");
+}
+
+pub fn fieldSectionMatches(field: *const Field, section: []const u8) bool {
+    if (std.mem.eql(u8, section, field.section)) return true;
+    for (field.section_aliases) |alias| if (std.mem.eql(u8, section, alias)) return true;
+    return false;
+}
+
+pub fn fieldKeyMatches(field: *const Field, key: []const u8) bool {
+    if (std.mem.eql(u8, key, field.key)) return true;
+    if (!field.removable or key.len != field.key.len or key.len > 64) return false;
+    var normalized: [64]u8 = undefined;
+    for (key, 0..) |char, index| normalized[index] = if (char == '-') '_' else char;
+    return std.mem.eql(u8, normalized[0..key.len], field.key);
+}
+
+/// Rotation assignments can be inherited from any input source. Other input
+/// fields retain their canonical-file classification in candidate review.
+pub fn isRotationEntry(file: FileId, section: []const u8, key: []const u8) bool {
+    if (file != .wm and file != .layout and file != .input) return false;
+    for (&fields) |*field| {
+        if (!isRotationField(field)) continue;
+        if (fieldSectionMatches(field, section) and fieldKeyMatches(field, key)) return true;
+    }
+    return false;
 }
 
 fn singleWindowField(value: Field) Field {

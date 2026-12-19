@@ -88,10 +88,11 @@ cursor_shake_sensitivity = 1.0 # 0.25 through 4.0; higher grows sooner
 # path = "~/.config/aqueous/input.toml"
 
 # Optional rotation_angle is supported in [input.mouse] and [input.touchpad].
-# It is degrees clockwise in [0, 360); integer-valued values such as 90 and
-# 90.0 are accepted, while fractional and out-of-range values are not applied.
-# Devices without rotation support ignore it. This rotates pointer input only,
-# not outputs or tablet mapping. When the effective setting is removed on
+# It is degrees clockwise in [0, 360); integer and fractional values such as 90,
+# 90.0, and 90.9 are accepted. libinput receives the value truncated toward zero
+# (90.9 becomes 90). Negative values, values >= 360, NaN, and infinities are not
+# applied. Devices without rotation support ignore it. This rotates pointer input
+# only, not outputs or tablet mapping. When the effective setting is removed on
 # reload, libinput's default angle is restored; while no rotation policy is
 # active, protocol/client rotation changes are left alone.
 

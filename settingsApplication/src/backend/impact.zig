@@ -18,7 +18,7 @@ pub fn prepare(a: A, files: *const config.ConfigFiles, originals: [6][]u8, gener
     var changed_files: std.ArrayList([]const u8) = .empty;
     for (files.items, 0..) |file, index| {
         if (std.mem.eql(u8, originals[index], file.document.source)) continue;
-        try changed_files.append(temp, @as(schema.FileId, @enumFromInt(index)).name());
+        try changed_files.append(temp, @as(schema.FileId, @fromBackingInt(@intCast(index))).name());
         // These parsers do not share a full multiline TOML AST. Preserve such
         // input and report uncertainty instead of scanning inside its strings.
         if (std.mem.indexOf(u8, originals[index], "\"\"\"") != null or std.mem.indexOf(u8, file.document.source, "\"\"\"") != null or
@@ -32,7 +32,7 @@ pub fn prepare(a: A, files: *const config.ConfigFiles, originals: [6][]u8, gener
         const after_tables = try file.document.tables(temp);
         const before_entries = try before.entries(temp);
         const after_entries = try file.document.entries(temp);
-        const file_id: schema.FileId = @enumFromInt(index);
+        const file_id: schema.FileId = @fromBackingInt(@intCast(index));
         // Reject malformed/ignored source lines before treating parsed tables as
         // evidence. In particular, validating only the candidate loses malformed
         // original values removed by a structured mutation.
@@ -97,9 +97,7 @@ pub fn prepare(a: A, files: *const config.ConfigFiles, originals: [6][]u8, gener
                 if ((file_id == .wm or file_id == .outputs) and (std.mem.eql(u8, table.name, "output") or std.mem.startsWith(u8, table.name, "display"))) {
                     if ((std.mem.eql(u8, table.name, "output") or std.mem.eql(u8, table.name, "display.profile.output")) and display.config.knownSpecKey(entry.key)) display_change = true else if (std.mem.eql(u8, table.name, "display") and display.config.knownPolicyKey(entry.key)) display_change = true else if (std.mem.eql(u8, table.name, "display.profile") and std.mem.eql(u8, entry.key, "name")) display_change = true else unknown = true;
                 } else {
-                    const known = for (schema.fields) |field| {
-                        if (field.file == file_id and std.mem.eql(u8, field.section, table.name) and std.mem.eql(u8, field.key, entry.key)) break true;
-                    } else false;
+                    const known = knownEntry(file_id, table.name, entry.key);
                     if (known) runtime = true else unknown = true;
                 }
             }
@@ -172,6 +170,14 @@ fn knownScalarTable(file: schema.FileId, section: []const u8) bool {
         if (field.file != file) continue;
         if (std.mem.eql(u8, field.section, section)) return true;
         for (field.section_aliases) |alias| if (std.mem.eql(u8, alias, section)) return true;
+    }
+    return false;
+}
+
+fn knownEntry(file: schema.FileId, section: []const u8, key: []const u8) bool {
+    if (schema.isRotationEntry(file, section, key)) return true;
+    for (schema.fields) |field| {
+        if (field.file == file and std.mem.eql(u8, field.section, section) and std.mem.eql(u8, field.key, key)) return true;
     }
     return false;
 }

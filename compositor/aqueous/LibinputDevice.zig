@@ -30,7 +30,7 @@ objects: wl.list.Head(aqueous.LibinputDeviceV1, null),
 link: wl.list.Link,
 
 /// Tracks TOML ownership so removing the setting can restore the device default.
-rotation_policy: ?u32 = null,
+rotation_policy: ?f64 = null,
 
 pub fn init(device: *LibinputDevice, handle: *c.libinput_device) void {
     device.* = .{

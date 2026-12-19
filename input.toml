@@ -30,9 +30,10 @@
 # repeat_delay = 400                 # milliseconds before repeat begins
 
 # Optional rotation_angle (degrees clockwise, [0, 360)) may be set in
-# [input.mouse] or [input.touchpad]. Integer-valued values are accepted;
-# fractional and out-of-range values are not applied. Devices without rotation
-# support ignore it. Removing the effective setting on reload restores
+# [input.mouse] or [input.touchpad]. Integer and fractional values are accepted;
+# libinput receives the value truncated toward zero (90.9 becomes 90). Negative
+# values, values >= 360, NaN, and infinities are not applied. Devices without
+# rotation support ignore it. Removing the effective setting on reload restores
 # libinput's default. This affects pointer input only, not outputs or tablets.
 
 # Mouse and other non-touchpad pointer devices.

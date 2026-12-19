@@ -932,32 +932,66 @@ test "touchpad defaults apply when unset and sidecar omission retains wm values"
 }
 
 test "rotation angle sidecar overrides inherit and removal restores base policy" {
-    const wm_source = "[input.mouse]\nrotation_angle = 90\n[input.touchpad]\nrotation_angle = 180";
+    const wm_source = "[input.mouse]\nrotation_angle = 90.5\n[input.touchpad]\nrotation_angle = 180.25";
     var initial: Snapshot = .{};
     wm.apply(&initial.wm, &initial.layout, wm_source);
-    applyInputSource(&initial, "[input.mouse]\nrotation_angle = 270");
-    try std.testing.expectEqual(@as(?u32, 270), initial.wm.input.mouse.rotation_angle);
-    try std.testing.expectEqual(@as(?u32, 180), initial.wm.input.touchpad.rotation_angle);
+    applyInputSource(&initial, "[input.mouse]\nrotation_angle = 270.75");
+    try std.testing.expectEqual(@as(?f64, 270.75), initial.wm.input.mouse.rotation_angle);
+    try std.testing.expectEqual(@as(?f64, 180.25), initial.wm.input.touchpad.rotation_angle);
 
     // Invalid and omitted sidecar values do not erase the inherited policy.
     applyInputSource(&initial, "[input.mouse]\nrotation_angle = 360");
-    try std.testing.expectEqual(@as(?u32, 270), initial.wm.input.mouse.rotation_angle);
+    try std.testing.expectEqual(@as(?f64, 270.75), initial.wm.input.mouse.rotation_angle);
     applyInputSource(&initial, "[input]\nrepeat_rate = 55");
-    try std.testing.expectEqual(@as(?u32, 270), initial.wm.input.mouse.rotation_angle);
+    try std.testing.expectEqual(@as(?f64, 270.75), initial.wm.input.mouse.rotation_angle);
 
     // A reload starts with wm.toml and then applies the current sidecar.
     var replacement: Snapshot = .{};
     wm.apply(&replacement.wm, &replacement.layout, wm_source);
     applyInputSource(&replacement, "[input]\nrepeat_rate = 55");
-    try std.testing.expectEqual(@as(?u32, 90), replacement.wm.input.mouse.rotation_angle);
-    try std.testing.expectEqual(@as(?u32, 180), replacement.wm.input.touchpad.rotation_angle);
+    try std.testing.expectEqual(@as(?f64, 90.5), replacement.wm.input.mouse.rotation_angle);
+    try std.testing.expectEqual(@as(?f64, 180.25), replacement.wm.input.touchpad.rotation_angle);
+
+    var invalid_replacement: Snapshot = .{};
+    wm.apply(&invalid_replacement.wm, &invalid_replacement.layout, wm_source);
+    applyInputSource(&invalid_replacement, "[input.mouse]\nrotation_angle = nan");
+    try std.testing.expectEqual(@as(?f64, 90.5), invalid_replacement.wm.input.mouse.rotation_angle);
 
     var standalone: Snapshot = .{};
-    applyInputSource(&standalone, "[input.touchpad]\nrotation_angle = 45");
-    try std.testing.expectEqual(@as(?u32, 45), standalone.wm.input.touchpad.rotation_angle);
+    applyInputSource(&standalone, "[input.touchpad]\nrotation_angle = 45.75");
+    try std.testing.expectEqual(@as(?f64, 45.75), standalone.wm.input.touchpad.rotation_angle);
     var standalone_reload: Snapshot = .{};
     applyInputSource(&standalone_reload, "[input]\nrepeat_rate = 55");
-    try std.testing.expectEqual(@as(?u32, null), standalone_reload.wm.input.touchpad.rotation_angle);
+    try std.testing.expectEqual(@as(?f64, null), standalone_reload.wm.input.touchpad.rotation_angle);
+}
+
+test "rotation sources honor load order and ignore invalid assignments" {
+    var snapshot: Snapshot = .{};
+    wm.apply(&snapshot.wm, &snapshot.layout, "[input.mouse]\nrotation_angle = 10.5\nrotation-angle = 20.5\n[input.touchpad]\nrotation_angle = 30.5");
+    applyLayoutSource(&snapshot, "[input.mouse]\nrotation_angle = 40.5\n[input.touchpad]\nrotation_angle = 50.5");
+    try std.testing.expectEqual(@as(?f64, 40.5), snapshot.wm.input.mouse.rotation_angle);
+    try std.testing.expectEqual(@as(?f64, 50.5), snapshot.wm.input.touchpad.rotation_angle);
+
+    applyInputSource(&snapshot, "[input.mouse]\nrotation_angle = 60.5");
+    try std.testing.expectEqual(@as(?f64, 60.5), snapshot.wm.input.mouse.rotation_angle);
+    try std.testing.expectEqual(@as(?f64, 50.5), snapshot.wm.input.touchpad.rotation_angle);
+
+    // Invalid layout and input assignments do not erase valid inherited values.
+    applyLayoutSource(&snapshot, "[input.mouse]\nrotation_angle = 360\n[input.touchpad]\nrotation_angle = nan");
+    applyInputSource(&snapshot, "[input.mouse]\nrotation_angle = inf\n[input.touchpad]\nrotation_angle = -1");
+    try std.testing.expectEqual(@as(?f64, 60.5), snapshot.wm.input.mouse.rotation_angle);
+    try std.testing.expectEqual(@as(?f64, 50.5), snapshot.wm.input.touchpad.rotation_angle);
+
+    // A fresh reload ignores invalid base duplicates and falls back to layout
+    // when the input sidecar omits the setting.
+    var replacement: Snapshot = .{};
+    wm.apply(&replacement.wm, &replacement.layout, "[input.mouse]\nrotation_angle = 70.5\nrotation-angle = 360\n[input.touchpad]\nrotation_angle = nan");
+    try std.testing.expectEqual(@as(?f64, 70.5), replacement.wm.input.mouse.rotation_angle);
+    try std.testing.expectEqual(@as(?f64, null), replacement.wm.input.touchpad.rotation_angle);
+    applyLayoutSource(&replacement, "[input.touchpad]\nrotation_angle = 80.5");
+    applyInputSource(&replacement, "[input]\nrepeat_rate = 55");
+    try std.testing.expectEqual(@as(?f64, 70.5), replacement.wm.input.mouse.rotation_angle);
+    try std.testing.expectEqual(@as(?f64, 80.5), replacement.wm.input.touchpad.rotation_angle);
 }
 
 test "layout sidecar applies workspace mappings as well as layout engines" {
