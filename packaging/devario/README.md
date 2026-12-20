@@ -10,6 +10,8 @@ renderer recovery and an emergency file-descriptor reserve. The five-commit
 CPU-copy threshold, Vulkan effects, explicit synchronization, both patch 0020
 components, and the higher file-descriptor limit introduced in 1.0.10 remain enabled.
 These recipes build that implementation directly; no packaging backport is applied.
+Package revision `1.5.4-2` rebuilds both stable recipes against libdisplay-info
+0.4 (`libdisplay-info.so.4`) after the upstream SONAME bump.
 
 | Recipe | Outputs | Purpose |
 | --- | --- | --- |
@@ -86,9 +88,9 @@ not activate services. Pearl Greeter handles its own greeter setup. Select
 Replace the former `aqueous-devario/PKGBUILD` and top-level `PKGBUILD` build
 jobs with one `aqueous-desktop/PKGBUILD` job. Its package base is
 `aqueous-desktop`, while the installed desktop preset remains
-`devario-desktop`. The six existing package names now share version `1.5.4-1`.
+`devario-desktop`. The six existing package names now share version `1.5.4-2`.
 The Aqueous components use exact sibling dependency pins. `devario-desktop`
-requires those components at its build version or newer (currently `>=1.5.4-1`),
+requires those components at its build version or newer (currently `>=1.5.4-2`),
 so an installed desktop preset accepts future Aqueous releases. Publish the
 updated preset once to replace its previous exact pins. The package base is a build identity;
 there is no separate `aqueous-desktop` output on Devario. Update `pkgver` or
