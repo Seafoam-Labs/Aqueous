@@ -1001,6 +1001,7 @@ pub fn create(impl: Impl) error{OutOfMemory}!*Window {
 /// render sequence is completed as well.
 pub fn destroy(window: *Window) void {
     assert(window.impl == .destroying);
+    server.a11y.pointer.invalidate(window.ref);
 
     switch (window.state) {
         .init => {},
@@ -1347,6 +1348,7 @@ pub fn makeInert(window: *Window) void {
 /// and XdgToplevel must complete this transition before admitting the remap.
 pub fn finishUnmap(window: *Window) void {
     assert(window.state == .closing);
+    server.a11y.pointer.invalidate(window.ref);
 
     window.policy_state.cancelPendingNaturalSize();
     window.state = .init;
@@ -3196,6 +3198,7 @@ pub fn map(window: *Window) !void {
     assert(window.impl != .destroying);
     assert(window.state == .initialized);
     window.state = .mapped;
+    server.a11y.pointer.invalidate(window.ref);
 
     // Mapping changes scene visibility even when the committed dimensions are
     // unchanged. A same-size XDG remap needs no tracked resize transaction, so
@@ -3236,6 +3239,7 @@ pub fn unmap(window: *Window) void {
     assert(window.impl != .destroying);
     assert(window.state == .mapped);
     window.state = .closing;
+    server.a11y.pointer.invalidate(window.ref);
 
     // Unpin before the foreign-toplevel handle dies so clients receive
     // unpinned(window_closed) while the handle is still valid.
@@ -3277,6 +3281,7 @@ pub fn notifyTitle(window: *Window) void {
     if (window.wlr_toplevel_handle) |handle| {
         if (window.getTitle()) |title| handle.setTitle(title);
     }
+    server.a11y.pointer.invalidate(window.ref);
 }
 
 pub fn notifyAppId(window: *Window) void {
@@ -3292,6 +3297,7 @@ pub fn notifyAppId(window: *Window) void {
     if (window.wlr_toplevel_handle) |handle| {
         if (window.getAppId()) |app_id| handle.setAppId(app_id);
     }
+    server.a11y.pointer.invalidate(window.ref);
 }
 
 pub fn notifyContentType(window: *Window, content_type: wp.ContentTypeV1.Type) void {

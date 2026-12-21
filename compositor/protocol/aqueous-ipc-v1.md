@@ -141,6 +141,10 @@ Use the existing DMS action vocabulary:
 | `keyboard.set` | optional `seat` and `group`, zero-based integer `index` |
 | `keyboard.next` | optional `seat` and `group` |
 | `overview.show`, `overview.toggle` | `output` |
+| `overview.select` | `id` (a card in the active normal overview) |
+| `overview.activate` | `id`, optional `seat` |
+| `overview.cancel` | Empty object |
+| `switcher.select` | `id`, optional `seat` (a member of the active switcher ring) |
 | `overview.hide`, `session.exit` | Empty object |
 | `pinboard.show`, `pinboard.hide`, `pinboard.toggle` | optional `seat` |
 | `pinboard.pin` | `id` |
@@ -150,6 +154,15 @@ Here `output` is a runtime output ID, `workspace` a runtime workspace ID,
 `group` a keyboard group ID, and `seat` a seat name. Resolve runtime IDs
 inside the shared backend rather than converting IDs to connector names in DMS.
 Omitting seat requires exactly one seat; omitted group uses its active group.
+The semantic actions operate on the currently presented compositor-owned UI.
+`overview.select` changes only the selection; `overview.activate` selects and
+activates a card through the ordinary reveal/restore/focus policy and closes the
+overview; `overview.cancel` is the direct-action alias for dismissing the
+presentation. `switcher.select` selects a member of the active ring without
+synthesizing next/previous steps. All four require the usual unlocked,
+internal-policy checks. A missing window is `not_found`; a stale target or an
+inactive/mismatched presentation is `unavailable`.
+
 Pinboard commands drive the single-window pinned overlay (see
 aqueous-pinboard-v1 and the shell protocol's `pinboard` capability); pinning
 leaves the overlay hidden, and show/hide/toggle are per seat and idempotent.
@@ -311,17 +324,22 @@ immediate-focus workspace switcher. This is an additive IPC v1 extension.
 | `switcher.next` | `output`, `workspace`, optional `seat`, optional boolean `reduced_motion` |
 | `switcher.previous` | Same as next |
 | `switcher.dismiss` | Same scope fields; motion is ignored |
+| `switcher.select` | `id`, optional `seat`; selects a member of the current ring |
 
 Output and workspace are opaque snapshot IDs. The workspace must still be active
 on that output at execution. A missing seat is accepted only for an unambiguous
 seat. Commands never move windows or activate another workspace. Empty and
 single-window scopes are successful no-ops. Normal status/sequence/request-ID
 receipts apply; successful replies also include `switcher_window` (nullable),
-`switcher_position`, `switcher_total`, and `switcher_serial`. The state stream
-publishes the same fields plus nullable `switcher_output` on the session entity.
-Position is one-based while visible and zero when dismissed. Serial increments
-once per accepted step through a multi-window ring. Committed state and ordinary
-seat/window focus remain authoritative; request write completion is not focus.
+`switcher_position`, `switcher_total`, `switcher_serial`, `switcher_ring`, and
+`switcher_index`. The state stream publishes the same fields plus nullable
+`switcher_output` on the session entity. Position is one-based while visible and
+zero when dismissed; `switcher_index` is zero-based and null when dismissed.
+`switcher_ring` contains the ordered window IDs from the authoritative ring.
+Serial advances for accepted selection/index changes, including direct
+`switcher.select` and validation-driven index changes. Committed state and
+ordinary seat/window focus remain authoritative; request write completion is
+not focus.
 
 A workspace ring retains its order across focus changes and presentation expiry.
 It excludes minimized, `skip_switcher`, non-activatable and modal-blocked parent
@@ -342,6 +360,10 @@ The native actions `window_switcher_next`, `window_switcher_previous` and
 IPC clients can request reduced motion per step. Native bindings use the
 compositor's animation build setting. This extension does not introduce new
 Wayland shell command enumeration values.
+
+The optional `semantic_state_v1` hello capability advertises the additive
+overview/switcher semantic fields and direct actions described in the shell
+state contract. It does not change schema 1 or the Wayland action enumeration.
 
 The optional `window_order` hello capability and `window.layout_index` use the
 scope and null semantics documented in [the shell state contract](aqueous-shell-v1.md).

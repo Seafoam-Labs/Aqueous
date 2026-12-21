@@ -10,8 +10,10 @@ transports share state and command handling. No external window manager is neede
 
 Bind `aqueous_shell_manager_v1` on the current Wayland display. Its capabilities
 JSON includes `schema: 1`, a random 128-bit session token, maximum batch size,
-and independent `state`, `commands`, `keyboard`, `overview` and
-`shortcut_inhibition` booleans. The token changes on compositor restart.
+and independent `state`, `commands`, `keyboard`, `overview`,
+`semantic_state_v1`, `accessibility` and `shortcut_inhibition` booleans. The token changes on
+compositor restart. `semantic_state_v1` advertises the additive semantic state
+fields described below.
 Commands/keyboard control/overview control require integrated internal policy;
 external and comparison diagnostic modes expose observation only. Locked
 sessions remain observable to trusted shell clients but reject every mutation.
@@ -61,7 +63,7 @@ handles return an empty string.
 | `seat` | name as `id`, selected `output`, focused `window`, `focus_kind`, active `keyboard` group |
 | `keyboard` | group `id`, `seat`, layout names in `layouts`, zero-based effective `index` |
 | `keyboard_device` | `id`, `name`, `seat`, `group`, `virtual` |
-| `session` | fixed `id: "session"`, `locked`, unambiguous `default_seat`, `overview_output`, `overview_window` |
+| `session` | fixed `id: "session"`, `locked`, unambiguous `default_seat`, overview and switcher presentation state |
 
 The optional `window_order` capability advertises `window.layout_index`, a
 nullable zero-based position in the layout of that output and workspace. Compare
@@ -214,6 +216,37 @@ idempotent. Show on a different output cancels the old overview first. Empty
 workspaces or policy conditions that prohibit overview return `unavailable`.
 The overview is global, and its output/selection is reported in the session
 entity. Lock and normal compositor cancellation rules remain authoritative.
+
+The optional `semantic_state_v1` capability advertises these additive schema-1
+session fields:
+
+- `overview_cards` is the ordered array of window IDs in the normal overview's
+  visual/navigation order. It is empty when no normal overview is active.
+- `overview_window` remains the authoritative selected normal-overview window
+  ID. `overview_index` is its zero-based position in `overview_cards`, or null
+  when there is no selected exported card.
+- `overview_kind` is `"overview"` for a normal overview, `"switcher"` while a
+  switcher presentation is active, and null otherwise.
+- `overview_serial` is a monotonic card-selection serial for normal overviews.
+  It advances on selection changes, including keyboard, pointer, command and
+  validation changes, and is not reset when an overview is hidden.
+- `switcher_ring` is the ordered window-ID ring for the active workspace or
+  global switcher, or an empty array after dismissal. `switcher_index` is the
+  selected zero-based ring position, or null when no ring is active. The
+  existing `switcher_position` remains one-based and `switcher_serial` remains
+  the switcher selection serial.
+
+When `accessibility` is present, the session also carries `a11y_manager`
+(`active`, `unavailable`, or `disabled`), `a11y_monitoring_enabled`,
+`a11y_grab_active`, `a11y_watcher_count`, `a11y_pointer_requester_count`, and
+`a11y_screen_reader` (`auto`, `enabled`, or `disabled`). These fields contain
+status only, never key events or key payloads.
+
+The direct semantic actions `overview.select`, `overview.activate`,
+`overview.cancel` and `switcher.select` are IPC v1 commands, not new Wayland
+action enumeration values. Their fields and policy rules are specified in
+[the IPC contract](aqueous-ipc-v1.md). Existing `window.activate` and
+`overview.hide` behavior is unchanged.
 
 Pinboard commands require manager version 5, advertised by the `pinboard`
 capability. The pinboard holds exactly one pinned window detached from

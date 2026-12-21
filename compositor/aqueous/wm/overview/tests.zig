@@ -130,4 +130,29 @@ test "removing selection chooses the nearest replacement" {
     try std.testing.expectEqual(@as(layout.Handle, 30), state.selected);
     try std.testing.expect(model.remove(&state, 30));
     try std.testing.expectEqual(@as(layout.Handle, 0), state.selected);
+    try std.testing.expectEqual(@as(?usize, null), model.selectedIndex(&state));
+}
+
+test "selection is validated and indices follow visual card order" {
+    var state: model.State = .{
+        .output_id = 1,
+        .workspace_number = 1,
+        .original_focus = 10,
+        .selected = 10,
+    };
+    defer state.cards.deinit(std.testing.allocator);
+    try state.cards.appendSlice(std.testing.allocator, &.{
+        .{ .handle = 10, .source = .empty },
+        .{ .handle = 20, .source = .empty },
+        .{ .handle = 30, .source = .empty },
+    });
+    try std.testing.expectEqual(@as(?usize, 0), model.selectedIndex(&state));
+    try std.testing.expect(model.select(&state, 30));
+    try std.testing.expectEqual(@as(layout.Handle, 30), state.selected);
+    try std.testing.expectEqual(@as(?usize, 2), model.selectedIndex(&state));
+    try std.testing.expect(model.select(&state, 30));
+    try std.testing.expect(!model.select(&state, 40));
+    try std.testing.expectEqual(@as(layout.Handle, 30), state.selected);
+    try std.testing.expect(model.select(&state, 0));
+    try std.testing.expectEqual(@as(?usize, null), model.selectedIndex(&state));
 }

@@ -541,7 +541,10 @@ pub fn invalidateLastSent(cursor: *Cursor) void {
 /// may restore a locked cursor or its hint, so it must precede the final warp.
 pub fn warpForPolicy(cursor: *Cursor, x: i32, y: i32) void {
     cursor.seat.updatePointerConstraint(null);
+    const old_x = cursor.wlr_cursor.x;
+    const old_y = cursor.wlr_cursor.y;
     cursor.wlr_cursor.warpClosest(null, @floatFromInt(x), @floatFromInt(y));
+    if (old_x != cursor.wlr_cursor.x or old_y != cursor.wlr_cursor.y) server.a11y.pointerMoved();
     cursor.invalidateLastSent();
     // Refresh pointer enter/leave and constraints at the destination without
     // treating the warp as physical motion that can replace keyboard focus.
@@ -606,7 +609,10 @@ pub fn warpForClient(cursor: *Cursor, surface: *wlr.Surface, sx: f64, sy: f64) v
         }
     }
 
+    const old_x = cursor.wlr_cursor.x;
+    const old_y = cursor.wlr_cursor.y;
     if (!cursor.wlr_cursor.warp(null, lx, ly)) return;
+    if (old_x != cursor.wlr_cursor.x or old_y != cursor.wlr_cursor.y) server.a11y.pointerMoved();
     if (confined_point) |point| {
         cursor.constraint.?.state.active.sx = point.x;
         cursor.constraint.?.state.active.sy = point.y;
@@ -731,7 +737,10 @@ pub fn restorePointerLock(cursor: *Cursor, node: *wlr.SceneNode, sx: f64, sy: f6
     if (node.coords(&lx, &ly)) {
         const layout_x = @as(f64, @floatFromInt(lx)) + destination.x;
         const layout_y = @as(f64, @floatFromInt(ly)) + destination.y;
+        const old_x = cursor.wlr_cursor.x;
+        const old_y = cursor.wlr_cursor.y;
         cursor.wlr_cursor.warpClosest(null, layout_x, layout_y);
+        if (old_x != cursor.wlr_cursor.x or old_y != cursor.wlr_cursor.y) server.a11y.pointerMoved();
         cursor.last_sent_lx = layout_x;
         cursor.last_sent_ly = layout_y;
         cursor.last_sent_sx = point.sx;
@@ -857,7 +866,10 @@ fn move(cursor: *const Cursor, mapping: *const wlr.Box, dx: f64, dy: f64) void {
     if (!mapping.empty()) {
         mapping.closestPoint(lx, ly, &lx, &ly);
     }
+    const old_x = cursor.wlr_cursor.x;
+    const old_y = cursor.wlr_cursor.y;
     cursor.wlr_cursor.warpClosest(null, lx, ly);
+    if (old_x != cursor.wlr_cursor.x or old_y != cursor.wlr_cursor.y) server.a11y.pointerMoved();
 }
 
 fn focusedSurfaceScale(cursor: *const Cursor) f64 {

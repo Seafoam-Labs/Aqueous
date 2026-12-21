@@ -167,6 +167,7 @@ window_info_manager: WindowInfoManager,
 pinboard: @import("Pinboard.zig") = .{},
 pinboard_protocol: @import("PinboardProtocol.zig") = .{},
 shell_manager: @import("ShellManager.zig") = .{},
+a11y: @import("a11y/Manager.zig") = .{},
 ipc_server: @import("IpcServer.zig") = .{},
 shortcuts: @import("ShortcutInhibitManager.zig") = .{},
 xkb_bindings: XkbBindings,
@@ -203,6 +204,7 @@ pub fn init(
     xwayland_scaling: xwayland_projection.Mode,
     overlay_planes_enabled: bool,
     startup_config: ConfigSnapshot,
+    a11y_manager_allowed: bool,
 ) !void {
     // We intentionally don't try to prevent memory leaks on error in this function
     // since river will exit during initialization anyway if there is an error.
@@ -333,6 +335,7 @@ pub fn init(
         .aqueous = undefined,
         .workspace_manager = undefined,
         .window_info_manager = undefined,
+        .a11y = .{},
         .xkb_bindings = undefined,
         .layer_shell = undefined,
     };
@@ -414,6 +417,7 @@ pub fn init(
     try server.idle_inhibit_manager.init();
     try server.lock_manager.init();
     try server.shell_manager.init();
+    server.a11y.init(startup_config.wm.screen_reader, a11y_manager_allowed);
     try server.pinboard_protocol.init();
     try server.input_activity.init();
     try server.shortcuts.init();
@@ -487,6 +491,9 @@ pub fn deinit(server: *Server) void {
             if (ms > 0) process.stall(ms);
         }
     }
+    // Stop D-Bus delivery first, but retain pressed-key decisions until all
+    // synthetic releases have gone through keyboard teardown.
+    server.a11y.stop();
     server.child_processes.deinit();
     if (comptime build_options.xwayland) @import("XwaylandDecoration.zig").deinit();
     if (comptime build_options.input_activity_testing) @import("InputActivityTest.zig").finish();
@@ -565,6 +572,7 @@ pub fn deinit(server: *Server) void {
 
     server.om.deinit();
     server.input_manager.deinit();
+    server.a11y.deinit();
     server.idle_inhibit_manager.deinit();
     server.lock_manager.deinit();
     server.layer_shell.deinit();

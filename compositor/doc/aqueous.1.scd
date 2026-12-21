@@ -43,6 +43,11 @@ inside the compositor.
 *-no-xwayland*
 	Disable Xwayland at runtime even if aqueous has been built with support.
 
+*-no-a11y-manager*
+	Disable the org.freedesktop.a11y.Manager session-bus service and all
+	keyboard/pointer accessibility integration. This is intended for isolated
+	tests and nested sessions.
+
 *-drm-overlay-planes*
 	Enable the startup-only DRM overlay-plane promotion path, overriding
 	*[render].overlay_planes*. One rule-selected window may be promoted per
@@ -86,6 +91,17 @@ aqueous will send SIGTERM to this process group.
 Usually this executable is a shell script that exports the live Wayland
 environment or starts session services. A separate window manager or output
 manager is not required.
+
+The [accessibility] screen_reader key accepts auto, enabled, or disabled.
+The default auto policy follows the session screen-reader state exported by
+the session wrappers. enabled permits keyboard monitoring after the manager
+starts; disabled releases all watches, grabs, and pointer requesters and
+prevents their use. In a real session the policy is also published to the
+screen-reader session owner so it can start or stop its own Orca process at
+runtime. Keyboard monitoring is restricted to same-UID,
+same-session clients and is disabled in nested/test sessions unless an
+explicit private-bus opt-in is provided. See accessibility(7) or
+doc/accessibility.md for the D-Bus contract and identity limitations.
 
 # AUTHORS
 

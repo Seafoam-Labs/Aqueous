@@ -174,4 +174,5 @@ assert_no "$AQUEOUS_PREFIX/usr/bin/aqueous"
 )
 reject bash "$root/scripts/fedora-install.sh" --core-only --dms-git
 assert_no "$base/side-effects"
+bash "$root/packaging/tests/test-a11y-session.sh"
 printf 'PASS: shell component ownership, manifests, relocation, session recovery, archive safety and installer preservation\n'

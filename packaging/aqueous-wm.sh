@@ -38,7 +38,7 @@ unset DISPLAY
 
 export AQUEOUS_MOD="${AQUEOUS_MOD:-Super}"
 
-export AQUEOUS_NESTED=0
+export AQUEOUS_NESTED="${AQUEOUS_NESTED:-0}"
 
 # Ensure XDG_RUNTIME_DIR exists (greetd/sddm normally provide this via
 # pam_systemd). Tolerate failures: under SDDM the directory may already
@@ -48,6 +48,15 @@ if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
 fi
 [ -d "$XDG_RUNTIME_DIR" ] || mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
 chmod 0700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
+# Establish accessibility defaults before the compositor inherits the session
+# environment. The helper is best-effort and leaves nested/test sessions inert
+# unless AQUEOUS_A11Y_SESSION=1 explicitly requests accessibility.
+a11y_env=${AQUEOUS_A11Y_ENV:-/usr/lib/aqueous/aqueous-a11y-env.sh}
+if [ -r "$a11y_env" ]; then
+    . "$a11y_env"
+    aq_a11y_environment
+fi
 
 # Redirect stdout/stderr to a per-user log so failures launching from
 # sddm/greetd (where there is no attached terminal) are diagnosable.

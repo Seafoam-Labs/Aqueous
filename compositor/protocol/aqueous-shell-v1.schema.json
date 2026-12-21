@@ -661,6 +661,32 @@
             "null"
           ]
         },
+        "overview_cards": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "overview_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "overview_kind": {
+          "enum": [
+            "overview",
+            "switcher",
+            null
+          ]
+        },
+        "overview_serial": {
+          "type": "integer",
+          "minimum": 0
+        },
         "switcher_output": {
           "type": [
             "string",
@@ -684,6 +710,41 @@
         "switcher_serial": {
           "type": "integer",
           "minimum": 0
+        },
+        "switcher_ring": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "switcher_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "a11y_manager": {
+          "enum": ["active", "unavailable", "disabled"]
+        },
+        "a11y_monitoring_enabled": {
+          "type": "boolean"
+        },
+        "a11y_grab_active": {
+          "type": "boolean"
+        },
+        "a11y_watcher_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "a11y_pointer_requester_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "a11y_screen_reader": {
+          "enum": ["auto", "enabled", "disabled"]
         }
       }
     },

@@ -280,6 +280,7 @@ unfocused       = 0.9    # unfocused-window opacity when focus_sensitive = true
 # and limitations.
 # -----------------------------------------------------------------------------
 [accessibility]
+screen_reader         = "auto" # auto | enabled | disabled; auto follows the session screen-reader state
 color_filter          = "off" # off | protanopia | deuteranopia | tritanopia | monochrome
 color_filter_strength = 1.0   # correction strength, 0.0–1.0; 0.0 = none, 1.0 = full
 

@@ -94,7 +94,9 @@ pub fn command(a: std.mem.Allocator, params: std.json.ObjectMap) !Types.Command 
         .{ "switcher.previous", Types.Action.switcher_previous },   .{ "switcher.dismiss", Types.Action.switcher_dismiss },
         .{ "pinboard.show", Types.Action.pinboard_show },           .{ "pinboard.hide", Types.Action.pinboard_hide },
         .{ "pinboard.toggle", Types.Action.pinboard_toggle },       .{ "pinboard.pin", Types.Action.pinboard_pin },
-        .{ "pinboard.unpin", Types.Action.pinboard_unpin },
+        .{ "pinboard.unpin", Types.Action.pinboard_unpin },         .{ "overview.select", Types.Action.overview_select },
+        .{ "overview.activate", Types.Action.overview_activate },   .{ "overview.cancel", Types.Action.overview_cancel },
+        .{ "switcher.select", Types.Action.switcher_select },
     };
     const selected: Types.Action = blk: {
         inline for (mappings) |mapping| if (std.mem.eql(u8, action, mapping[0])) break :blk mapping[1];
@@ -161,7 +163,16 @@ pub fn command(a: std.mem.Allocator, params: std.json.ObjectMap) !Types.Command 
             try only(fields, &.{"output"});
             cmd.value = try string(fields, "output");
         },
-        .overview_hide, .session_exit, .session_reload => try only(fields, &.{}),
+        .overview_select => {
+            try only(fields, &.{"id"});
+            cmd.target = try string(fields, "id");
+        },
+        .overview_activate, .switcher_select => {
+            try only(fields, &.{ "id", "seat" });
+            cmd.target = try string(fields, "id");
+            cmd.seat = try optionalString(fields, "seat");
+        },
+        .overview_hide, .overview_cancel, .session_exit, .session_reload => try only(fields, &.{}),
         .pinboard_show, .pinboard_hide, .pinboard_toggle => {
             try only(fields, &.{"seat"});
             cmd.seat = try optionalString(fields, "seat");
@@ -234,6 +245,36 @@ test "pinboard commands map visibility, pin and unpin with bounded fields" {
         "{\"action\":\"pinboard.pin\",\"fields\":{}}",
         "{\"action\":\"pinboard.unpin\",\"fields\":{\"id\":\"w\"}}",
         "{\"action\":\"pinboard.toggle\",\"fields\":{\"seat\":\"default\",\"extra\":true}}",
+    }) |bytes| {
+        const bad = try std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{});
+        try std.testing.expectError(error.Invalid, command(a, bad.object));
+    }
+}
+
+test "semantic overview and switcher commands use bounded window targets" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const select = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"action\":\"overview.select\",\"fields\":{\"id\":\"card\"}}", .{});
+    const select_cmd = try command(a, select.object);
+    try std.testing.expectEqual(Types.Action.overview_select, select_cmd.action);
+    try std.testing.expectEqualStrings("card", select_cmd.target);
+    const activate = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"action\":\"overview.activate\",\"fields\":{\"id\":\"card\",\"seat\":\"default\"}}", .{});
+    const activate_cmd = try command(a, activate.object);
+    try std.testing.expectEqual(Types.Action.overview_activate, activate_cmd.action);
+    try std.testing.expectEqualStrings("default", activate_cmd.seat);
+    const cancel = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"action\":\"overview.cancel\",\"fields\":{}}", .{});
+    try std.testing.expectEqual(Types.Action.overview_cancel, (try command(a, cancel.object)).action);
+    const switcher = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"action\":\"switcher.select\",\"fields\":{\"id\":\"ring-window\"}}", .{});
+    const switcher_cmd = try command(a, switcher.object);
+    try std.testing.expectEqual(Types.Action.switcher_select, switcher_cmd.action);
+    try std.testing.expectEqualStrings("ring-window", switcher_cmd.target);
+    for ([_][]const u8{
+        "{\"action\":\"overview.select\",\"fields\":{}}",
+        "{\"action\":\"overview.select\",\"fields\":{\"id\":\"card\",\"seat\":\"default\"}}",
+        "{\"action\":\"overview.activate\",\"fields\":{\"id\":\"card\",\"output\":\"2\"}}",
+        "{\"action\":\"overview.cancel\",\"fields\":{\"id\":\"card\"}}",
+        "{\"action\":\"switcher.select\",\"fields\":{\"id\":\"ring-window\",\"workspace\":\"3\"}}",
     }) |bytes| {
         const bad = try std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{});
         try std.testing.expectError(error.Invalid, command(a, bad.object));

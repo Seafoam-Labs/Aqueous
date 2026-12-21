@@ -31,6 +31,11 @@ progress: f64 = 1,
 deck: bool = false,
 deck_workspace: ?u32 = null,
 reduced_motion: bool = false,
+selected_handle: layout.Handle = 0,
+selected_index: ?usize = null,
+/// Monotonic across overview instances; unlike the policy state, this renderer
+/// survives hide/show so consumers never observe a serial going backwards.
+selection_serial: u64 = 0,
 hidden_windows: std.ArrayListUnmanaged(HiddenWindow) = .empty,
 hidden_layer_surfaces: std.ArrayListUnmanaged(HiddenLayerSurface) = .empty,
 
@@ -385,6 +390,19 @@ pub fn iconChanged(overview: *Overview, window: *Window) void {
 }
 
 pub fn setSelected(overview: *Overview, handle: layout.Handle) void {
+    var index: ?usize = null;
+    for (overview.entries.items, 0..) |entry, entry_index| {
+        if (entry.handle == handle) {
+            index = entry_index;
+            break;
+        }
+    }
+    if (overview.selected_handle != handle or overview.selected_index != index) {
+        overview.selected_handle = handle;
+        overview.selected_index = index;
+        if (!overview.deck) overview.selection_serial +%= 1;
+        server.shell_manager.dirty();
+    }
     for (overview.entries.items) |*entry| {
         entry.selected = entry.handle == handle;
         entry.updateBorders();
@@ -413,6 +431,8 @@ pub fn hide(overview: *Overview) void {
     overview.deck = false;
     overview.deck_workspace = null;
     overview.reduced_motion = false;
+    overview.selected_handle = 0;
+    overview.selected_index = null;
     server.wm.dirtyWindowing();
 }
 

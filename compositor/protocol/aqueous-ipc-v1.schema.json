@@ -732,6 +732,119 @@
                 "fields"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "const": "overview.select"
+                },
+                "fields": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 1024,
+                      "pattern": "^[^\\u0000]*$",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "action",
+                "fields"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "const": "overview.activate"
+                },
+                "fields": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 1024,
+                      "pattern": "^[^\\u0000]*$",
+                      "minLength": 1
+                    },
+                    "seat": {
+                      "type": "string",
+                      "maxLength": 1024,
+                      "pattern": "^[^\\u0000]*$"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "action",
+                "fields"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "const": "overview.cancel"
+                },
+                "fields": {
+                  "type": "object",
+                  "properties": {},
+                  "required": [],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "action",
+                "fields"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "const": "switcher.select"
+                },
+                "fields": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 1024,
+                      "pattern": "^[^\\u0000]*$",
+                      "minLength": 1
+                    },
+                    "seat": {
+                      "type": "string",
+                      "maxLength": 1024,
+                      "pattern": "^[^\\u0000]*$"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "action",
+                "fields"
+              ],
+              "additionalProperties": false
             }
           ]
         },
@@ -799,6 +912,12 @@
                       "type": "boolean"
                     },
                     "overview": {
+                      "type": "boolean"
+                    },
+                    "semantic_state_v1": {
+                      "type": "boolean"
+                    },
+                    "accessibility": {
                       "type": "boolean"
                     },
                     "shortcut_inhibition": {
@@ -878,6 +997,21 @@
                 "sequence": {
                   "type": "string",
                   "pattern": "^[0-9]+$"
+                },
+                "switcher_ring": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "uniqueItems": true
+                },
+                "switcher_index": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
                 }
               },
               "required": [

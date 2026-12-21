@@ -29,6 +29,22 @@ pub const State = struct {
     }
 };
 
+pub fn selectedIndex(state: *const State) ?usize {
+    if (state.selected == 0) return null;
+    for (state.cards.items, 0..) |card, index| {
+        if (card.handle == state.selected) return index;
+    }
+    return null;
+}
+
+/// Select a card in its current visual/navigation order. Returning false
+/// means the handle is stale or is not part of this overview.
+pub fn select(state: *State, handle: layout.Handle) bool {
+    if (handle != 0 and !contains(state.cards.items, handle)) return false;
+    state.selected = handle;
+    return true;
+}
+
 pub const Direction = enum { left, right, up, down };
 
 /// Arrange cards in the deterministic highest-scoring grid. Card order is
@@ -178,7 +194,7 @@ pub fn remove(state: *State, handle: layout.Handle) bool {
     _ = state.cards.orderedRemove(removed_index);
     if (state.selected != handle) return true;
     if (state.cards.items.len == 0) {
-        state.selected = 0;
+        _ = select(state, 0);
         return true;
     }
 
@@ -195,7 +211,7 @@ pub fn remove(state: *State, handle: layout.Handle) bool {
             best_distance = distance;
         }
     }
-    state.selected = replacement;
+    _ = select(state, replacement);
     return true;
 }
 

@@ -36,6 +36,7 @@ const usage: []const u8 =
     \\  -log-level <level> Set the log level to error, warning, info, or debug.
     \\  -policy <mode>      Select internal policy (or external/compare when built with compatibility support).
     \\  -no-xwayland       Disable xwayland even if built with support.
+    \\  -no-a11y-manager   Disable the session accessibility D-Bus manager.
     \\  -xwayland-scaling <mode>
     \\                     Select legacy or native embedded Xwayland scaling.
     \\  -drm-overlay-planes
@@ -78,6 +79,7 @@ pub fn main(init: std.process.Init.Minimal) anyerror!void {
         .{ .name = "policy", .kind = .arg },
         .{ .name = "log-scopes", .kind = .arg },
         .{ .name = "no-xwayland", .kind = .boolean },
+        .{ .name = "no-a11y-manager", .kind = .boolean },
         .{ .name = "xwayland-scaling", .kind = .arg },
         .{ .name = "xwayland-dpi-worker", .kind = .arg },
         .{ .name = "drm-overlay-planes", .kind = .boolean },
@@ -242,6 +244,7 @@ pub fn main(init: std.process.Init.Minimal) anyerror!void {
             xwayland_scaling,
             overlay_planes_enabled,
             startup_config,
+            !result.flags.@"no-a11y-manager",
         );
         server.startBackend() catch |err| {
             server.deinit();
@@ -310,6 +313,7 @@ pub fn main(init: std.process.Init.Minimal) anyerror!void {
         }
         if (server.xwayland_dpi.startupPending()) log.warn("Xwayland DPI startup timed out; continuing session startup", .{});
     }
+    server.a11y.start() catch |err| log.warn("accessibility manager unavailable: {}", .{err});
     server.aqueous.start();
 
     // Run the child in a new process group so that we can send SIGTERM to all
@@ -510,6 +514,7 @@ const LogScope = enum {
     workspace,
     xdg,
     xwayland,
+    a11y,
 };
 
 var log_scopes: std.EnumSet(LogScope) = .full;

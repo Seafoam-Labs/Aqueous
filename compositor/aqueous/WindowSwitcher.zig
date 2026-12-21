@@ -179,17 +179,22 @@ fn reconcileGlobal(self: *Self, seat: *Seat) !*model.Ring {
     try entry.value_ptr.reconcile(a, ids.items);
     return entry.value_ptr;
 }
-pub fn step(self: *Self, origin: *Output, seat: *Seat, workspace: u32, reverse: bool, reduced_motion: bool, all: bool) !void {
+fn stepInternal(self: *Self, origin: *Output, seat: *Seat, workspace: u32, reverse: bool, reduced_motion: bool, all: bool, requested: ?u64) !void {
     if (server.lock_manager.state != .unlocked or !origin.policyTransferTarget()) return error.Unavailable;
     const output = if (all and self.all and self.seat == seat) self.output orelse origin else origin;
     const ws = output.active_workspace orelse return error.Unavailable;
     if (!all and ws.id != workspace) return error.StaleWorkspace;
     const ring = if (all) try self.reconcileGlobal(seat) else try self.reconcile(ws);
     const continuing = self.output == output and self.seat == seat and self.all == all and (all or self.workspace == workspace);
-    const next = ring.next(if (continuing) self.selected else seat.policyFocusedHandle(), reverse) orelse {
-        self.dismiss();
-        return;
-    };
+    const next = if (requested) |id|
+        id
+    else
+        ring.next(if (continuing) self.selected else seat.policyFocusedHandle(), reverse) orelse {
+            self.dismiss();
+            return;
+        };
+    const at = ring.index(next) orelse return error.NotFound;
+    const selection_changed = !continuing or self.selected != next or self.position != at + 1 or self.total != ring.ids.items.len;
     if (!all and ring.ids.items.len == 1) {
         self.dismiss();
         return;
@@ -199,7 +204,6 @@ pub fn step(self: *Self, origin: *Output, seat: *Seat, workspace: u32, reverse: 
     const area = output.policyUsableBox();
     var cards: [3]overview.Card = undefined;
     var n: usize = 0;
-    const at = std.mem.indexOfScalar(u64, ring.ids.items, next).?;
     const offsets = [_]usize{ 0, 1, ring.ids.items.len - 1 };
     for (offsets, 0..) |offset, slot| {
         const handle = ring.ids.items[(at + offset) % ring.ids.items.len];
@@ -232,7 +236,7 @@ pub fn step(self: *Self, origin: *Output, seat: *Seat, workspace: u32, reverse: 
     // dismissal. Workspace cycling honors the ordinary mouse-follows-focus
     // preference; the global switcher always offers its destination handoff.
     self.warp_allowed = all or server.aqueous.config.wm.input.mouse_follows_focus;
-    self.serial +%= 1;
+    if (selection_changed) self.serial +%= 1;
     self.reduced_motion = reduced_motion;
     // Escape surfacing: cycling to a window must reveal it even when a fullscreen
     // owner sits above it in the fullscreen band — whether or not the client has
@@ -257,6 +261,26 @@ pub fn step(self: *Self, origin: *Output, seat: *Seat, workspace: u32, reverse: 
     };
     server.shell_manager.dirty();
 }
+pub fn step(self: *Self, origin: *Output, seat: *Seat, workspace: u32, reverse: bool, reduced_motion: bool, all: bool) !void {
+    return self.stepInternal(origin, seat, workspace, reverse, reduced_motion, all, null);
+}
+
+/// Select a specific member of the active ring and use the ordinary immediate-
+/// focus presentation path. The target must still belong to that ring.
+pub fn select(self: *Self, handle: u64, seat: *Seat) !void {
+    const output = self.output orelse return error.Unavailable;
+    if (self.seat != seat) return error.Unavailable;
+    return self.stepInternal(output, seat, if (self.all) 0 else self.workspace, false, self.reduced_motion, self.all, handle);
+}
+
+/// Borrow the ring for the active presentation. Its order is the authoritative
+/// navigation order; callers must not rebuild it from the window list.
+pub fn currentRing(self: *Self) ?*model.Ring {
+    if (self.output == null) return null;
+    if (self.all) return self.global_rings.getPtr(self.seat orelse return null);
+    return self.rings.getPtr(self.workspace);
+}
+
 /// Called after focus/geometry commit. The one-window case needs no deck.
 pub fn committed(self: *Self) void {
     if (self.output != null and self.all and self.total == 1 and self.confirmed()) self.finish();
@@ -307,8 +331,13 @@ pub fn validate(self: *Self) void {
         if (!eligible(live, if (self.all) live.workspace orelse return self.dismiss() else ws)) return self.dismiss();
     }
     const ring = (if (self.all) self.global_rings.get(seat) else self.rings.get(ws.id)) orelse return self.dismiss();
-    self.position = (std.mem.indexOfScalar(u64, ring.ids.items, handle) orelse return self.dismiss()) + 1;
+    const previous_position = self.position;
+    self.position = (ring.index(handle) orelse return self.dismiss()) + 1;
     self.total = ring.ids.items.len;
+    if (self.position != previous_position) self.serial +%= 1;
+    // Ring reconciliation can change membership or order without changing the
+    // selected handle. Publish that semantic state even when the index is stable.
+    server.shell_manager.dirty();
     server.overview.syncDeckScene(output) catch self.dismiss();
 }
 pub const Scope = enum { workspace, all };
@@ -331,14 +360,33 @@ pub const Metadata = struct {
     workspace: ?[]const u8,
     output: ?[]const u8,
     pending: bool,
+    ring: []const []const u8,
+    index: ?usize,
 };
-pub fn metadata(self: *const Self, allocator: std.mem.Allocator) !Metadata {
+pub fn metadata(self: *Self, allocator: std.mem.Allocator) !Metadata {
     const ws = self.selectedWorkspace();
+    var ring_ids: std.ArrayListUnmanaged([]const u8) = .empty;
+    errdefer ring_ids.deinit(allocator);
+    var selected_index: ?usize = null;
+    if (self.currentRing()) |ring| {
+        for (ring.ids.items) |handle| {
+            const ref: Window.Ref = @bitCast(handle);
+            const window = ref.get() orelse continue;
+            const id = if (window.foreign_toplevel_handle) |h| std.mem.span(h.identifier) else continue;
+            if (self.selected == handle) selected_index = ring_ids.items.len;
+            try ring_ids.append(allocator, id);
+        }
+    }
+    const workspace_id = if (ws) |space| try std.fmt.allocPrint(allocator, "{d}", .{space.id}) else null;
+    const output_id = if (ws) |space| try std.fmt.allocPrint(allocator, "{d}", .{space.output.shell_id}) else null;
+    const owned_ring = try ring_ids.toOwnedSlice(allocator);
     return .{
         .scope = if (self.output != null) (if (self.all) "all" else "workspace") else null,
         .seat = if (self.seat) |seat| std.mem.span(seat.wlr_seat.name) else null,
-        .workspace = if (ws) |space| try std.fmt.allocPrint(allocator, "{d}", .{space.id}) else null,
-        .output = if (ws) |space| try std.fmt.allocPrint(allocator, "{d}", .{space.output.shell_id}) else null,
+        .workspace = workspace_id,
+        .output = output_id,
         .pending = self.output != null and !self.confirmed(),
+        .ring = owned_ring,
+        .index = selected_index,
     };
 }

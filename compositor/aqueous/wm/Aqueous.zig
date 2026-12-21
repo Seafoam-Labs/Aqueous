@@ -292,6 +292,7 @@ pub fn reloadConfig(aqueous: *Aqueous) !void {
     }
     preserveTabletPolicy(aqueous, &replacement);
     aqueous.config = replacement;
+    server.a11y.setPolicy(aqueous.config.wm.screen_reader);
     if (aqueous.pending_tiled_transfer) |*pending| pending.target = null;
     if (aqueous.drag) |*drag| drag.pending_drop = null;
     {
@@ -2585,6 +2586,29 @@ pub fn cancelOverview(aqueous: *Aqueous) void {
     aqueous.api.refreshPointerFocus();
 }
 
+/// Select an existing overview card without confirming or dismissing it.
+pub fn selectOverviewWindow(aqueous: *Aqueous, handle: layout_types.Handle) bool {
+    const state = &(aqueous.overview orelse return false);
+    const changed = state.selected != handle;
+    if (!overview_model.select(state, handle)) return false;
+    if (changed) {
+        serverShellDirty();
+        aqueous.api.updateOverviewSelection(state.selected);
+    }
+    return true;
+}
+
+/// Activate a card through the same reveal/restore/focus policy as a shell
+/// window activation, after removing the compositor-owned overview.
+pub fn activateOverviewWindow(aqueous: *Aqueous, handle: layout_types.Handle, seat: []const u8) bool {
+    const state = aqueous.overview orelse return false;
+    if (!overview_model.contains(state.cards.items, handle)) return false;
+    if (!aqueous.selectOverviewWindow(handle)) return false;
+    aqueous.cancelOverview();
+    server.window_switcher.dismiss();
+    return aqueous.activateShellWindow(handle, seat);
+}
+
 fn confirmOverview(aqueous: *Aqueous) void {
     const state = aqueous.overview orelse return;
     const selected = state.selected;
@@ -2605,7 +2629,7 @@ fn moveOverviewSelection(aqueous: *Aqueous, direction: overview_model.Direction)
     const state = &(aqueous.overview orelse return);
     const selected = overview_model.neighbor(state.cards.items, state.selected, direction) orelse return;
     if (selected == state.selected) return;
-    state.selected = selected;
+    if (!overview_model.select(state, selected)) return;
     serverShellDirty();
     aqueous.api.updateOverviewSelection(selected);
 }
@@ -2614,7 +2638,7 @@ fn cycleOverviewSelection(aqueous: *Aqueous, delta: i32) void {
     const state = &(aqueous.overview orelse return);
     const selected = overview_model.cycle(state.cards.items, state.selected, delta) orelse return;
     if (selected == state.selected) return;
-    state.selected = selected;
+    if (!overview_model.select(state, selected)) return;
     serverShellDirty();
     aqueous.api.updateOverviewSelection(selected);
 }
@@ -2623,7 +2647,7 @@ fn updateOverviewHover(aqueous: *Aqueous, x: f64, y: f64) bool {
     const state = &(aqueous.overview orelse return false);
     const selected = overview_model.hitTest(state.cards.items, x, y) orelse return false;
     if (selected != state.selected) {
-        state.selected = selected;
+        if (!overview_model.select(state, selected)) return false;
         serverShellDirty();
         aqueous.api.updateOverviewSelection(selected);
     }
@@ -4434,6 +4458,7 @@ fn handleReloadTimer(aqueous: *Aqueous) c_int {
         }
         preserveTabletPolicy(aqueous, &replacement);
         aqueous.config = replacement;
+        server.a11y.setPolicy(aqueous.config.wm.screen_reader);
         if (!aqueous.config.wm.input.mouse_follows_focus) {
             var seats = server.input_manager.seats.iterator(.forward);
             while (seats.next()) |seat| seat.cancelFocusWarp();
