@@ -1,0 +1,113 @@
+Retire destroyed page-flips instead of freeing them, and ignore stale events.
+
+nvidia-drm emits one FLIP_COMPLETE per CRTC pulled into an atomic commit, all
+sharing the single page_flip user_data. libliftoff's device-wide apply_current/
+disable pass can pull a foreign CRTC into a single-output commit, producing a
+surplus event for a CRTC wlroots never tracked. Freeing the flip on the tracked
+event lets the surplus event re-enter drm_page_flip_destroy on freed memory
+(double free / SIGABRT). Keep destroyed flips on a retired list and gate
+handle_page_flip on live-list membership so stale events are dropped safely.
+
+--- a/include/backend/drm/drm.h
++++ b/include/backend/drm/drm.h
+@@ -130,6 +130,10 @@
+ 	struct wl_list connectors; // wlr_drm_connector.link
+ 
+ 	struct wl_list page_flips; // wlr_drm_page_flip.link
++	// Destroyed flips kept allocated briefly so late/duplicate events (nvidia-drm)
++	// can be recognised as stale instead of dereferencing freed, reused memory.
++	struct wl_list retired_page_flips; // wlr_drm_page_flip.link
++	size_t retired_page_flip_count;
+ 
+ 	/* Only initialized on multi-GPU setups */
+ 	struct wlr_drm_renderer mgpu_renderer;
+@@ -201,6 +205,7 @@
+ 	size_t connectors_len;
+ 	// True if DRM_MODE_PAGE_FLIP_ASYNC was set
+ 	bool async;
++	struct wlr_drm_backend *backend;
+ };
+ 
+ /* An asynchronous flip can occur before the next refresh interval. */
+--- a/backend/drm/drm.c
++++ b/backend/drm/drm.c
+@@ -567,9 +567,35 @@
+ 
+ 	wl_list_remove(&page_flip->link);
+ 	free(page_flip->connectors);
+-	free(page_flip);
++	page_flip->connectors = NULL;
++
++	// Retire instead of free: nvidia-drm can deliver a late or duplicate event
++	// for a flip already destroyed. Keep the allocation so handle_page_flip can
++	// recognise the event as stale (flip absent from the live list) without a
++	// use-after-free, and so the address is not reused underneath a pending
++	// event. Retired flips are purged once enough newer flips have retired.
++	struct wlr_drm_backend *drm = page_flip->backend;
++	wl_list_insert(&drm->retired_page_flips, &page_flip->link);
++	drm->retired_page_flip_count++;
++	while (drm->retired_page_flip_count > 256) {
++		struct wlr_drm_page_flip *old =
++			wl_container_of(drm->retired_page_flips.prev, old, link);
++		wl_list_remove(&old->link);
++		free(old);
++		drm->retired_page_flip_count--;
++	}
+ }
+ 
++static bool drm_page_flip_is_live(struct wlr_drm_page_flip *page_flip) {
++	struct wlr_drm_page_flip *f;
++	wl_list_for_each(f, &page_flip->backend->page_flips, link) {
++		if (f == page_flip) {
++			return true;
++		}
++	}
++	return false;
++}
++
+ static struct wlr_drm_page_flip *drm_page_flip_create(struct wlr_drm_backend *drm,
+ 		const struct wlr_drm_device_state *state) {
+ 	struct wlr_drm_page_flip *page_flip = calloc(1, sizeof(*page_flip));
+@@ -590,6 +616,7 @@
+ 			.crtc_id = conn->crtc->id,
+ 		};
+ 	}
++	page_flip->backend = drm;
+ 	wl_list_insert(&drm->page_flips, &page_flip->link);
+ 	return page_flip;
+ }
+@@ -2391,6 +2418,12 @@
+ 		unsigned tv_sec, unsigned tv_usec, unsigned crtc_id, void *data) {
+ 	struct wlr_drm_page_flip *page_flip = data;
+ 
++	// Skip late/duplicate events for a flip already destroyed (nvidia-drm).
++	// Retired flips stay allocated, so this membership test is safe.
++	if (!drm_page_flip_is_live(page_flip)) {
++		return;
++	}
++
+ 	struct wlr_drm_connector *conn = drm_page_flip_pop(page_flip, crtc_id);
+ 	if (conn != NULL) {
+ 		conn->pending_page_flip = NULL;
+--- a/backend/drm/backend.c
++++ b/backend/drm/backend.c
+@@ -49,6 +49,10 @@
+ 	wl_list_for_each_safe(page_flip, page_flip_tmp, &drm->page_flips, link) {
+ 		drm_page_flip_destroy(page_flip);
+ 	}
++	wl_list_for_each_safe(page_flip, page_flip_tmp, &drm->retired_page_flips, link) {
++		wl_list_remove(&page_flip->link);
++		free(page_flip);
++	}
+ 
+ 	wlr_backend_finish(backend);
+ 
+@@ -245,6 +249,8 @@
+ 	wl_list_init(&drm->fbs);
+ 	wl_list_init(&drm->connectors);
+ 	wl_list_init(&drm->page_flips);
++	wl_list_init(&drm->retired_page_flips);
++	drm->retired_page_flip_count = 0;
+ 
+ 	drm->dev = dev;
+ 	drm->fd = dev->fd;
