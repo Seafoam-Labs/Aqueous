@@ -286,6 +286,14 @@ pub fn build(b: *Build) !void {
         .link_system_libs = &.{.{ .name = "xcb" }},
     });
 
+    const sdbus: Translator = .init(b.dependency("translate_c", .{}), .{
+        .name = "sdbus",
+        .c_source_file = b.path("aqueous/sdbus.h"),
+        .target = target,
+        .optimize = optimize,
+        .link_system_libs = &.{.{ .name = "libsystemd" }},
+    });
+
     const unmanaged_tests: [3]*Build.Step.Run = blk: {
         const step = b.step("test-unmanaged-xwayland", "Headless popup discovery/rules regression (requires -Dxwayland -Dvulkan-effects=false)");
         var commands: [3]*Build.Step.Run = undefined;
@@ -358,8 +366,7 @@ pub fn build(b: *Build) !void {
         river.root_module.linkSystemLibrary("pthread", .{});
         river.root_module.linkSystemLibrary("libsystemd", .{});
         river.root_module.addCSourceFile(.{ .file = b.path("aqueous/activity_bootstrap.c"), .flags = if (input_activity_testing) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DAQUEOUS_ACTIVITY_TESTING" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-        river.root_module.addCSourceFile(.{ .file = b.path("aqueous/a11y_transport.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-        river.root_module.addCSourceFile(.{ .file = b.path("aqueous/a11y_atspi.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+        river.root_module.addCSourceFile(.{ .file = b.path("aqueous/a11y_vtable.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
         river.root_module.addCSourceFile(.{ .file = b.path("aqueous/icon_png.c"), .flags = &.{ "-std=c11", "-O2", "-Wall", "-Wextra" } });
 
         river.root_module.addCSourceFile(.{ .file = b.path("aqueous/bell_audio.c"), .flags = &.{ "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror" } });
@@ -372,6 +379,7 @@ pub fn build(b: *Build) !void {
         river.root_module.addImport("scaling", scaling);
         river.root_module.addImport("tablet", tablet);
         river.root_module.addImport("c", translate_c.mod);
+        river.root_module.addImport("sdbus", sdbus.mod);
         river.root_module.addImport("xwayland_c", xwayland_c.mod);
 
         river.root_module.addCSourceFile(.{
@@ -821,6 +829,7 @@ pub fn build(b: *Build) !void {
         keyboard_test.root_module.addImport("scaling", scaling);
         keyboard_test.root_module.addImport("tablet", tablet);
         keyboard_test.root_module.addImport("c", translate_c.mod);
+        keyboard_test.root_module.addImport("sdbus", sdbus.mod);
         keyboard_test.root_module.addImport("xwayland_c", xwayland_c.mod);
         keyboard_test.root_module.linkSystemLibrary(wlroots_pkgconf, .{});
         keyboard_test.root_module.linkSystemLibrary("xkbcommon", .{});
@@ -833,8 +842,7 @@ pub fn build(b: *Build) !void {
         keyboard_test.root_module.linkSystemLibrary("pthread", .{});
         keyboard_test.root_module.linkSystemLibrary("libsystemd", .{});
         keyboard_test.root_module.addCSourceFile(.{ .file = b.path("aqueous/activity_bootstrap.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-        keyboard_test.root_module.addCSourceFile(.{ .file = b.path("aqueous/a11y_transport.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-        keyboard_test.root_module.addCSourceFile(.{ .file = b.path("aqueous/a11y_atspi.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+        keyboard_test.root_module.addCSourceFile(.{ .file = b.path("aqueous/a11y_vtable.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
         keyboard_test.root_module.addCSourceFile(.{ .file = b.path("aqueous/bell_audio.c"), .flags = &.{ "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror" } });
         if (xwayland) {
             keyboard_test.root_module.linkSystemLibrary("xcb", .{});
@@ -899,6 +907,7 @@ pub fn build(b: *Build) !void {
             .use_llvm = use_llvm,
             .use_lld = use_llvm,
         });
+        a11y_test.root_module.addImport("sdbus", sdbus.mod);
         const run_a11y_test = b.addRunArtifact(a11y_test);
         b.step("test-a11y", "Test accessibility keyboard, identity, and session policy state").dependOn(&run_a11y_test.step);
         const overview_model_test = b.addTest(.{

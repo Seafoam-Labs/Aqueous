@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Hermetic AT-SPI discovery test using two private D-Bus daemons."""
-import argparse
 import ctypes
 import os
 from pathlib import Path
@@ -179,17 +178,26 @@ class Registry(dbus.service.Object):
             reply_handler(self.children())
 
 
-def compile_library(source, output):
+ZIG_API_SOURCE = ROOT / 'aqueous/a11y/AtSpiCApi.zig'
+SDBUS_HEADER = ROOT / 'aqueous/sdbus.h'
+
+
+def compile_library(output, temporary):
+    translated = subprocess.run([
+        'zig', 'translate-c', '-lc', '-lsystemd', str(SDBUS_HEADER),
+    ], check=True, stdout=subprocess.PIPE)
+    sdbus_module = temporary / 'sdbus.zig'
+    sdbus_module.write_bytes(translated.stdout)
     subprocess.run([
-        'cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-shared', '-fPIC',
-        str(source), '-lsystemd', '-o', str(output),
+        'zig', 'build-lib', '-dynamic', '-lc', '-lsystemd',
+        '--dep', 'sdbus',
+        '-Mroot=' + str(ZIG_API_SOURCE),
+        '-Msdbus=' + str(sdbus_module),
+        '-femit-bin=' + str(output),
     ], check=True)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source', type=Path, default=ROOT / 'aqueous/a11y_atspi.c')
-    args = parser.parse_args()
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     daemons = []
     connections = []
@@ -228,7 +236,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix='aqueous-atspi-') as temporary:
             library_path = Path(temporary) / 'liba11y_atspi.so'
-            compile_library(args.source.resolve(), library_path)
+            compile_library(library_path, Path(temporary))
             library = ctypes.CDLL(str(library_path))
             library.aq_a11y_atspi_create.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(Callbacks)]
             library.aq_a11y_atspi_create.restype = ctypes.c_void_p
