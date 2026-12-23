@@ -1,6 +1,18 @@
 const std = @import("std");
 const commands = @import("commands.zig");
 
+// The compositor needs the writer lock to load the saved generation.
+// Read the live display settings for the Apply response only after it replies.
+pub fn afterSave(a: std.mem.Allocator, io: std.Io, state: *@import("control.zig").Control) void {
+    if (state.preview_token != null and state.display != .kept) return;
+    state.unlock();
+    state.phase.store(.synchronizing, .release);
+    state.reload = .applied;
+    (if (state.operation_id != null) requestRecorded(a, io, state) else request(a, io)) catch {
+        state.reload = .failed;
+    };
+}
+
 pub fn request(a: std.mem.Allocator, io: std.Io) !void {
     const result = try commands.run(a, io, .{
         .argv = &.{ "aqueousctl", "session", "reload", "--json" },
