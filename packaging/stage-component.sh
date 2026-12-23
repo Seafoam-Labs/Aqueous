@@ -42,6 +42,9 @@ core)
     ;;
 session)
     relocate "$root/packaging/components/session-runtime.sh" | sed "s|AQUEOUS_SYSCONFDIR:-/etc}|AQUEOUS_SYSCONFDIR:-$sysconfdir}|" | write "$prefix/lib/aqueous/session-runtime.sh" 755
+    relocate "$root/packaging/aqueous-a11y-env.sh" | write "$prefix/lib/aqueous/aqueous-a11y-env.sh"
+    relocate "$root/packaging/aqueous-a11y-session" | write "$prefix/lib/aqueous/aqueous-a11y-session" 755
+    relocate "$root/packaging/aqueous-a11y.service" | write "$prefix/lib/systemd/user/aqueous-a11y.service"
     relocate "$root/packaging/aqueous-init" | write "$prefix/bin/aqueous-init" 755
     relocate "$root/packaging/aqueous-wm.sh" | write "$prefix/bin/aqueous-wm" 755
     printf '#!/bin/sh\nexec "%s/lib/aqueous/session-runtime.sh" action "$@"\n' "$prefix" | write "$prefix/bin/aqueous-shell-action" 755

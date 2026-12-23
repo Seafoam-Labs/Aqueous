@@ -1,0 +1,11 @@
+[Unit]
+Description=Aqueous screen-reader session owner
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/aqueous/aqueous-a11y-session
+KillMode=control-group
+TimeoutStopSec=10
+# The helper owns bounded crash retries; do not add an unbounded systemd restart.

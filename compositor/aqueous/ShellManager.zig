@@ -108,6 +108,8 @@ fn bind(client: *wl.Client, manager: *ShellManager, version: u32, id: u32) void 
         .commands = server.aqueous.mode == .internal,
         .keyboard = server.aqueous.mode == .internal,
         .overview = server.aqueous.mode == .internal,
+        .semantic_state_v1 = true,
+        .accessibility = true,
         .config_reload = server.aqueous.mode == .internal and version >= 2,
         .shortcut_inhibition = true,
         .icon_metadata = true,
@@ -205,7 +207,7 @@ fn publish(manager: *ShellManager) void {
         defer cmd.deinit(util.gpa);
         if (client.socket) |socket| if (!socket.validateSession()) continue;
         const status = Commands.execute(cmd);
-        if (status == .applied and (cmd.action == .switcher_next or cmd.action == .switcher_previous) and server.window_switcher.output != null) server.window_switcher.owner = client;
+        if (status == .applied and (cmd.action == .switcher_next or cmd.action == .switcher_previous or cmd.action == .switcher_select) and server.window_switcher.output != null) server.window_switcher.owner = client;
         if (status != .applied) {
             result(client, client.queued_id, status);
         } else if (cmd.action == .session_exit) {
@@ -337,24 +339,80 @@ fn refresh(manager: *ShellManager) !void {
         const kb_focus = seat.wlr_seat.keyboard_state.focused_surface;
         try add(&next, &total, "seat", name, .{ .kind = "seat", .id = name, .output = try optionalId(a, if (seat.selected_output) |o| o.shell_id else null), .window = if (seat.focused == .window) windowId(seat.focused.window) else null, .focus_kind = @tagName(seat.focused), .keyboard = try optionalId(a, active_group), .kb_focus_null = kb_focus == null, .kb_focus_match = kb_focus != null and kb_focus == seat.focused.surface(), .kb_grab = seat.wlr_seat.keyboard_state.grab != seat.wlr_seat.keyboard_state.default_grab });
     }
+    const switcher = &server.window_switcher;
+    const switcher_meta = try switcher.metadata(a);
     var overview_output: ?u64 = null;
     var overview_window: ?[]const u8 = null;
-    if (server.aqueous.overview) |overview| {
+    var overview_kind: ?[]const u8 = null;
+    var overview_cards: std.ArrayListUnmanaged([]const u8) = .empty;
+    var overview_index: ?usize = null;
+    var overview_serial = server.overview.selection_serial;
+    if (server.aqueous.overview) |*overview_state| {
+        overview_kind = "overview";
         var it = server.om.outputs.iterator(.forward);
-        while (it.next()) |output| if (output.policyId() == overview.output_id) {
+        while (it.next()) |output| if (output.policyId() == overview_state.output_id) {
             overview_output = output.shell_id;
             break;
         };
-        const ref: Window.Ref = @bitCast(overview.selected);
+        const ref: Window.Ref = @bitCast(overview_state.selected);
         if (ref.get()) |window| overview_window = windowId(window);
+        for (overview_state.cards.items) |card| {
+            const card_ref: Window.Ref = @bitCast(card.handle);
+            const card_window = card_ref.get() orelse continue;
+            const card_id = windowId(card_window) orelse continue;
+            if (card.handle == overview_state.selected) overview_index = overview_cards.items.len;
+            try overview_cards.append(a, card_id);
+        }
+    } else if (switcher.output) |output| {
+        overview_kind = "switcher";
+        overview_output = output.shell_id;
+        overview_serial = switcher.serial;
+        const selected = switcher.selected orelse 0;
+        const selected_ref: Window.Ref = @bitCast(selected);
+        if (selected_ref.get()) |window| overview_window = windowId(window);
+        for (server.overview.entries.items) |entry| {
+            const entry_ref: Window.Ref = @bitCast(entry.handle);
+            const entry_window = entry_ref.get() orelse continue;
+            const entry_id = windowId(entry_window) orelse continue;
+            if (entry.handle == selected) overview_index = overview_cards.items.len;
+            try overview_cards.append(a, entry_id);
+        }
     }
-    const switcher = &server.window_switcher;
-    const switcher_meta = try switcher.metadata(a);
     const switcher_window: ?[]const u8 = if (switcher.selected) |handle| blk: {
         const ref: Window.Ref = @bitCast(handle);
         break :blk if (ref.get()) |window| windowId(window) else null;
     } else null;
-    try add(&next, &total, "session", "session", .{ .kind = "session", .id = "session", .locked = server.lock_manager.state != .unlocked, .default_seat = if (seat_count == 1) default_seat else null, .overview_output = try optionalId(a, overview_output), .overview_window = overview_window, .switcher_output = try optionalId(a, if (switcher.output) |output| output.shell_id else null), .switcher_window = switcher_window, .switcher_position = switcher.position, .switcher_total = switcher.total, .switcher_serial = switcher.serial, .switcher_scope = switcher_meta.scope, .switcher_seat = switcher_meta.seat, .switcher_workspace = switcher_meta.workspace, .switcher_destination_output = switcher_meta.output, .switcher_pending = switcher_meta.pending });
+    const a11y_status = server.a11y.status();
+    try add(&next, &total, "session", "session", .{
+        .kind = "session",
+        .id = "session",
+        .locked = server.lock_manager.state != .unlocked,
+        .default_seat = if (seat_count == 1) default_seat else null,
+        .overview_output = try optionalId(a, overview_output),
+        .overview_window = overview_window,
+        .overview_cards = try overview_cards.toOwnedSlice(a),
+        .overview_index = overview_index,
+        .overview_kind = overview_kind,
+        .overview_serial = overview_serial,
+        .switcher_output = try optionalId(a, if (switcher.output) |output| output.shell_id else null),
+        .switcher_window = switcher_window,
+        .switcher_position = switcher.position,
+        .switcher_total = switcher.total,
+        .switcher_serial = switcher.serial,
+        .switcher_scope = switcher_meta.scope,
+        .switcher_seat = switcher_meta.seat,
+        .switcher_workspace = switcher_meta.workspace,
+        .switcher_destination_output = switcher_meta.output,
+        .switcher_pending = switcher_meta.pending,
+        .switcher_ring = switcher_meta.ring,
+        .switcher_index = switcher_meta.index,
+        .a11y_manager = a11y_status.state,
+        .a11y_monitoring_enabled = a11y_status.monitoring_enabled,
+        .a11y_grab_active = a11y_status.grab_active,
+        .a11y_watcher_count = a11y_status.watcher_count,
+        .a11y_pointer_requester_count = a11y_status.pointer_requester_count,
+        .a11y_screen_reader = a11y_status.screen_reader,
+    });
     var changed = next.count() != manager.state.count();
     var it = next.iterator();
     while (it.next()) |entry| {
@@ -523,6 +581,14 @@ fn request(resource: *protocol, req: protocol.Request, client: *Client) void {
                 return;
             }
             const action: Types.Action = @fromBackingInt(@intCast(@backingInt(args.action)));
+            const ipc_only = switch (action) {
+                .overview_select, .overview_activate, .overview_cancel, .switcher_select => true,
+                else => false,
+            };
+            if (client.socket == null and ipc_only) {
+                result(client, args.request_id, .unsupported);
+                return;
+            }
             if (action == .session_reload and resource.getVersion() < 2) {
                 result(client, args.request_id, .unsupported);
                 return;

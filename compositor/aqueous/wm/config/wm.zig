@@ -8,6 +8,8 @@ const color_filter = @import("../../color_filter.zig");
 
 pub const max_mappings = 32;
 
+pub const ScreenReaderPolicy = @import("../../a11y/types.zig").ScreenReaderPolicy;
+
 /// DRM hardware color-pipeline policy. Physical color acceptance has passed:
 /// `auto` (the default) and `on` enable the base implementation on AMD and
 /// NVIDIA; only `off` disables it. Renderer composition remains the fallback
@@ -229,6 +231,8 @@ pub const Snapshot = struct {
     color_filter: color_filter.Mode = .off,
     /// Filter strength 0–1; 1 is full correction, 0 is identity.
     color_filter_strength: f64 = 1,
+    /// Screen-reader policy. `auto` follows the session accessibility state.
+    screen_reader: ScreenReaderPolicy = .auto,
     /// Startup-only diagnostic flip/fence trace (wlroots AQUEOUS_TRACE_FLIP).
     /// Logs slow page-flips plus color-pipeline and image-description changes.
     trace_flip: bool = false,
@@ -350,6 +354,8 @@ pub fn apply(snapshot: *Snapshot, layout_snapshot: *layout.Snapshot, source: []c
                     snapshot.color_filter = color_filter.Mode.parse(value) orelse snapshot.color_filter;
                 } else if (std.mem.eql(u8, key, "color_filter_strength")) {
                     snapshot.color_filter_strength = parseUnit(value) orelse snapshot.color_filter_strength;
+                } else if (std.mem.eql(u8, key, "screen_reader")) {
+                    snapshot.screen_reader = std.meta.stringToEnum(ScreenReaderPolicy, value) orelse snapshot.screen_reader;
                 }
             },
             .input => {
@@ -668,6 +674,18 @@ test "accessibility color filter parses modes and clamps strength" {
     try std.testing.expectEqual(@as(f64, 0.5), snapshot.color_filter_strength);
     apply(&snapshot, &layout_snapshot, "[accessibility]\ncolor_filter = \"off\"");
     try std.testing.expectEqual(color_filter.Mode.off, snapshot.color_filter);
+}
+
+test "accessibility screen reader policy parses and preserves invalid values" {
+    var snapshot: Snapshot = .{};
+    var layout_snapshot: layout.Snapshot = .{};
+    try std.testing.expectEqual(ScreenReaderPolicy.auto, snapshot.screen_reader);
+    apply(&snapshot, &layout_snapshot, "[accessibility]\nscreen_reader = \"enabled\"");
+    try std.testing.expectEqual(ScreenReaderPolicy.enabled, snapshot.screen_reader);
+    apply(&snapshot, &layout_snapshot, "[accessibility]\nscreen_reader = \"invalid\"");
+    try std.testing.expectEqual(ScreenReaderPolicy.enabled, snapshot.screen_reader);
+    apply(&snapshot, &layout_snapshot, "[accessibility]\nscreen_reader = \"disabled\"");
+    try std.testing.expectEqual(ScreenReaderPolicy.disabled, snapshot.screen_reader);
 }
 
 test "render trace_flip defaults off and parses bool overrides" {

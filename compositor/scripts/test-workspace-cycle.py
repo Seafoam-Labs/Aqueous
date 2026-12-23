@@ -79,6 +79,21 @@ def main():
     def session():
         return records('session')[0]
 
+    def check_deck(state):
+        ring = state['switcher_ring']
+        selected = ring.index(state['overview_window'])
+        expected_cards = []
+        for offset in (0, 1, len(ring) - 1):
+            identifier = ring[(selected + offset) % len(ring)]
+            if identifier not in expected_cards:
+                expected_cards.append(identifier)
+        assert state['overview_kind'] == 'switcher'
+        assert state['overview_output'] == state['switcher_output']
+        assert state['overview_window'] == state['switcher_window']
+        assert state['overview_cards'] == expected_cards
+        assert state['overview_index'] == expected_cards.index(state['overview_window'])
+        assert state['overview_serial'] == state['switcher_serial']
+
     def focus(number):
         wid = window(number)['id']
         ctl('window', 'activate', '--id', wid, '--seat', 'default')
@@ -201,6 +216,11 @@ def main():
         assert session()['switcher_total'] == 4
         assert session()['switcher_workspace'] == first
         assert session()['switcher_output'] == outputs[0]['id']
+        state = session()
+        assert state['switcher_ring'] == order
+        assert state['switcher_index'] == order.index(state['switcher_window'])
+        assert state['switcher_position'] == state['switcher_index'] + 1
+        check_deck(state)
         visit(expected, 8)  # Alt+Tab uses the exact same workspace ring.
         reverse = [order[(start-i) % 4] for i in range(1, 5)]
         visit(reverse, 65)
@@ -219,6 +239,10 @@ def main():
         assert scene.count('overview card:') == 3, 'four ring members must remain reachable with three cards'
         selected = focused()
         dismiss()
+        dismissed = session()
+        assert dismissed['overview_kind'] is None
+        assert dismissed['overview_output'] is None and dismissed['overview_window'] is None
+        assert dismissed['overview_cards'] == [] and dismissed['overview_index'] is None
         assert focused() == selected
         assert 'overview card:' not in run([args.ctl.resolve(), 'scene'])
         assert {w['id']: w['geometry'] for w in records('window')} == geometry
@@ -311,6 +335,7 @@ def main():
         serial = session()['switcher_serial']; cycle_key(34, 64)
         wait(lambda: session()['switcher_serial'] == serial+1, 'global action')
         assert session()['switcher_scope'] == 'all' and session()['switcher_total'] == 6
+        check_deck(session())
         dismiss()
         print('PASS per-workspace persistence, single-window no-op, explicit config and global action', flush=True)
 
@@ -344,6 +369,27 @@ def main():
                  'reduced motion selection')
             reduced.append(focused())
         assert set(reduced) == set(ids) and reduced[-1] == ids[0], reduced
+        selected = ids[1]
+        before_state = session()
+        ring_before = before_state['switcher_ring']
+        serial = before_state['switcher_serial']
+        request('command', action='switcher.select', fields=dict(id=selected, seat='default'))
+        wait(lambda: session()['switcher_window'] == selected and
+             session()['switcher_serial'] == serial + 1 and
+             session()['overview_serial'] == serial + 1 and not session()['switcher_pending'],
+             'direct ring selection')
+        state = session()
+        assert state['switcher_ring'] == ring_before
+        assert state['switcher_index'] == ring_before.index(selected)
+        assert state['switcher_position'] == state['switcher_index'] + 1
+        check_deck(state)
+        request('command', action='switcher.select', fields=dict(id=selected, seat='default'))
+        wait(lambda: session()['switcher_serial'] == state['switcher_serial'] and
+             session()['overview_serial'] == state['overview_serial'] and
+             session()['switcher_window'] == selected and not session()['switcher_pending'],
+             'repeated direct ring selection')
+        assert session()['switcher_serial'] == state['switcher_serial']
+        assert session()['overview_serial'] == state['overview_serial']
         before = re.findall(r'overview thumbnail buffer \[buffer\] (.*)', run([args.ctl.resolve(), 'scene']))
         time.sleep(.3)
         after = re.findall(r'overview thumbnail buffer \[buffer\] (.*)', run([args.ctl.resolve(), 'scene']))

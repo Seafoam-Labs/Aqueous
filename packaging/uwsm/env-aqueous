@@ -41,4 +41,13 @@ export _JAVA_AWT_WM_NONREPARENTING=1
 # choices made by desktop settings tools. Runtime changes use `aqueousctl cursor
 # set`; environment files cannot mutate an already-running process.
 
-export AQUEOUS_NESTED=0
+export AQUEOUS_NESTED="${AQUEOUS_NESTED:-0}"
+
+# Keep uwsm's pre-compositor environment consistent with the direct launcher.
+# The sourced helper only changes real sessions (or an explicit opt-in) and
+# treats D-Bus activation failure as non-fatal.
+a11y_env=${AQUEOUS_A11Y_ENV:-/usr/lib/aqueous/aqueous-a11y-env.sh}
+if [ -r "$a11y_env" ]; then
+    . "$a11y_env"
+    aq_a11y_environment
+fi

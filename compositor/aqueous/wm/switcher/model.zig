@@ -15,6 +15,9 @@ pub const Ring = struct {
         }
         for (eligible) |id| if (std.mem.indexOfScalar(u64, self.ids.items, id) == null) self.ids.appendAssumeCapacity(id);
     }
+    pub fn index(self: *const Ring, id: u64) ?usize {
+        return std.mem.indexOfScalar(u64, self.ids.items, id);
+    }
     pub fn next(self: Ring, focused: ?u64, reverse: bool) ?u64 {
         const n = self.ids.items.len;
         if (n == 0) return null;
@@ -50,6 +53,8 @@ test "stable ring wraps through every window and survives idle external focus an
     try std.testing.expectEqual(@as(?u64, 30), ring.next(null, true));
     try ring.reconcile(a, &.{ 5, 10, 30 });
     try std.testing.expectEqualSlices(u64, &.{ 10, 30, 5 }, ring.ids.items);
+    try std.testing.expectEqual(@as(?usize, 1), ring.index(30));
+    try std.testing.expectEqual(@as(?usize, null), ring.index(20));
     try ring.reconcile(a, &.{30});
     try std.testing.expectEqual(@as(?u64, 30), ring.next(30, false));
     try ring.reconcile(a, &.{});

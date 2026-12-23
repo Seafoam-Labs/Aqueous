@@ -54,6 +54,36 @@ pub fn execute(cmd: Types.Command) Types.Status {
     if (server.lock_manager.state != .unlocked) return .locked;
     if (server.aqueous.mode != .internal) return .unsupported;
     switch (action) {
+        .overview_select => {
+            if (seat_name.len != 0 or value.len != 0) return .invalid;
+            const window = findWindow(target) orelse return .not_found;
+            if (!window.wm_scheduled.accepts_focus or !window.policy_state.focus_allowed) return .unsupported;
+            if (window.workspace) |ws| if (!ws.output.policyExposed()) return .unavailable;
+            if (!server.aqueous.selectOverviewWindow(@bitCast(window.ref))) return .unavailable;
+        },
+        .overview_activate => {
+            const seat = findSeat(seat_name) orelse return if (seat_name.len == 0) .ambiguous_seat else .not_found;
+            const window = findWindow(target) orelse return .not_found;
+            if (!window.wm_scheduled.accepts_focus or !window.policy_state.focus_allowed) return .unsupported;
+            if (window.workspace) |ws| if (!ws.output.policyExposed()) return .unavailable;
+            if (!server.aqueous.activateOverviewWindow(@bitCast(window.ref), std.mem.span(seat.wlr_seat.name))) return .unavailable;
+            server.wm.dirtyWindowing();
+        },
+        .overview_cancel => {
+            if (target.len != 0 or seat_name.len != 0 or value.len != 0) return .invalid;
+            server.aqueous.cancelOverview();
+            server.window_switcher.dismiss();
+        },
+        .switcher_select => {
+            const seat = findSeat(seat_name) orelse return if (seat_name.len == 0) .ambiguous_seat else .not_found;
+            const window = findWindow(target) orelse return .not_found;
+            if (!window.wm_scheduled.accepts_focus or !window.policy_state.focus_allowed) return .unsupported;
+            if (window.workspace) |ws| if (!ws.output.policyExposed()) return .unavailable;
+            server.window_switcher.select(@bitCast(window.ref), seat) catch |err| return switch (err) {
+                error.NotFound => .not_found,
+                else => .unavailable,
+            };
+        },
         .switcher_next, .switcher_previous, .switcher_dismiss => {
             const seat = findSeat(seat_name) orelse return if (seat_name.len == 0) .ambiguous_seat else .not_found;
             const output = findOutput(value, cmd.output_by_id) orelse return .not_found;

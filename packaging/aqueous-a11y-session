@@ -1,0 +1,134 @@
+#!/bin/sh
+# Own only the Orca process started by this session service.
+set -u
+
+a11y_env=${AQUEOUS_A11Y_ENV:-/usr/lib/aqueous/aqueous-a11y-env.sh}
+[ -r "$a11y_env" ] || exit 0
+. "$a11y_env"
+# The running session owner follows the compositor's runtime policy file.
+AQUEOUS_A11Y_RUNTIME_POLICY=1
+
+# Nested/test sessions remain inert unless AQUEOUS_A11Y_SESSION=1 explicitly
+# opts in. In a real session the helper stays alive while the policy is
+# disabled so a runtime policy change can start or stop the process it owns.
+if ! aq_a11y_session_requested; then
+    exit 0
+fi
+
+child=
+watcher=
+sleeper=
+backoff=1
+failures=0
+
+poll_sleep() {
+    # Always invoked in the background. exec makes the recorded PID the actual
+    # sleep process so stopping the owner cannot leave an orphan behind. Keep
+    # policy polling out of the helper's own backoff/logging path.
+    if [ -x /bin/sleep ]; then
+        exec /bin/sleep 1
+    else
+        exec sleep 1
+    fi
+}
+
+stop() {
+    status=$?
+    trap - EXIT HUP INT TERM
+    if [ -n "$watcher" ]; then
+        kill "$watcher" 2>/dev/null || true
+        wait "$watcher" 2>/dev/null || true
+    fi
+    if [ -n "$sleeper" ]; then
+        kill "$sleeper" 2>/dev/null || true
+        wait "$sleeper" 2>/dev/null || true
+    fi
+    if [ -n "$child" ]; then
+        kill "$child" 2>/dev/null || true
+        wait "$child" 2>/dev/null || true
+    fi
+    exit "$status"
+}
+trap stop EXIT
+trap 'exit 0' HUP INT TERM
+
+watch_policy() {
+    watched_child=$1
+    watch_sleeper=
+    trap 'if [ -n "$watch_sleeper" ]; then kill "$watch_sleeper" 2>/dev/null || true; wait "$watch_sleeper" 2>/dev/null || true; fi; exit 0' HUP INT TERM
+    while kill -0 "$watched_child" 2>/dev/null; do
+        if ! aq_a11y_screen_reader_enabled; then
+            kill -TERM "$watched_child" 2>/dev/null || true
+            break
+        fi
+        poll_sleep &
+        watch_sleeper=$!
+        wait "$watch_sleeper" 2>/dev/null || true
+        watch_sleeper=
+    done
+}
+
+while :; do
+    if ! aq_a11y_screen_reader_enabled; then
+        poll_sleep &
+        sleeper=$!
+        wait "$sleeper" 2>/dev/null || true
+        sleeper=
+        failures=0
+        backoff=1
+        continue
+    fi
+    if ! command -v orca >/dev/null 2>&1; then
+        exit 0
+    fi
+
+    # --replace hands off an existing greeter/session Orca instead of creating
+    # a second reader. The PID is kept here; no pkill/killall is used.
+    orca --replace &
+    child=$!
+    watch_policy "$child" &
+    watcher=$!
+    started=$(date +%s)
+    wait "$child"
+    status=$?
+    child=
+    if [ -n "$watcher" ]; then
+        kill "$watcher" 2>/dev/null || true
+        wait "$watcher" 2>/dev/null || true
+        watcher=
+    fi
+
+    # A policy disable/change terminates the owned child; return to the idle
+    # policy loop instead of treating it as a crash or an explicit exit.
+    if ! aq_a11y_screen_reader_enabled; then
+        failures=0
+        backoff=1
+        continue
+    fi
+
+    # A clean exit is an explicit request to stop Orca. A crash gets bounded
+    # exponential backoff; six restart delays (then a seventh failure) stop
+    # the owner rather than spinning forever. A stable 60-second run resets it.
+    if [ "$status" -eq 0 ]; then
+        exit 0
+    fi
+    finished=$(date +%s)
+    if [ $((finished - started)) -ge 60 ]; then
+        failures=0
+        backoff=1
+    fi
+    failures=$((failures + 1))
+    if [ "$failures" -gt 6 ]; then
+        printf '%s\n' 'aqueous-a11y: Orca failed repeatedly; giving up' >&2
+        exit 1
+    fi
+
+    sleep "$backoff" &
+    sleeper=$!
+    wait "$sleeper"
+    sleeper=
+    if [ "$backoff" -lt 30 ]; then
+        backoff=$((backoff * 2))
+        [ "$backoff" -le 30 ] || backoff=30
+    fi
+done

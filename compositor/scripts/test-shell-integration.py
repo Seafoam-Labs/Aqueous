@@ -128,6 +128,8 @@ with tempfile.TemporaryDirectory(prefix='aqueous-shell-') as tmp:
         if POLICY != 'internal':
             assert not caps['commands'] and not caps['keyboard'] and not caps['overview']
             assert ctl('session', 'exit', ok=False)['status'] == 'unsupported'
+            if ipc:
+                assert ipc.command('overview.cancel', {}, ok=False)['error']['code'] == 'unsupported'
             observed = ctl('shell', 'snapshot')
             assert observed['type'] == 'snapshot' and observed['session'] == caps['session']
             print(f'PASS: {POLICY} capability discovery and immediate mutation rejection')
@@ -333,6 +335,9 @@ with tempfile.TemporaryDirectory(prefix='aqueous-shell-') as tmp:
         wait_for(lambda: records('session')[0]['locked'])
         assert ctl('session', 'exit', ok=False)['status'] == 'locked'
         assert ctl('window', 'close', '--id', win['id'], ok=False)['status'] == 'locked'
+        if ipc:
+            assert ipc.command('overview.cancel', {}, ok=False)['error']['code'] == 'locked'
+            assert ipc.command('switcher.select', {'id': win['id']}, ok=False)['error']['code'] == 'locked'
         send(locker, 'unlock')
         assert locker.wait(timeout=3) == 0
         wait_for(lambda: not records('session')[0]['locked'])
@@ -346,15 +351,47 @@ with tempfile.TemporaryDirectory(prefix='aqueous-shell-') as tmp:
         assert next(w for w in records('workspace') if w['id'] == inactive['id'])['active']
 
         target = next(o for o in outputs if o['id'] != win['output'])
+        semantic_window, _ = probe('window')
+        semantic_win = wait_for(lambda: next((w for w in records('window') if w['id'] != win['id']), None))
+        ctl('window', 'move', '--id', semantic_win['id'], '--output', target['name'])
+        wait_for(lambda: next((w for w in records('window') if w['id'] == semantic_win['id'] and w['output'] == target['id']), None))
         ctl('window', 'move', '--id', win['id'], '--output', target['name'])
         assert wait_for(lambda: next((r for r in records('window') if r['id'] == win['id'] and r['output'] == target['id']), None))
         ctl('window', 'activate', '--id', win['id'], '--seat', seat)
         ctl('overview', 'show', '--output', target['name'])
         assert records('session')[0]['overview_output'] == target['id']
+        semantic = records('session')[0]
+        assert semantic['overview_kind'] == 'overview'
+        assert semantic['overview_cards']
+        assert semantic['overview_index'] is not None
+        assert semantic['overview_cards'][semantic['overview_index']] == semantic['overview_window']
+        overview_serial = semantic['overview_serial']
+        if ipc:
+            other_card = next(id for id in semantic['overview_cards'] if id != semantic['overview_window'])
+            response = ipc.command('overview.select', {'id': other_card})
+            assert response['result']['status'] == 'applied'
+            wait_for(lambda: records('session')[0]['overview_window'] == other_card and records('session')[0]['overview_serial'] > overview_serial)
+            selected_state = records('session')[0]
+            assert selected_state['overview_cards'][selected_state['overview_index']] == other_card
+            response = ipc.command('overview.activate', {'id': win['id'], 'seat': seat})
+            assert response['result']['status'] == 'applied'
+            wait_for(lambda: records('session')[0]['overview_kind'] is None)
+            assert wait_for(lambda: next((r for r in records('window') if r['id'] == win['id'] and r['focused']), None))
+            ctl('overview', 'show', '--output', target['name'])
+            response = ipc.command('overview.cancel', {})
+            assert response['result']['status'] == 'applied'
+            wait_for(lambda: records('session')[0]['overview_kind'] is None)
         ctl('overview', 'show', '--output', target['name'])
         ctl('overview', 'hide')
-        assert records('session')[0]['overview_output'] is None
+        semantic = records('session')[0]
+        assert semantic['overview_output'] is None
+        assert semantic['overview_kind'] is None
+        assert semantic['overview_cards'] == [] and semantic['overview_index'] is None
+        assert semantic['overview_serial'] >= overview_serial
         ctl('overview', 'hide')
+        ctl('window', 'close', '--id', semantic_win['id'])
+        assert semantic_window.wait(timeout=3) == 0
+        wait_for(lambda: len(records('window')) == 1)
 
         # A notification daemon hands a user-input token to another client.
         # Activate through XDG here: CLI/dock activation bypasses that handler.

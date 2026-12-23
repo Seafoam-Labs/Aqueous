@@ -1,0 +1,31 @@
+<!DOCTYPE node PUBLIC
+'-//freedesktop//DTD D-BUS Object Introspection 1.0//EN'
+'http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd'>
+<node>
+  <!-- Verified against GNOME/mutter data/dbus-interfaces/org.freedesktop.a11y.xml. -->
+  <interface name="org.freedesktop.a11y.KeyboardMonitor">
+    <method name="GrabKeyboard" />
+    <method name="UngrabKeyboard" />
+    <method name="WatchKeyboard" />
+    <method name="UnwatchKeyboard" />
+    <method name="SetKeyGrabs">
+      <arg type="au" name="modifiers" direction="in" />
+      <arg type="a(uu)" name="keystrokes" direction="in" />
+    </method>
+    <signal name="KeyEvent">
+      <arg type="b" name="released" direction="in" />
+      <arg type="u" name="state" direction="in" />
+      <arg type="u" name="keysym" direction="in" />
+      <arg type="u" name="unichar" direction="in" />
+      <arg type="q" name="keycode" direction="in" />
+    </signal>
+  </interface>
+  <interface name="org.freedesktop.a11y.PointerLocator">
+    <method name="QueryPointer">
+      <arg type="a{sv}" name="app_data" direction="out" />
+      <arg type="d" name="rel_x" direction="out" />
+      <arg type="d" name="rel_y" direction="out" />
+    </method>
+    <signal name="PointerPositionChanged" />
+  </interface>
+</node>

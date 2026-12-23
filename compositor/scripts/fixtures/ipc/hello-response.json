@@ -17,6 +17,7 @@
       "commands": true,
       "keyboard": true,
       "overview": true,
+      "semantic_state_v1":true,"accessibility":true
       "shortcut_inhibition": true,
       "icon_metadata": true,
       "icon_fetch": true

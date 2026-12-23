@@ -32,6 +32,8 @@ const KeyConsumer = union(enum) {
     /// the key to be eaten.
     ensure_eaten,
     im_grab,
+    /// Accessibility monitor/grabber consumed both the press and release.
+    a11y_grab,
     /// Seat's focused client
     focus,
 };
@@ -273,7 +275,20 @@ fn handleKey(listener: *wl.Listener(*wlr.Keyboard.event.Key), event: *wlr.Keyboa
         return;
     };
 
-    {
+    const prior_consumer: ?KeyConsumer = if (event.state == .released)
+        if (group.pressed.get(event.keycode)) |press| press.consumer else null
+    else
+        null;
+    const a11y_decision = server.a11y.processKey(group, event);
+    // A release always follows the decision made for its press. In particular,
+    // ungrab/disconnect must not turn a swallowed press into a bare release.
+    const a11y_consumed = if (event.state == .released and prior_consumer != null)
+        prior_consumer.? == .a11y_grab
+    else
+        a11y_decision.consumes();
+    if (a11y_consumed) event.update_state = false;
+
+    if (!a11y_consumed) {
         var it = group.seat.keyboard_groups.iterator(.forward);
         while (it.next()) |g| {
             for (g.pressed.values()) |press| {
@@ -292,8 +307,9 @@ fn handleKey(listener: *wl.Listener(*wlr.Keyboard.event.Key), event: *wlr.Keyboa
             // Decision is made on press; release only follows it
             const kv = group.pressed.fetchSwapRemove(event.keycode) orelse break :blk .focus;
             assert(kv.value.count == 0);
-            break :blk kv.value.consumer;
+            break :blk if (a11y_consumed) .a11y_grab else kv.value.consumer;
         }
+        if (a11y_consumed) break :blk .a11y_grab;
         // Translate libinput keycode -> xkbcommon
         const xkb_keycode = event.keycode + 8;
         const modifiers = group.state.getModifiers();
@@ -376,6 +392,7 @@ fn handleKey(listener: *wl.Listener(*wlr.Keyboard.event.Key), event: *wlr.Keyboa
                 server.wm.dirtyWindowing();
             }
         },
+        .a11y_grab => {},
         .im_grab => if (group.getInputMethodGrab()) |keyboard_grab| {
             keyboard_grab.setKeyboard(&group.state);
             keyboard_grab.sendKey(event.time_msec, event.keycode, event.state);

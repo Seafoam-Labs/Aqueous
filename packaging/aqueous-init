@@ -15,6 +15,23 @@ set -u
 # System-owned defaults copied into otherwise unconfigured user profiles.
 AQUEOUS_SHARE_DIR="${AQUEOUS_SHARE_DIR:-/usr/share/aqueous}"
 
+a11y_env=${AQUEOUS_A11Y_ENV:-/usr/lib/aqueous/aqueous-a11y-env.sh}
+a11y_env_ready=0
+if [ -r "$a11y_env" ]; then
+    . "$a11y_env"
+    a11y_env_ready=1
+    aq_a11y_set_session_marker
+fi
+
+start_a11y_service() {
+    [ "$a11y_env_ready" = 1 ] || return 0
+    aq_a11y_session_requested || return 0
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user start aqueous-a11y.service 2>/dev/null || true
+    fi
+    return 0
+}
+
 # Select the desktop before graphical-session.target starts shell units. The
 # runtime snapshot keeps current-session shortcuts stable after a new selection.
 session_runtime=${AQUEOUS_SESSION_RUNTIME:-/usr/lib/aqueous/session-runtime.sh}
@@ -43,8 +60,31 @@ if [ ! -e "$GHOSTTY_USER_CFG_DIR/config.ghostty" ] && [ -r "$GHOSTTY_DEFAULTS" ]
 fi
 
 # Nested sessions inherit their endpoint directly and must not replace the
-# real desktop's service environment.
-[ "${AQUEOUS_NESTED:-0}" = 1 ] && exit 0
+# real desktop's service environment. An explicit accessibility opt-in is the
+# only exception; it does not enable the ordinary graphical-session units.
+if [ "${AQUEOUS_NESTED:-0}" = 1 ]; then
+    if [ "${AQUEOUS_A11Y_SESSION:-0}" = 1 ] && [ "$a11y_env_ready" = 1 ]; then
+        aq_a11y_environment
+        a11y_vars="AT_SPI_BUS_ADDRESS GTK_A11Y AQUEOUS_SCREEN_READER AQUEOUS_A11Y_ENABLED AQUEOUS_A11Y_BUS_ADDRESS AQUEOUS_A11Y_SESSION AQUEOUS_A11Y_PRODUCTION AQUEOUS_NESTED AQUEOUS_TEST_SESSION AQUEOUS_TEST"
+        if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+            # shellcheck disable=SC2086
+            dbus-update-activation-environment --systemd $a11y_vars 2>/dev/null || true
+        elif command -v systemctl >/dev/null 2>&1; then
+            # shellcheck disable=SC2086
+            systemctl --user import-environment $a11y_vars 2>/dev/null || true
+        fi
+        start_a11y_service
+    fi
+    exit 0
+fi
+
+# Isolate test sessions from accessibility as well. The variable list is kept
+# empty unless this is a real session or an explicit isolated-session opt-in.
+a11y_vars=
+if [ "$a11y_env_ready" = 1 ] && aq_a11y_session_requested; then
+    aq_a11y_environment
+    a11y_vars="AT_SPI_BUS_ADDRESS GTK_A11Y AQUEOUS_SCREEN_READER AQUEOUS_A11Y_ENABLED AQUEOUS_A11Y_BUS_ADDRESS AQUEOUS_A11Y_SESSION AQUEOUS_A11Y_PRODUCTION AQUEOUS_NESTED AQUEOUS_TEST_SESSION AQUEOUS_TEST"
+fi
 
 # The session runtime has frozen the active shell for this login. Export the matching
 # portal identity before UWSM finalization or any user-service activation.
@@ -93,6 +133,7 @@ if command -v uwsm >/dev/null 2>&1 && [ -n "${UWSM_FINALIZE_SOCK:-}${WAYLAND_DIS
         AQUEOUS_SOCKET \
         $display_var \
         XDG_CURRENT_DESKTOP \
+        $a11y_vars \
         XDG_SESSION_TYPE \
         XDG_RUNTIME_DIR \
         XCURSOR_THEME \
@@ -116,6 +157,7 @@ else
             AQUEOUS_SOCKET \
             $display_var \
             XDG_CURRENT_DESKTOP \
+            $a11y_vars \
             XDG_SESSION_TYPE=wayland \
             XDG_RUNTIME_DIR \
             XCURSOR_THEME \
@@ -137,7 +179,7 @@ else
         # shellcheck disable=SC2086
         systemctl --user import-environment \
             WAYLAND_DISPLAY AQUEOUS_SOCKET XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR \
-            $display_var $optional_vars \
+            $display_var $optional_vars $a11y_vars \
             MESA_VK_DEVICE_SELECT MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE \
             DRI_PRIME __GLX_VENDOR_LIBRARY_NAME __NV_PRIME_RENDER_OFFLOAD __VK_LAYER_NV_optimus || exit 1
     fi
@@ -145,6 +187,8 @@ else
     systemctl --user start aqueous-session.target 2>/dev/null || true
     systemctl --user start xdg-desktop-autostart.target 2>/dev/null || true
 fi
+
+start_a11y_service
 
 # Kick the portal in case it already failed earlier in the boot.
 # reset-failed clears the start-limit so the restart actually runs.

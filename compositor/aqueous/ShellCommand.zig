@@ -27,6 +27,11 @@ pub const Action = enum(u32) {
     pinboard_toggle,
     pinboard_pin,
     pinboard_unpin,
+    // Appended to preserve the numeric values of all existing Wayland actions.
+    overview_select,
+    overview_activate,
+    overview_cancel,
+    switcher_select,
 };
 
 pub const Status = enum(u32) {
