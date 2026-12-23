@@ -51,7 +51,7 @@ packaging/uwsm/env-aqueous|$sysconfdir/xdg/uwsm/env-aqueous
 packaging/menus/aqueous-applications.menu|$sysconfdir/xdg/menus/aqueous-applications.menu
 packaging/aqueous-portals.conf|$prefix/share/xdg-desktop-portal/aqueous-portals.conf
 packaging/aqueous-session.target|$prefix/lib/systemd/user/aqueous-session.target
-packaging/aqueous.tmpfiles|$prefix/lib/tmpfiles.d/aqueous.conf
+packaging/aqueous.tmpfiles|$prefix/lib/user-tmpfiles.d/aqueous.conf
 packaging/ghostty/config.ghostty|$prefix/share/aqueous/ghostty/config.ghostty
 packaging/greetd/config.toml.example|$prefix/share/doc/aqueous-session/greetd-config.toml.example
 EOF
