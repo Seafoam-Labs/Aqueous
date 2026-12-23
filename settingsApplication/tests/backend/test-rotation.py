@@ -104,7 +104,7 @@ print('[]')
         assert 'max' not in field, field
 
     snapshot = call('snapshot')
-    assert snapshot['protocol'] == 1 and snapshot['helper_version'] == '1.5.4'
+    assert snapshot['protocol'] == 1 and snapshot['helper_version'] == '1.6.0'
     projected = fields(snapshot)
     assert projected[MOUSE]['value'] == 50 and projected[MOUSE]['raw'] == '50'
     assert projected[MOUSE]['configured'] is True and projected[MOUSE]['inherited'] is False
