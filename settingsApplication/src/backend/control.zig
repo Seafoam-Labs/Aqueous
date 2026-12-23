@@ -5,6 +5,7 @@ pub const ReloadStatus = enum { not_requested, applied, failed };
 pub const Control = struct {
     phase: std.atomic.Value(Phase) = .init(.preparing),
     deadline_ms: i64,
+    writer_lock: ?@import("writer_lock.zig").Lock = null,
     operation_id: ?[]const u8 = null,
     preview_token: ?[]const u8 = null,
     display: enum { not_requested, kept, failed } = .not_requested,
@@ -22,6 +23,10 @@ pub const Control = struct {
     candidate_digest: ?[64]u8 = null,
     pub fn init() Control {
         return .{ .deadline_ms = aq_now_ms() + 30000 };
+    }
+    pub fn unlock(self: *Control) void {
+        if (self.writer_lock) |lock| lock.release();
+        self.writer_lock = null;
     }
     pub fn cancel(self: *Control) bool {
         return self.phase.cmpxchgStrong(.preparing, .cancelled, .acq_rel, .acquire) == null;

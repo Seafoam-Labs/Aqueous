@@ -315,6 +315,12 @@ with tempfile.TemporaryDirectory(prefix='aq-preview-') as tmp:
         result=helper_call('apply',request,('--result','v1','--operation-id',id))
         assert result['save']=='saved' and result['display']=='kept' and result['reload']=='applied',result
         ack=result['reload_acknowledgement'];assert ack['session']==query.session and ack['generation']==result['after_generation'] and ack['candidate_digest']==result['candidate_digest']
+        # Pearl populates its controls from this snapshot after Apply.
+        snapshot=result['snapshot']
+        observed=snapshot['display_observation']
+        assert observed['config_generation']==ack['generation']
+        assert snapshot['display_model']['live']==observed
+        assert observed['outputs'][0]['configured']['x']['value']==400
         assert status(token)['state']=='kept'
         assert (cfg/'outputs.toml').read_text()==params['outputs_source']
         assert 'pearl-test-*' in (cfg/'rules.toml').read_text()
