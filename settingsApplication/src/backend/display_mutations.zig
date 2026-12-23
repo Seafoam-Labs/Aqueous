@@ -356,7 +356,7 @@ fn boolean(key: []const u8) bool {
     return false;
 }
 fn numeric(key: []const u8) bool {
-    for ([_][]const u8{ "scale", "sdr_white_level", "auto_hdr_boost", "rollback_seconds" }) |s| if (std.mem.eql(u8, key, s)) return true;
+    for ([_][]const u8{ "scale", "sdr_white_level", "auto_hdr_boost", "vrr_cursor_hz", "rollback_seconds" }) |s| if (std.mem.eql(u8, key, s)) return true;
     return false;
 }
 fn encode(a: A, k: Kind, key: []const u8, value: Json) ![]const u8 {

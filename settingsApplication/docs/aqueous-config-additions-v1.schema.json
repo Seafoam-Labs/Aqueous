@@ -1979,6 +1979,12 @@
                       },
                       "fullscreen_only_adaptive_sync": {
                         "type": "boolean"
+                      },
+                      "tearing": {
+                        "$ref": "#/$defs/display_fields/properties/tearing"
+                      },
+                      "vrr_cursor_hz": {
+                        "$ref": "#/$defs/display_fields/properties/vrr_cursor_hz"
                       }
                     },
                     "required": [],
@@ -2152,7 +2158,9 @@
                         "sdr_white_level",
                         "auto_hdr_boost",
                         "rollback_seconds",
-                        "fullscreen_only_adaptive_sync"
+                        "fullscreen_only_adaptive_sync",
+                        "tearing",
+                        "vrr_cursor_hz"
                       ]
                     },
                     "uniqueItems": true
