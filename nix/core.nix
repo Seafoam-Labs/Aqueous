@@ -173,6 +173,7 @@ let
       "${src}/compositor/patches/wlroots/0070-vrr-repaint-driver.patch"
       "${src}/compositor/patches/wlroots/0073-libinput-switch-default-case.patch"
       "${src}/compositor/patches/wlroots/0074-dmabuf-v6-feedback.patch"
+      "${src}/compositor/patches/wlroots/0076-ext-capture-cursor-no-buffer.patch"
     ];
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending
