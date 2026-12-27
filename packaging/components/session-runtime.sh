@@ -99,15 +99,15 @@ action() {
     shell=$(active_selection)
     case $1 in
         screenshot)
-            if command -v snapper >/dev/null 2>&1; then
-                snapper -f -b -c
+            if command -v snapper-shot >/dev/null 2>&1; then
+                snapper-shot -f -b -c
             else
                 grabit --fullscreen --copy
             fi
             return;;
         screenshot-region)
-            if command -v snapper >/dev/null 2>&1; then
-                snapper -r -b -c
+            if command -v snapper-shot >/dev/null 2>&1; then
+                snapper-shot -r -b -c
             else
                 grabit --copy
             fi
