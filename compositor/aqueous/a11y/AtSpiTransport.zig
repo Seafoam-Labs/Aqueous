@@ -86,6 +86,7 @@ const properties_interface = "org.freedesktop.DBus.Properties";
 const name_owner_rule = "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'";
 
 const role_dialog: u32 = 16;
+const role_filler: u32 = 20;
 const role_frame: u32 = 23;
 const role_internal_frame: u32 = 28;
 const role_window: u32 = 69;
@@ -205,8 +206,11 @@ fn copyInto(destination: []u8, source: []const u8) bool {
     return true;
 }
 
-fn roleIsToplevel(role: u32) bool {
-    return role == role_frame or role == role_window or role == role_dialog or role == role_internal_frame;
+fn roleIsToplevel(role: u32, depth: usize) bool {
+    // Qt exposes a top-level QWidget as a depth-one filler whose accessible
+    // name is the window title. Nested fillers are ordinary layout containers.
+    return role == role_frame or role == role_window or role == role_dialog or
+        role == role_internal_frame or (role == role_filler and depth == 1);
 }
 
 fn roleFromName(name: []const u8) u32 {
@@ -214,6 +218,7 @@ fn roleFromName(name: []const u8) u32 {
     if (std.mem.eql(u8, name, "frame")) return role_frame;
     if (std.mem.eql(u8, name, "window")) return role_window;
     if (std.mem.eql(u8, name, "dialog")) return role_dialog;
+    if (std.mem.eql(u8, name, "filler")) return role_filler;
     if (std.mem.eql(u8, name, "internal-frame") or
         std.mem.eql(u8, name, "internal_frame") or
         std.mem.eql(u8, name, "internal frame")) return role_internal_frame;
@@ -714,7 +719,7 @@ fn onCallReply(self: *State, message: ?*sdbus.sd_bus_message) c_int {
             node.stage = .role_name;
         } else {
             node.candidate.role = role;
-            node.toplevel = roleIsToplevel(role);
+            node.toplevel = roleIsToplevel(role, node.depth);
             afterRole(app, node);
         }
         return 0;
@@ -728,7 +733,7 @@ fn onCallReply(self: *State, message: ?*sdbus.sd_bus_message) c_int {
                 const role = roleFromName(value.?[0..length]);
                 if (role != 0) {
                     node.candidate.role = role;
-                    node.toplevel = roleIsToplevel(role);
+                    node.toplevel = roleIsToplevel(role, node.depth);
                     node.role_unknown = false;
                     afterRole(app, node);
                     return 0;

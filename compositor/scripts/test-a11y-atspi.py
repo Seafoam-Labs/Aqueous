@@ -366,6 +366,27 @@ def main():
             check_snapshot()
             print('PASS: D-Bus error bodies are not parsed as roles or other values')
 
+            # Qt exposes a top-level QWidget as a depth-one filler; it is the
+            # only non-frame/window/dialog role accepted as a toplevel.
+            top.role = 20
+            snapshots.clear()
+            library.aq_a11y_atspi_refresh(handle)
+            wait_for_snapshot()
+            filler_snapshot = snapshots[-1]
+            assert filler_snapshot['complete'], filler_snapshot
+            assert len(filler_snapshot['apps']) == 1, filler_snapshot
+            filler_candidates = filler_snapshot['apps'][0]['candidates']
+            assert len(filler_candidates) == 1, filler_candidates
+            assert filler_candidates[0]['path'] == TOP_PATH, filler_candidates
+            assert filler_candidates[0]['name'] == 'Editor', filler_candidates
+            assert filler_candidates[0]['role'] == 20, filler_candidates
+            top.role = 23
+            snapshots.clear()
+            library.aq_a11y_atspi_refresh(handle)
+            wait_for_snapshot()
+            check_snapshot()
+            print('PASS: depth-one filler role is accepted as a Qt-style toplevel')
+
             foreign_bus = dbus.bus.BusConnection(atspi_address)
             connections.append(foreign_bus)
             foreign_bus.request_name(FOREIGN_APP_NAME)

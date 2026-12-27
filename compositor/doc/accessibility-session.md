@@ -70,3 +70,60 @@ the sequence. While the policy is enabled the owner polls the runtime policy
 (and, for `auto`, its sampled state or GSettings fallback) and stops only its
 own Orca process when support is disabled. While disabled it stays idle so
 re-enabling the policy starts Orca without restarting the service.
+
+The owner publishes its bounded process state at
+`$XDG_RUNTIME_DIR/<instance>/a11y-screen-reader-owner` using mode `0600`,
+atomic replacement and symlink rejection (an existing symlink is removed, never
+followed). Valid states are `disabled`, `starting`, `running`, `backoff`,
+`gave_up`, `unavailable` and `stopped`. The compositor watches the runtime
+instance directory with inotify, reads the file only on relevant filesystem
+events (atomic rename, in-place write or deletion), and dirties the shell state
+only when the state changes, exposing it as `a11y_screen_reader_owner` in the
+shell session state. The watch is gated on accessibility being allowed and
+enabled, so users without accessibility enabled incur no inotify descriptor or
+periodic wakeups and see `unavailable`; enabling the policy starts the watch
+immediately. The file contains only the state token; it contains no PID, key
+data or other unbounded metadata. A missing, unreadable or unknown value is
+reported as `unavailable`.
+
+## Acceptance
+
+Automated acceptance on a private headless stack:
+
+```sh
+bash packaging/tests/test-a11y-session.sh
+zig build test-a11y
+zig build test-a11y-atspi
+zig build -Dinput-activity-testing=true -Doptimize=safe
+zig build test-a11y-integration -Dinput-activity-testing=true -Doptimize=safe
+zig build test-a11y-gtk -Dinput-activity-testing=true -Doptimize=safe
+zig build test-a11y-orca -Dinput-activity-testing=true -Doptimize=safe
+```
+
+`test-a11y-orca` is optional. It skips cleanly when Orca, speech-dispatcher,
+GTK4 development files or AT-SPI helper tools are unavailable. Speech capture
+uses Orca's line-buffered `--debug-file` transcript and the private
+speech-dispatcher daemon; the transcript must show `SPEECH MANAGER: Server
+initialized` and `SPEECH OUTPUT`/`SPEECH DISPATCHER: Speaking` entries for the
+real GTK accessible names, while the compositor log must show Orca's
+`WatchKeyboard` authorization and no accessibility-bus connection failure.
+The script also drives GTK focus traversal and typing, modifier grabs, pointer
+review and one-shot motion signals, overview/switcher semantic state and direct
+actions, and a real lock/unlock cycle with Caps Lock/Num Lock verification.
+It never attaches to the host session, accessibility bus, display or physical
+input devices.
+
+Manual environment-dependent checklist (record date, Aqueous/Orca versions and
+result; no private greeter fixture is included):
+
+- [ ] Real greeter -> login handoff starts a single Orca via `--replace` without
+      a duplicate reader or a stale owner state.
+- [ ] Lock/unlock and logout keep monitoring/grabs available to the session
+      reader and leave Caps Lock/Num Lock and modifier state correct.
+- [ ] A physical keyboard, pointer and on-screen/virtual keyboard are all
+      observed through the single default-seat accessibility stream.
+- [ ] Real speech synthesis announces GTK/AT-SPI focus and actions (the
+      automated test relies on Orca debug output and a private
+      speech-dispatcher, not audible synthesis).
+- [ ] Session policy disable/enable stops and restarts only the owned Orca
+      process and visible keyboard monitoring, without compositor restart.

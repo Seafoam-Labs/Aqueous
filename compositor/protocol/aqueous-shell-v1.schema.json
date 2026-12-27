@@ -745,6 +745,9 @@
         },
         "a11y_screen_reader": {
           "enum": ["auto", "enabled", "disabled"]
+        },
+        "a11y_screen_reader_owner": {
+          "enum": ["disabled", "starting", "running", "backoff", "gave_up", "unavailable", "stopped"]
         }
       }
     },

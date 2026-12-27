@@ -18,6 +18,14 @@ const log = std.log.scoped(.a11y);
 
 pub const Policy = types.ScreenReaderPolicy;
 pub const max_senders = KeyboardMonitor.max_clients;
+const owner_status_filename = "a11y-screen-reader-owner";
+const owner_runtime_mask: u32 = linux.IN.CREATE | linux.IN.MOVED_TO | linux.IN.MOVED_FROM |
+    linux.IN.DELETE | linux.IN.DELETE_SELF | linux.IN.MOVE_SELF | linux.IN.ONLYDIR | linux.IN.DONT_FOLLOW;
+// Observe completed writes only: IN_MODIFY would race in-place truncating
+// writers and could briefly publish an empty/unavailable state.
+const owner_instance_mask: u32 = linux.IN.MOVED_TO | linux.IN.CLOSE_WRITE |
+    linux.IN.DELETE | linux.IN.MOVED_FROM | linux.IN.DELETE_SELF | linux.IN.MOVE_SELF |
+    linux.IN.ONLYDIR | linux.IN.DONT_FOLLOW;
 
 const Sender = struct {
     id: KeyboardMonitor.ClientId,
@@ -33,6 +41,7 @@ pub const StatusSnapshot = struct {
     watcher_count: usize,
     pointer_requester_count: usize,
     screen_reader: []const u8,
+    owner_state: []const u8,
 };
 
 launch_allowed: bool = false,
@@ -48,6 +57,11 @@ resolver_timer_source: ?*wl.EventSource = null,
 resolver_fd: c_int = -1,
 recovery_timer: ?*wl.EventSource = null,
 recovery_pending: bool = false,
+owner_watch_source: ?*wl.EventSource = null,
+owner_watch_fd: c_int = -1,
+owner_runtime_wd: i32 = -1,
+owner_instance_wd: i32 = -1,
+owner_state: types.ScreenReaderOwnerState = .unavailable,
 keyboard: KeyboardMonitor = .{},
 senders: [max_senders]?Sender = @splat(null),
 pointer: PointerLocator = .{},
@@ -64,6 +78,7 @@ pub fn init(self: *Manager, policy: Policy, launch_allowed: bool) void {
     self.pointer.init();
     self.expected_session = if (std.c.getenv("XDG_SESSION_ID")) |value| std.mem.span(value) else null;
     self.monitoring_enabled = self.policy == .enabled or (self.policy == .auto and self.autoMonitoringEnabled());
+    self.syncOwnerWatch();
     self.writePolicyFile();
 }
 
@@ -98,6 +113,8 @@ fn writePolicyFile(self: *const Manager) void {
 
 pub fn deinit(self: *Manager) void {
     self.stop();
+    self.removeOwnerWatch();
+    self.owner_state = .unavailable;
     self.pointer.deinit();
     self.keyboard = .{};
 }
@@ -481,6 +498,15 @@ fn findSender(self: *Manager, id: KeyboardMonitor.ClientId) ?*Sender {
     return null;
 }
 
+fn executableForPid(pid: i32, buffer: []u8) ?[]const u8 {
+    if (pid <= 0 or buffer.len == 0) return null;
+    var path_buffer: [64]u8 = undefined;
+    const path = std.mem.printSentinel(&path_buffer, "/proc/{d}/exe", .{pid}, 0) catch return null;
+    const length = linux.readlink(path, buffer.ptr, buffer.len);
+    if (linux.errno(length) != .SUCCESS or length == 0 or length >= buffer.len) return null;
+    return buffer[0..@intCast(length)];
+}
+
 fn authorize(self: *Manager, method: *const DbusTransport.Method, keyboard: bool) DbusTransport.Result {
     if (!self.started or !self.bus_available or !self.transport.nameOwned()) return DbusTransport.unavailable;
     if (method.uid != linux.getuid()) return DbusTransport.access_denied;
@@ -491,10 +517,13 @@ fn authorize(self: *Manager, method: *const DbusTransport.Method, keyboard: bool
             if (!std.mem.eql(u8, std.mem.span(actual), expected)) return DbusTransport.access_denied;
         }
     }
-    log.debug("accessibility client pid={d} uid={d} session={s} keyboard={}", .{
+    var executable_buffer: [512]u8 = undefined;
+    const executable = executableForPid(method.pid, &executable_buffer) orelse "unknown";
+    log.debug("accessibility client pid={d} uid={d} session={s} exe={s} keyboard={}", .{
         method.pid,
         method.uid,
         if (method.session) |value| std.mem.span(value) else "unknown",
+        executable,
         keyboard,
     });
     return DbusTransport.ok;
@@ -612,6 +641,9 @@ fn emitKeyCallback(user: ?*anyopaque, id: KeyboardMonitor.ClientId, event: Keybo
 /// wlroots updates XKB state. The returned decision is also stored by the
 /// group's normal press bookkeeping for the matching release.
 pub fn processKey(self: *Manager, group: anytype, event: *const wlr.Keyboard.event.Key) types.Decision {
+    // Accessibility monitoring/grabs cover the single default seat only. Other
+    // protocol-created seats are outside the accessibility contract.
+    if (group.seat != server.input_manager.defaultSeat()) return .pass;
     if (!self.keyboard.needsProcessing()) return .pass;
     if (!self.launch_allowed and self.keyboard.pressed_count == 0) return .pass;
     if (self.policy == .disabled and self.keyboard.pressed_count == 0) return .pass;
@@ -640,6 +672,7 @@ pub fn setPolicy(self: *Manager, policy: Policy) void {
     self.writePolicyFile();
     self.monitoring_enabled = policy == .enabled or (policy == .auto and self.autoMonitoringEnabled());
     log.info("accessibility policy={s} monitoring_enabled={}", .{ @tagName(policy), self.monitoring_enabled });
+    self.syncOwnerWatch();
     if (!self.monitoring_enabled) {
         self.stop();
         return;
@@ -650,6 +683,206 @@ pub fn setPolicy(self: *Manager, policy: Policy) void {
             self.scheduleRecovery();
         } else self.start() catch |err| log.warn("unable to restart accessibility manager: {}", .{err});
     }
+}
+
+fn ownerWatchEnabled(self: *const Manager) bool {
+    return self.launch_allowed and self.monitoring_enabled;
+}
+
+fn syncOwnerWatch(self: *Manager) void {
+    if (!self.ownerWatchEnabled()) {
+        self.removeOwnerWatch();
+        if (self.owner_state != .unavailable) {
+            self.owner_state = .unavailable;
+            server.shell_manager.dirty();
+        }
+        return;
+    }
+    if (!self.ensureOwnerWatch()) {
+        if (self.owner_state != .unavailable) {
+            self.owner_state = .unavailable;
+            server.shell_manager.dirty();
+        }
+        return;
+    }
+    if (self.refreshOwnerState()) server.shell_manager.dirty();
+}
+
+fn ensureOwnerWatch(self: *Manager) bool {
+    if (self.owner_watch_source == null) {
+        const rc = linux.inotify_init1(linux.IN.NONBLOCK | linux.IN.CLOEXEC);
+        if (linux.errno(rc) != .SUCCESS) {
+            log.debug("unable to initialize accessibility owner inotify watch", .{});
+            return false;
+        }
+        const fd: c_int = @intCast(rc);
+        const source = server.wl_server.getEventLoop().addFd(*Manager, fd, .{ .readable = true }, ownerFdReady, self) catch |err| {
+            log.debug("unable to register accessibility owner inotify watch: {}", .{err});
+            _ = linux.close(fd);
+            return false;
+        };
+        self.owner_watch_fd = fd;
+        self.owner_watch_source = source;
+    }
+    self.syncOwnerWatchTargets();
+    return true;
+}
+
+fn removeOwnerWatch(self: *Manager) void {
+    if (self.owner_watch_source) |source| source.remove();
+    self.owner_watch_source = null;
+    if (self.owner_watch_fd >= 0) _ = linux.close(self.owner_watch_fd);
+    self.owner_watch_fd = -1;
+    self.owner_runtime_wd = -1;
+    self.owner_instance_wd = -1;
+}
+
+fn addOwnerWatch(fd: c_int, path: [*:0]const u8, mask: u32) i32 {
+    const rc = linux.inotify_add_watch(fd, path, mask);
+    if (linux.errno(rc) != .SUCCESS) return -1;
+    return @intCast(rc);
+}
+
+fn syncOwnerWatchTargets(self: *Manager) void {
+    if (self.owner_watch_fd < 0) return;
+    if (self.owner_instance_wd < 0) {
+        var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+        if (ownerDirectoryPath(&path_buffer)) |path| {
+            self.owner_instance_wd = addOwnerWatch(self.owner_watch_fd, path, owner_instance_mask);
+        }
+    }
+    if (self.owner_instance_wd >= 0) {
+        self.dropOwnerRuntimeWatch();
+        return;
+    }
+    if (self.owner_runtime_wd < 0) {
+        var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+        if (runtimeDirectoryPath(&path_buffer)) |path| {
+            self.owner_runtime_wd = addOwnerWatch(self.owner_watch_fd, path, owner_runtime_mask);
+        }
+    }
+}
+
+fn dropOwnerRuntimeWatch(self: *Manager) void {
+    if (self.owner_runtime_wd < 0) return;
+    if (self.owner_watch_fd >= 0) _ = linux.inotify_rm_watch(self.owner_watch_fd, self.owner_runtime_wd);
+    self.owner_runtime_wd = -1;
+}
+
+fn dropOwnerInstanceWatch(self: *Manager) void {
+    if (self.owner_instance_wd < 0) return;
+    if (self.owner_watch_fd >= 0) _ = linux.inotify_rm_watch(self.owner_watch_fd, self.owner_instance_wd);
+    self.owner_instance_wd = -1;
+}
+
+fn ownerFdReady(_: c_int, _: wl.EventMask, self: *Manager) c_int {
+    self.processOwnerEvents();
+    return 0;
+}
+
+fn processOwnerEvents(self: *Manager) void {
+    if (self.owner_watch_fd < 0) return;
+    var buffer: [4096]u8 align(@alignOf(linux.inotify_event)) = undefined;
+    var refresh = false;
+    var resync = false;
+    while (true) {
+        const rc = linux.read(self.owner_watch_fd, buffer[0..].ptr, buffer.len);
+        const err = linux.errno(rc);
+        if (err == .AGAIN) break;
+        if (err == .INTR) continue;
+        if (err != .SUCCESS) {
+            log.debug("accessibility owner inotify read failed", .{});
+            break;
+        }
+        const length: usize = @intCast(rc);
+        if (length == 0) break;
+        var offset: usize = 0;
+        while (offset + @sizeOf(linux.inotify_event) <= length) {
+            const event: *const linux.inotify_event = @ptrCast(@alignCast(buffer[offset..].ptr));
+            const event_size: usize = @sizeOf(linux.inotify_event) + @as(usize, event.len);
+            if (offset + event_size > length) break;
+            const name = event.getName();
+            if (event.mask & linux.IN.Q_OVERFLOW != 0) {
+                refresh = true;
+                resync = true;
+            } else if (event.wd == self.owner_instance_wd) {
+                if (event.mask & linux.IN.IGNORED != 0) {
+                    self.owner_instance_wd = -1;
+                    refresh = true;
+                    resync = true;
+                } else if (event.mask & (linux.IN.DELETE_SELF | linux.IN.MOVE_SELF | linux.IN.UNMOUNT) != 0) {
+                    self.dropOwnerInstanceWatch();
+                    refresh = true;
+                    resync = true;
+                } else if (name) |event_name| {
+                    if (std.mem.eql(u8, event_name, owner_status_filename)) refresh = true;
+                }
+            } else if (event.wd == self.owner_runtime_wd) {
+                if (event.mask & linux.IN.IGNORED != 0) {
+                    self.owner_runtime_wd = -1;
+                    refresh = true;
+                    resync = true;
+                } else if (event.mask & (linux.IN.DELETE_SELF | linux.IN.MOVE_SELF | linux.IN.UNMOUNT) != 0) {
+                    self.dropOwnerRuntimeWatch();
+                    refresh = true;
+                    resync = true;
+                } else if (name) |event_name| {
+                    if (std.mem.eql(u8, event_name, @import("../Instance.zig").name)) {
+                        if (event.mask & (linux.IN.CREATE | linux.IN.MOVED_TO) != 0) {
+                            refresh = true;
+                            resync = true;
+                        } else if (event.mask & (linux.IN.DELETE | linux.IN.MOVED_FROM) != 0) {
+                            self.dropOwnerInstanceWatch();
+                            refresh = true;
+                            resync = true;
+                        }
+                    }
+                }
+            }
+            offset += event_size;
+        }
+    }
+    if (resync) self.syncOwnerWatchTargets();
+    if (refresh and self.refreshOwnerState()) server.shell_manager.dirty();
+}
+
+fn refreshOwnerState(self: *Manager) bool {
+    const next = readOwnerState();
+    if (next == self.owner_state) return false;
+    self.owner_state = next;
+    return true;
+}
+
+fn runtimeDirectory() ?[]const u8 {
+    const runtime_ptr = std.c.getenv("XDG_RUNTIME_DIR") orelse return null;
+    const runtime = std.mem.span(runtime_ptr);
+    if (runtime.len == 0 or runtime[0] != '/') return null;
+    return runtime;
+}
+
+fn runtimeDirectoryPath(buffer: []u8) ?[:0]const u8 {
+    const runtime = runtimeDirectory() orelse return null;
+    return std.mem.printSentinel(buffer, "{s}", .{runtime}, 0) catch null;
+}
+
+fn ownerDirectoryPath(buffer: []u8) ?[:0]const u8 {
+    const runtime = runtimeDirectory() orelse return null;
+    return std.mem.printSentinel(buffer, "{s}/{s}", .{ runtime, @import("../Instance.zig").name }, 0) catch null;
+}
+
+fn ownerStatusPath(buffer: []u8) ?[:0]const u8 {
+    const runtime = runtimeDirectory() orelse return null;
+    return std.mem.printSentinel(buffer, "{s}/{s}/{s}", .{ runtime, @import("../Instance.zig").name, owner_status_filename }, 0) catch null;
+}
+
+fn readOwnerState() types.ScreenReaderOwnerState {
+    var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const path = ownerStatusPath(&path_buffer) orelse return .unavailable;
+    var data_buffer: [32]u8 = undefined;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const data = std.Io.Dir.cwd().readFile(io, path, &data_buffer) catch return .unavailable;
+    if (data.len == data_buffer.len) return .unavailable;
+    return types.ScreenReaderOwnerState.parse(data);
 }
 
 pub fn status(self: *const Manager) StatusSnapshot {
@@ -668,5 +901,6 @@ pub fn status(self: *const Manager) StatusSnapshot {
         .watcher_count = self.keyboard.watcherCount(),
         .pointer_requester_count = self.pointer.requesterCount(),
         .screen_reader = @tagName(self.policy),
+        .owner_state = @tagName(self.owner_state),
     };
 }

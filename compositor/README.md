@@ -1140,6 +1140,37 @@ headset scanout. Use `--renderer pixman` with a no-effects build and
 [implementation and validation record](../docs/drm-lease-v1-implementation-plan.md)
 for the complete policy, dependency fixes, tests, and remaining hardware checks.
 
+## Accessibility
+
+Aqueous implements `org.freedesktop.a11y.Manager` for AT-SPI screen readers:
+keyboard monitoring and grabs on the single default seat's shared logical
+keyboard stream, pointer hit-testing/application resolution, overview and
+switcher semantic state, and optional session-owned Orca lifecycle. See
+[accessibility.md](doc/accessibility.md),
+[accessibility-session.md](doc/accessibility-session.md) and the
+[completion plan](doc/accessibility-completion-plan.md).
+
+All accessibility tests use private headless sessions and private D-Bus, AT-SPI
+and speech buses; they never attach to the host session, display or physical
+input devices. The integration targets require a diagnostic build:
+
+```sh
+zig build test-a11y
+zig build test-a11y-atspi
+zig build -Dinput-activity-testing=true -Doptimize=safe
+zig build test-a11y-integration -Dinput-activity-testing=true -Doptimize=safe
+zig build test-a11y-gtk -Dinput-activity-testing=true -Doptimize=safe
+zig build test-a11y-orca -Dinput-activity-testing=true -Doptimize=safe
+bash packaging/tests/test-a11y-session.sh
+```
+
+`test-a11y-gtk` runs the real GTK4 AT-SPI matrix and an optional Qt6 Widgets
+probe; it skips cleanly when GTK4 development files or AT-SPI helper tools are
+unavailable. `test-a11y-orca` is optional and skips cleanly when Orca,
+speech-dispatcher or GTK4 are unavailable; it captures Orca speech through the
+line-buffered `--debug-file` transcript and a private speech-dispatcher. Never
+package a build with `input-activity-testing` enabled.
+
 ## Input activity
 
 The custom `aqueous-input-activity-v1` interface reports rate-limited keyboard/mouse

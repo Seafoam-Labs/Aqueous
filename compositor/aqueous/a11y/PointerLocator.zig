@@ -214,6 +214,16 @@ pub fn query(self: *PointerLocator, x: f64, y: f64) !QueryResult {
     const hit = server.scene.at(x, y);
     if (hit) |result| {
         if (result.data == .window) {
+            // Window-owned popups are distinct client surfaces without their
+            // own toplevel identity. Resolve them as application+PID using
+            // their own root surface instead of attributing the parent
+            // toplevel path or coordinates. Subsurfaces share the toplevel
+            // root and keep resolving through the owning window.
+            if (result.surface) |surface| {
+                if (result.data.window.rootSurface()) |root| {
+                    if (surface.getRootSurface() != root) return self.surfaceResult(surface, x, y);
+                }
+            }
             return self.windowResult(result.data.window, x, y, result.sx, result.sy);
         }
         // Drag icons are input-inert decorations, not interactive accessible

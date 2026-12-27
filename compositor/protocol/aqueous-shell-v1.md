@@ -238,9 +238,11 @@ session fields:
 
 When `accessibility` is present, the session also carries `a11y_manager`
 (`active`, `unavailable`, or `disabled`), `a11y_monitoring_enabled`,
-`a11y_grab_active`, `a11y_watcher_count`, `a11y_pointer_requester_count`, and
-`a11y_screen_reader` (`auto`, `enabled`, or `disabled`). These fields contain
-status only, never key events or key payloads.
+`a11y_grab_active`, `a11y_watcher_count`, `a11y_pointer_requester_count`,
+`a11y_screen_reader` (`auto`, `enabled`, or `disabled`), and
+`a11y_screen_reader_owner` (`disabled`, `starting`, `running`, `backoff`,
+`gave_up`, `unavailable`, or `stopped`) for the session owner's Orca process.
+These fields contain status only, never key events or key payloads.
 
 The direct semantic actions `overview.select`, `overview.activate`,
 `overview.cancel` and `switcher.select` are IPC v1 commands, not new Wayland

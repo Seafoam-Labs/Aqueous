@@ -17,6 +17,23 @@ pub const ScreenReaderPolicy = enum(u2) {
     disabled,
 };
 
+/// Bounded process state published by the session Orca owner. A missing,
+/// unreadable, or unknown value is reported as `unavailable`.
+pub const ScreenReaderOwnerState = enum {
+    disabled,
+    starting,
+    running,
+    backoff,
+    gave_up,
+    unavailable,
+    stopped,
+
+    pub fn parse(data: []const u8) ScreenReaderOwnerState {
+        const token = std.mem.trim(u8, data, " \t\r\n");
+        return std.meta.stringToEnum(ScreenReaderOwnerState, token) orelse .unavailable;
+    }
+};
+
 /// Select only an explicitly approved D-Bus address. In particular, a nested
 /// session can never implicitly select DBUS_SESSION_BUS_ADDRESS, and a
 /// non-nested session needs the production marker before doing so.
@@ -70,7 +87,8 @@ pub const Keystroke = struct {
     modifier_mask: u32,
 };
 
-/// One group-coalesced key event, captured before XKB state mutation.
+/// One key event from the default seat's shared logical keyboard stream,
+/// captured before XKB state mutation.
 ///
 /// `timestamp_ms` and `repeat_delay_ms` use the compositor's wrapping u32
 /// millisecond clock. `keycode` remains the hardware keycode, not an XKB

@@ -412,6 +412,7 @@ fn refresh(manager: *ShellManager) !void {
         .a11y_watcher_count = a11y_status.watcher_count,
         .a11y_pointer_requester_count = a11y_status.pointer_requester_count,
         .a11y_screen_reader = a11y_status.screen_reader,
+        .a11y_screen_reader_owner = a11y_status.owner_state,
     });
     var changed = next.count() != manager.state.count();
     var it = next.iterator();

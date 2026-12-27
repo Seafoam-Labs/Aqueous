@@ -7,6 +7,7 @@
 const std = @import("std");
 
 pub const role_dialog: u32 = 16;
+pub const role_filler: u32 = 20;
 pub const role_frame: u32 = 23;
 pub const role_internal_frame: u32 = 28;
 pub const role_window: u32 = 69;
@@ -48,7 +49,10 @@ pub const Match = struct {
 };
 
 pub fn isToplevelRole(role: u32) bool {
-    return role == role_frame or role == role_window or role == role_dialog or role == role_internal_frame;
+    // Qt exposes a top-level QWidget as a depth-one filler; the transport only
+    // emits that role as a candidate for depth-one nodes.
+    return role == role_frame or role == role_window or role == role_dialog or
+        role == role_internal_frame or role == role_filler;
 }
 
 fn nonempty(value: ?[]const u8) ?[]const u8 {
@@ -88,7 +92,12 @@ fn evidence(app: Application, candidate: Candidate, window: WindowSnapshot) ?u8 
     }
 
     if (nonempty(window.app_id)) |app_id| {
-        const candidate_app_id = nonempty(candidate.app_id) orelse nonempty(app.app_id);
+        // Application-level AccessibleId is authoritative. Toolkits such as Qt
+        // also publish a widget/object AccessibleId (for example
+        // "QApplication.QWidget") on the top-level child, which must not
+        // contradict the application identity. Use that child ID only when the
+        // application itself exposes no ID.
+        const candidate_app_id = nonempty(app.app_id) orelse nonempty(candidate.app_id);
         if (candidate_app_id) |candidate_id| {
             if (!std.mem.eql(u8, candidate_id, app_id)) return null;
             score |= 4;
@@ -243,4 +252,32 @@ test "non-toplevel roles and unknown metadata are not path evidence" {
     const result = match(&apps, .{ .pid = 100, .title = "Editor" });
     try std.testing.expectEqualStrings(":1.42", result.app_dbus_name.?);
     try std.testing.expect(result.toplevel_object_path == null);
+}
+
+test "Qt-style depth-one filler candidate matches its window title" {
+    const candidates = [_]Candidate{
+        .{ .path = "/qt/window", .name = "Editor", .role = role_filler },
+    };
+    const apps = [_]Application{
+        .{ .bus_name = ":1.42", .pid = 100, .app_id = "org.example.qt", .candidates = &candidates },
+    };
+    const result = match(&apps, .{ .pid = 100, .title = "Editor", .app_id = "org.example.qt" });
+    try std.testing.expectEqualStrings(":1.42", result.app_dbus_name.?);
+    try std.testing.expectEqualStrings("/qt/window", result.toplevel_object_path.?);
+}
+
+test "Qt-style widget AccessibleId does not override a matching application ID" {
+    const candidates = [_]Candidate{
+        .{
+            .path = "/qt/window",
+            .name = "Editor",
+            .app_id = "QApplication.QWidget",
+            .role = role_filler,
+        },
+    };
+    const apps = [_]Application{
+        .{ .bus_name = ":1.42", .pid = 100, .app_id = "org.example.qt", .candidates = &candidates },
+    };
+    const result = match(&apps, .{ .pid = 100, .title = "Editor", .app_id = "org.example.qt" });
+    try std.testing.expectEqualStrings("/qt/window", result.toplevel_object_path.?);
 }

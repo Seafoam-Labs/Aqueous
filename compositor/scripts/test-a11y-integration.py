@@ -58,6 +58,14 @@ class Signals:
         with self.lock:
             return len(self.pointers)
 
+    def key_events(self):
+        with self.lock:
+            return list(self.keys)
+
+    def clear_keys(self):
+        with self.lock:
+            self.keys.clear()
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -158,6 +166,31 @@ def main():
                     raise
                 wait_for(lambda: session().get('a11y_watcher_count') == 1,
                          message='watch status was not published')
+                log_text = compositor_log()
+                assert 'exe=' in log_text and 'exe=unknown' not in log_text, log_text
+
+                owner_path = runtime / 'aqueous' / 'a11y-screen-reader-owner'
+                owner_path.parent.mkdir(parents=True, exist_ok=True)
+                owner_temp = owner_path.parent / '.a11y-screen-reader-owner.integration'
+                for state in ('disabled', 'starting', 'running', 'backoff', 'gave_up', 'stopped'):
+                    # Mirror the owner's atomic temp-file rename so the test
+                    # covers IN_MOVED_TO as well as in-place updates below.
+                    owner_temp.write_text(state + '\n')
+                    os.replace(owner_temp, owner_path)
+                    wait_for(lambda wanted=state: session().get('a11y_screen_reader_owner') == wanted,
+                             message='owner state was not published: ' + state)
+                # Rewriting the same token must not dirty or publish shell state.
+                baseline = ipc.snapshot()['sequence']
+                owner_path.write_text('stopped\n')
+                time.sleep(0.8)
+                assert session().get('a11y_screen_reader_owner') == 'stopped'
+                assert ipc.snapshot()['sequence'] == baseline, 'unchanged owner state republished shell state'
+                owner_path.write_text('invalid\n')
+                wait_for(lambda: session().get('a11y_screen_reader_owner') == 'unavailable',
+                         message='invalid owner state was not rejected')
+                owner_path.unlink()
+                wait_for(lambda: session().get('a11y_screen_reader_owner') == 'unavailable',
+                         message='missing owner state was not unavailable')
 
                 def inject(command):
                     control.sendall((command + '\n').encode())
@@ -174,12 +207,95 @@ def main():
                 assert tuple(int(v) for v in first[2:]) == (ord('a'), ord('a'), 30), first
                 assert tuple(int(v) for v in second[2:]) == (ord('a'), ord('a'), 30), second
 
+                # Two physical keyboards on the default seat are coalesced into
+                # one logical keyboard: pressing the same keycode produces one
+                # logical press, and the release waits for both devices.
+                signals.clear_keys()
+                inject('key 0 30 1')
+                wait_for(lambda: len(signals.key_events()) == 1, message='first keyboard press missing')
+                inject('key 2 30 1')
+                time.sleep(0.15)
+                assert len(signals.key_events()) == 1, signals.key_events()
+                assert not bool(signals.key_events()[0][0])
+                inject('key 0 30 0')
+                time.sleep(0.15)
+                assert len(signals.key_events()) == 1, 'release raced past the other keyboard'
+                inject('key 2 30 0')
+                wait_for(lambda: len(signals.key_events()) == 2, message='coalesced release missing')
+                assert bool(signals.key_events()[1][0]) and int(signals.key_events()[1][4]) == 30
+
+                # Physical keyboards in one group share modifier state.
+                signals.clear_keys()
+                inject('key 0 42 1')
+                wait_for(lambda: len(signals.key_events()) == 1, message='physical shift press missing')
+                inject('key 2 30 1')
+                wait_for(lambda: len(signals.key_events()) == 2, message='shifted key missing')
+                shifted = signals.key_events()[1]
+                assert tuple(int(v) for v in shifted[2:4]) == (ord('A'), ord('A')), shifted
+                assert bool(int(shifted[1]) & 1), shifted
+                inject('key 2 30 0')
+                inject('key 0 42 0')
+                wait_for(lambda: len(signals.key_events()) == 4, message='physical modifier/key releases missing')
+
+                # A virtual/on-screen keyboard keeps its own keymap and modifier
+                # state but contributes to the same default-seat watcher stream.
+                signals.clear_keys()
+                inject('key 0 42 1')
+                wait_for(lambda: len(signals.key_events()) == 1, message='physical shift re-press missing')
+                inject('key 1 30 1')
+                wait_for(lambda: len(signals.key_events()) == 2, message='virtual keyboard press missing')
+                virtual = signals.key_events()[1]
+                assert tuple(int(v) for v in virtual[2:4]) == (ord('a'), ord('a')), virtual
+                inject('key 1 30 0')
+                inject('key 0 42 0')
+                wait_for(lambda: len(signals.key_events()) == 4, message='virtual keyboard release missing')
+
+                # Removing a device while a key is held releases it so the
+                # logical keyboard state cannot stay stuck.
+                signals.clear_keys()
+                inject('key 0 31 1')
+                wait_for(lambda: len(signals.key_events()) == 1, message='held press missing')
+                inject('remove 0')
+                wait_for(lambda: len(signals.key_events()) == 2 and bool(signals.key_events()[1][0]),
+                         message='device removal did not release a held key')
+                assert int(signals.key_events()[1][4]) == 31, signals.key_events()
+                inject('key 0 31 1')
+                inject('key 0 31 0')
+                wait_for(lambda: len(signals.key_events()) == 4, message='recreated keyboard did not work')
+
+                # A protocol-created non-default seat is outside the shared
+                # default-seat accessibility contract.
+                signals.clear_keys()
+                inject('seatkey 30 1')
+                wait_for(lambda: session().get('default_seat') is None,
+                         message='second seat did not change the default-seat diagnostic')
+                time.sleep(0.15)
+                assert signals.key_events() == [], 'second seat leaked into default-seat watcher'
+                with_second_seat = pointer.QueryPointer()
+                assert len(with_second_seat) == 3, with_second_seat
+                inject('seatkey 30 0')
+                time.sleep(0.1)
+                assert signals.key_events() == [], 'second seat release leaked into watcher'
+
                 keyboard.GrabKeyboard()
                 wait_for(lambda: session().get('a11y_grab_active') is True,
                          message='grab status was not published')
+                signals.clear_keys()
+                inject('seatkey 31 1')
+                inject('seatkey 31 0')
+                time.sleep(0.1)
+                assert signals.key_events() == [], 'second seat was grabbed by accessibility'
                 inject('key 0 31 1')
                 inject('key 0 31 0')
-                wait_for(lambda: signals.key_count() >= 4, message='grabber did not receive key events')
+                wait_for(lambda: len(signals.key_events()) == 2,
+                         message='grabber did not receive key events')
+                inject('seatdestroy')
+                wait_for(lambda: session().get('default_seat') == 'default',
+                         message='default-seat diagnostic did not recover')
+                without_second_seat = pointer.QueryPointer()
+                assert len(without_second_seat) == 3, without_second_seat
+                assert float(without_second_seat[1]) == float(with_second_seat[1])
+                assert float(without_second_seat[2]) == float(with_second_seat[2])
                 keyboard.UngrabKeyboard()
                 wait_for(lambda: session().get('a11y_grab_active') is False,
                          message='ungrab status was not published')
@@ -246,7 +362,44 @@ def main():
                 wait_for(lambda: session().get('a11y_watcher_count') == 0 and
                          session().get('a11y_grab_active') is False,
                          message='sender disconnect did not clear keyboard state')
-                print('PASS: private-bus keyboard, pointer, status, and disconnect contracts')
+
+                # Disabling the policy immediately clears watches, grabs and
+                # pointer requesters; re-enabling restarts the manager.
+                policy_bus = dbus.bus.BusConnection(address)
+                try:
+                    policy_object = policy_bus.get_object(MANAGER, PATH)
+                    policy_keyboard = dbus.Interface(policy_object, KEYBOARD)
+                    policy_pointer = dbus.Interface(policy_object, POINTER)
+                    policy_keyboard.WatchKeyboard()
+                    policy_keyboard.GrabKeyboard()
+                    policy_pointer.QueryPointer()
+                    wait_for(lambda: session().get('a11y_watcher_count') == 1 and
+                                     session().get('a11y_grab_active') is True and
+                                     session().get('a11y_pointer_requester_count') == 1,
+                             message='policy cleanup baseline was not established')
+                    wm.write_text('[accessibility]\nscreen_reader = "disabled"\n')
+                    ipc.command('session.reload', {})
+                    wait_for(lambda: session().get('a11y_manager') == 'disabled' and
+                                     session().get('a11y_screen_reader') == 'disabled' and
+                                     session().get('a11y_watcher_count') == 0 and
+                                     session().get('a11y_grab_active') is False and
+                                     session().get('a11y_pointer_requester_count') == 0 and
+                                     session().get('a11y_screen_reader_owner') == 'unavailable',
+                             message='policy disable did not clear accessibility state')
+                    owner_path.write_text('running\n')
+                    time.sleep(0.8)
+                    assert session().get('a11y_screen_reader_owner') == 'unavailable', \
+                        'owner status was observed while accessibility was disabled'
+                    wm.write_text('[accessibility]\nscreen_reader = "enabled"\n')
+                    ipc.command('session.reload', {})
+                    wait_for(lambda: session().get('a11y_manager') == 'active' and
+                                     session().get('a11y_screen_reader') == 'enabled' and
+                                     session().get('a11y_screen_reader_owner') == 'running',
+                             message='policy re-enable did not restart the manager or owner watch')
+                    owner_path.unlink()
+                finally:
+                    policy_bus.close()
+                print('PASS: private-bus keyboard, pointer, owner/status, policy cleanup, and disconnect contracts')
             finally:
                 if loop is not None:
                     loop.quit()

@@ -401,6 +401,18 @@ pub fn build(b: *Build) !void {
             const atspi_integration = b.addSystemCommand(&.{"python3"});
             atspi_integration.addFileArg(b.path("scripts/test-a11y-atspi.py"));
             b.step("test-a11y-atspi", "Run hermetic AT-SPI discovery tests").dependOn(&atspi_integration.step);
+            const gtk_integration = b.addSystemCommand(&.{"python3"});
+            gtk_integration.addFileArg(b.path("scripts/test-a11y-gtk.py"));
+            gtk_integration.addArg("--compositor");
+            gtk_integration.addArtifactArg(river);
+            gtk_integration.step.dependOn(b.getInstallStep());
+            b.step("test-a11y-gtk", "Run real GTK4 AT-SPI accessibility integration tests").dependOn(&gtk_integration.step);
+            const orca_integration = b.addSystemCommand(&.{"python3"});
+            orca_integration.addFileArg(b.path("scripts/test-a11y-orca.py"));
+            orca_integration.addArg("--compositor");
+            orca_integration.addArtifactArg(river);
+            orca_integration.step.dependOn(b.getInstallStep());
+            b.step("test-a11y-orca", "Run optional real Orca accessibility acceptance").dependOn(&orca_integration.step);
         }
         const library = b.option(
             []const u8,

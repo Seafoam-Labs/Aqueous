@@ -9,6 +9,7 @@ trap 'rm -rf -- "$base"' EXIT
 mkdir -p "$base/bin" "$base/home" "$base/config" "$base/run"
 real_sleep=$(command -v sleep)
 export AQUEOUS_TEST_REAL_SLEEP=$real_sleep
+real_date=$(command -v date)
 export AQUEOUS_A11Y_ENV="$root/packaging/aqueous-a11y-env.sh"
 export PATH="$base/bin:/usr/bin:/bin"
 
@@ -41,6 +42,9 @@ EOF
 cat > "$base/bin/sleep" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "${AQUEOUS_TEST_SLEEP_LOG:-/dev/null}"
+if [ -n "${AQUEOUS_TEST_STATUS_LOG:-}" ]; then
+    cat "${XDG_RUNTIME_DIR:-/nonexistent}/aqueous/a11y-screen-reader-owner" >> "$AQUEOUS_TEST_STATUS_LOG" 2>/dev/null || true
+fi
 if [ "${AQUEOUS_TEST_FAST_SLEEP:-0}" = 1 ]; then
     exit 0
 fi
@@ -158,6 +162,33 @@ mkdir -p "$base/run/aqueous"
     rm -f "$base/run/aqueous/a11y-screen-reader-policy"
 )
 
+# The owner-status writer is bounded, private, atomic and never follows a symlink.
+mkdir -p "$base/owner-run"
+(
+    export XDG_RUNTIME_DIR="$base/owner-run"
+    . "$AQUEOUS_A11Y_ENV"
+    aq_a11y_write_owner_status running
+    [ "$(cat "$base/owner-run/aqueous/a11y-screen-reader-owner")" = running ]
+    [ "$(stat -c %a "$base/owner-run/aqueous/a11y-screen-reader-owner")" = 600 ]
+    [ "$(stat -c %a "$base/owner-run/aqueous")" = 700 ]
+    aq_a11y_write_owner_status invalid
+    [ "$(cat "$base/owner-run/aqueous/a11y-screen-reader-owner")" = running ]
+    for state in disabled starting running backoff gave_up unavailable stopped; do
+        aq_a11y_write_owner_status "$state"
+        [ "$(cat "$base/owner-run/aqueous/a11y-screen-reader-owner")" = "$state" ]
+    done
+    printf 'target\n' > "$base/owner-target"
+    rm -f "$base/owner-run/aqueous/a11y-screen-reader-owner"
+    ln -s "$base/owner-target" "$base/owner-run/aqueous/a11y-screen-reader-owner"
+    aq_a11y_write_owner_status disabled
+    [ "$(cat "$base/owner-target")" = target ]
+    [ -f "$base/owner-run/aqueous/a11y-screen-reader-owner" ]
+    [ ! -L "$base/owner-run/aqueous/a11y-screen-reader-owner" ]
+    [ "$(cat "$base/owner-run/aqueous/a11y-screen-reader-owner")" = disabled ]
+    XDG_RUNTIME_DIR=relative aq_a11y_write_owner_status running
+    [ ! -e relative/aqueous/a11y-screen-reader-owner ]
+)
+
 # The uwsm environment file uses the same defaults and isolation rules.
 : > "$base/busctl.log"
 (
@@ -195,9 +226,26 @@ mkdir -p "$base/run/aqueous"
 (
     unset AQUEOUS_A11Y_SESSION AQUEOUS_TEST AQUEOUS_TEST_SESSION
     export AQUEOUS_NESTED=1 AQUEOUS_SCREEN_READER=enabled
+    export XDG_RUNTIME_DIR="$base/isolated-run"
     export AQUEOUS_TEST_ORCA_LOG="$base/orca.log" AQUEOUS_TEST_ORCA_MODE=clean
     "$root/packaging/aqueous-a11y-session"
     [ ! -s "$base/orca.log" ]
+    [ ! -e "$base/isolated-run/aqueous/a11y-screen-reader-owner" ]
+)
+
+# A missing Orca reports unavailable without starting a reader.
+mkdir -p "$base/no-orca-bin" "$base/unavailable-run"
+for tool in dirname mkdir mv rm cat; do
+    ln -s "$(command -v "$tool")" "$base/no-orca-bin/$tool"
+done
+ln -s "$real_sleep" "$base/no-orca-bin/sleep"
+ln -s "$real_date" "$base/no-orca-bin/date"
+(
+    unset AQUEOUS_A11Y_SESSION AQUEOUS_TEST AQUEOUS_TEST_SESSION
+    export XDG_RUNTIME_DIR="$base/unavailable-run" AQUEOUS_NESTED=0 AQUEOUS_SCREEN_READER=enabled
+    export PATH="$base/no-orca-bin"
+    "$root/packaging/aqueous-a11y-session"
+    [ "$(cat "$base/unavailable-run/aqueous/a11y-screen-reader-owner")" = unavailable ]
 )
 
 # Runtime policy updates stop and restart only the owned reader while the
@@ -208,18 +256,21 @@ printf 'disabled\n' > "$base/run/aqueous/a11y-screen-reader-policy"
     unset AQUEOUS_A11Y_SESSION AQUEOUS_TEST AQUEOUS_TEST_SESSION
     export XDG_RUNTIME_DIR="$base/run" AQUEOUS_NESTED=0 AQUEOUS_SCREEN_READER=auto
     export AQUEOUS_TEST_ORCA_LOG="$base/orca.log" AQUEOUS_TEST_ORCA_MODE=run AQUEOUS_TEST_FAST_SLEEP=0
+    rm -f "$base/run/aqueous/a11y-screen-reader-owner"
     owner=
     trap 'if [ -n "$owner" ]; then kill "$owner" 2>/dev/null || true; wait "$owner" 2>/dev/null || true; fi' EXIT
     "$root/packaging/aqueous-a11y-session" &
     owner=$!
     "$AQUEOUS_TEST_REAL_SLEEP" 0.3
     [ ! -s "$base/orca.log" ]
+    [ "$(cat "$base/run/aqueous/a11y-screen-reader-owner")" = disabled ]
     printf 'enabled\n' > "$base/run/aqueous/a11y-screen-reader-policy"
     for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
         if [ -s "$base/orca.log" ]; then break; fi
         "$AQUEOUS_TEST_REAL_SLEEP" 0.1
     done
     grep -F 'start ' "$base/orca.log" >/dev/null
+    [ "$(cat "$base/run/aqueous/a11y-screen-reader-owner")" = running ]
     printf 'disabled\n' > "$base/run/aqueous/a11y-screen-reader-policy"
     for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
         if grep -F 'stop ' "$base/orca.log" >/dev/null; then break; fi
@@ -227,15 +278,18 @@ printf 'disabled\n' > "$base/run/aqueous/a11y-screen-reader-policy"
     done
     grep -F 'stop ' "$base/orca.log" >/dev/null
     kill -0 "$owner"
+    [ "$(cat "$base/run/aqueous/a11y-screen-reader-owner")" = disabled ]
     printf 'enabled\n' > "$base/run/aqueous/a11y-screen-reader-policy"
     for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
         if [ "$(grep -c '^start ' "$base/orca.log")" -ge 2 ]; then break; fi
         "$AQUEOUS_TEST_REAL_SLEEP" 0.1
     done
     [ "$(grep -c '^start ' "$base/orca.log")" -ge 2 ]
+    [ "$(cat "$base/run/aqueous/a11y-screen-reader-owner")" = running ]
     kill -TERM "$owner"
     wait "$owner"
     owner=
+    [ "$(cat "$base/run/aqueous/a11y-screen-reader-owner")" = stopped ]
 )
 rm -f "$base/run/aqueous/a11y-screen-reader-policy"
 
@@ -243,7 +297,8 @@ rm -f "$base/run/aqueous/a11y-screen-reader-policy"
 : > "$base/orca.log"
 (
     unset AQUEOUS_A11Y_SESSION AQUEOUS_TEST AQUEOUS_TEST_SESSION
-    export AQUEOUS_NESTED=0 AQUEOUS_SCREEN_READER=enabled
+    export XDG_RUNTIME_DIR="$base/run" AQUEOUS_NESTED=0 AQUEOUS_SCREEN_READER=enabled
+    rm -f "$base/run/aqueous/a11y-screen-reader-owner"
     export AQUEOUS_TEST_ORCA_LOG="$base/orca.log" AQUEOUS_TEST_ORCA_MODE=run AQUEOUS_TEST_FAST_SLEEP=0
     owner= unrelated=
     trap 'if [ -n "$owner" ]; then kill "$owner" 2>/dev/null || true; fi; if [ -n "$unrelated" ]; then kill "$unrelated" 2>/dev/null || true; fi' EXIT
@@ -256,9 +311,11 @@ rm -f "$base/run/aqueous/a11y-screen-reader-policy"
     [ -s "$base/orca.log" ]
     "$AQUEOUS_TEST_REAL_SLEEP" 30 &
     unrelated=$!
+    [ "$(cat "$base/run/aqueous/a11y-screen-reader-owner")" = running ]
     kill -TERM "$owner"
     wait "$owner"
     owner=
+    [ "$(cat "$base/run/aqueous/a11y-screen-reader-owner")" = stopped ]
     kill -0 "$unrelated"
     kill "$unrelated"
     wait "$unrelated" 2>/dev/null || true
@@ -271,24 +328,32 @@ rm -f "$base/run/aqueous/a11y-screen-reader-policy"
 : > "$base/orca.log"
 (
     unset AQUEOUS_A11Y_SESSION AQUEOUS_TEST AQUEOUS_TEST_SESSION
-    export AQUEOUS_NESTED=0 AQUEOUS_SCREEN_READER=enabled
+    export XDG_RUNTIME_DIR="$base/run" AQUEOUS_NESTED=0 AQUEOUS_SCREEN_READER=enabled
+    rm -f "$base/run/aqueous/a11y-screen-reader-owner"
     export AQUEOUS_TEST_ORCA_LOG="$base/orca.log" AQUEOUS_TEST_ORCA_MODE=clean
     "$root/packaging/aqueous-a11y-session"
     [ "$(grep -c '^start ' "$base/orca.log")" -eq 1 ]
+    [ "$(cat "$base/run/aqueous/a11y-screen-reader-owner")" = stopped ]
 )
 : > "$base/orca.log"
 : > "$base/sleep.log"
+: > "$base/status.log"
 (
     unset AQUEOUS_A11Y_SESSION AQUEOUS_TEST AQUEOUS_TEST_SESSION
-    export AQUEOUS_NESTED=0 AQUEOUS_SCREEN_READER=enabled
+    export XDG_RUNTIME_DIR="$base/run" AQUEOUS_NESTED=0 AQUEOUS_SCREEN_READER=enabled
+    rm -f "$base/run/aqueous/a11y-screen-reader-owner"
     export AQUEOUS_TEST_ORCA_LOG="$base/orca.log" AQUEOUS_TEST_ORCA_MODE=crash
     export AQUEOUS_TEST_SLEEP_LOG="$base/sleep.log" AQUEOUS_TEST_FAST_SLEEP=1
+    export AQUEOUS_TEST_STATUS_LOG="$base/status.log"
     status=0
     "$root/packaging/aqueous-a11y-session" || status=$?
     [ "$status" -eq 1 ]
     [ "$(grep -c '^start ' "$base/orca.log")" -eq 7 ]
+    [ "$(cat "$base/run/aqueous/a11y-screen-reader-owner")" = gave_up ]
     printf '1\n2\n4\n8\n16\n30\n' > "$base/expected-backoff"
     cmp "$base/expected-backoff" "$base/sleep.log"
+    printf 'backoff\nbackoff\nbackoff\nbackoff\nbackoff\nbackoff\n' > "$base/expected-status"
+    cmp "$base/expected-status" "$base/status.log"
 )
 
 # Capture both service-manager branches without touching the host session.

@@ -6,7 +6,7 @@
 //! callback is synchronous and receives the sender handle and event payload;
 //! it can be null when only the dispatch decision is needed.
 //!
-//! The input stream is aggregated across keyboard groups/seats by the caller.
+//! The caller supplies the default seat's shared logical keyboard stream.
 //! Press decisions are keyed by hardware keycode and survive ungrab and sender
 //! removal. Removing a sender removes its future watches/grabs, but never
 //! changes the decision for a press that was already consumed.
@@ -172,7 +172,8 @@ pub fn setKeyGrabs(
     self.pruneModifierTimings();
 }
 
-/// Process one group-coalesced snapshot and synchronously emit targeted events.
+/// Process one default-seat logical keyboard snapshot and synchronously emit
+/// targeted events.
 /// `.grab` and `.modifier_first` both consume normal dispatch; use
 /// `Decision.consumes()` for the compositor's `update_state` decision.
 pub fn processKey(

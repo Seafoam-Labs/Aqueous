@@ -26,6 +26,41 @@ aq_a11y_policy_file() {
     printf '%s/aqueous/a11y-screen-reader-policy\n' "${XDG_RUNTIME_DIR:-/nonexistent}"
 }
 
+aq_a11y_owner_status_file() {
+    printf '%s/aqueous/a11y-screen-reader-owner\n' "${XDG_RUNTIME_DIR:-/nonexistent}"
+}
+
+aq_a11y_write_owner_status() {
+    _aq_a11y_owner_state=${1:-}
+    case $_aq_a11y_owner_state in
+        disabled|starting|running|backoff|gave_up|unavailable|stopped) ;;
+        *) return 0 ;;
+    esac
+    [ -n "${XDG_RUNTIME_DIR:-}" ] || return 0
+    case $XDG_RUNTIME_DIR in
+        /*) ;;
+        *) return 0 ;;
+    esac
+    _aq_a11y_owner_file=$(aq_a11y_owner_status_file)
+    _aq_a11y_owner_dir=$(dirname "$_aq_a11y_owner_file")
+    (umask 077; mkdir -p "$_aq_a11y_owner_dir") 2>/dev/null || return 0
+    # A symlink at the status path is never followed or overwritten through.
+    if [ -L "$_aq_a11y_owner_file" ]; then
+        rm -f "$_aq_a11y_owner_file" 2>/dev/null || return 0
+    fi
+    _aq_a11y_owner_tmp="$_aq_a11y_owner_dir/.a11y-screen-reader-owner.$$"
+    rm -f "$_aq_a11y_owner_tmp" 2>/dev/null || true
+    (umask 077; printf '%s\n' "$_aq_a11y_owner_state" > "$_aq_a11y_owner_tmp") 2>/dev/null || {
+        rm -f "$_aq_a11y_owner_tmp" 2>/dev/null || true
+        return 0
+    }
+    mv -f "$_aq_a11y_owner_tmp" "$_aq_a11y_owner_file" 2>/dev/null || {
+        rm -f "$_aq_a11y_owner_tmp" 2>/dev/null || true
+        return 0
+    }
+    return 0
+}
+
 aq_a11y_policy() {
     _aq_a11y_policy=${AQUEOUS_SCREEN_READER:-auto}
     if [ "${AQUEOUS_A11Y_RUNTIME_POLICY:-0}" = 1 ]; then

@@ -5,6 +5,7 @@ const std = @import("std");
 const wlr = @import("wlroots");
 const wl = @import("wayland").server.wl;
 const server = &@import("main.zig").server;
+const Seat = @import("Seat.zig");
 var control: c_int = -1;
 var source: ?*wl.EventSource = null;
 var buffer: [4096]u8 = undefined;
@@ -14,6 +15,8 @@ var sample_start: ?i64 = null;
 var sample_end: i64 = 0;
 var keyboards: [3]?*wlr.Keyboard = .{ null, null, null };
 var pointers: [3]?*wlr.Pointer = .{ null, null, null };
+var second_seat: ?*Seat = null;
+var second_keyboard: ?*wlr.Keyboard = null;
 const util = @import("util.zig");
 extern fn wlr_pointer_init(*wlr.Pointer, *const extern struct { name: [*:0]const u8 }, [*:0]const u8) void;
 extern fn wlr_pointer_finish(*wlr.Pointer) void;
@@ -40,6 +43,15 @@ pub fn finish() void {
         util.gpa.destroy(device);
         slot.* = null;
     };
+    if (second_keyboard) |device| {
+        device.finish();
+        util.gpa.destroy(device);
+        second_keyboard = null;
+    }
+    if (second_seat) |seat| {
+        seat.destroy();
+        second_seat = null;
+    }
 }
 fn read(fd: c_int, mask: wl.EventMask, _: ?*anyopaque) c_int {
     if (mask.hangup or mask.@"error") {
@@ -135,6 +147,44 @@ fn command(line: []const u8) !void {
             wlr_pointer_finish(device);
             util.gpa.destroy(device);
             pointers[index] = null;
+        }
+        return;
+    }
+    if (std.mem.eql(u8, op, "seatkey")) {
+        const code = try number(&it);
+        const pressed = try number(&it);
+        if (pressed > 1) return error.Invalid;
+        if (second_seat == null) {
+            try Seat.create("a11y-second");
+            var seats = server.input_manager.seats.iterator(.forward);
+            while (seats.next()) |seat| {
+                if (std.mem.eql(u8, std.mem.span(seat.wlr_seat.name), "a11y-second")) {
+                    second_seat = seat;
+                    break;
+                }
+            }
+            if (second_seat == null) return error.MissingSeat;
+        }
+        if (second_keyboard == null) {
+            const device = try util.gpa.create(wlr.Keyboard);
+            device.init(&.{ .name = "aqueous-activity-test-second-seat", .led_update = null }, "activity test second seat keyboard");
+            _ = device.setKeymap(server.xkb_config.default_keymap);
+            second_seat.?.attachNewDevice(&device.base, false);
+            second_keyboard = device;
+        }
+        var event: wlr.Keyboard.event.Key = .{ .time_msec = util.msecTimestamp(), .keycode = code, .state = if (pressed == 1) .pressed else .released, .update_state = true };
+        second_keyboard.?.notifyKey(&event);
+        return;
+    }
+    if (std.mem.eql(u8, op, "seatdestroy")) {
+        if (second_keyboard) |device| {
+            device.finish();
+            util.gpa.destroy(device);
+            second_keyboard = null;
+        }
+        if (second_seat) |seat| {
+            seat.destroy();
+            second_seat = null;
         }
         return;
     }

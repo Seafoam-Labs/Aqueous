@@ -1,6 +1,8 @@
 # Plan — native screen-reader support in Aqueous
 
-Status: implemented; real GTK/Orca acceptance remains environment-dependent.
+Status: implemented. Automated real-toolkit and optional real-Orca acceptance
+live in [accessibility-completion-plan.md](accessibility-completion-plan.md);
+manual greeter/session checklist items remain environment-dependent.
 
 ## Goal
 
@@ -217,22 +219,20 @@ Release behavior must follow the press decision:
 ### Grouping and multi-device behavior
 
 `KeyboardGroup.processKey()` coalesces duplicate keycodes across physical
-keyboards and `group.pressed` tracks counts. The implementation must decide
-whether `WatchKeyboard` reports:
-
-- every physical device event, or
-- the group-coalesced key stream that the rest of the compositor sees.
-
-The interface describes each key press/release. Start with the group-level
-stream for consistency with grabs and XKB state, then add a device-boundary
-observation tap only if Orca or the contract tests require per-device events.
-Document the choice and test two keyboards pressing the same key.
+keyboards and `group.pressed` tracks counts. Decision: `WatchKeyboard` reports
+the group-coalesced logical key stream that the rest of the compositor sees.
+Physical keyboards, virtual/on-screen keyboards and other accessibility input
+devices on the seat are treated as one keyboard device; no per-device
+observation tap is planned. This matches grabs and XKB state. Tests cover two
+keyboards pressing the same key and physical/virtual keyboard combinations.
 
 ### Multi-seat behavior
 
-`KeyboardMonitor` has no seat argument. The initial implementation should
-aggregate keyboard groups across seats and document this. Pointer queries use
-the default/primary seat until a seat-aware extension exists.
+`KeyboardMonitor` has no seat argument. Decision: accessibility is defined for
+Aqueous's single default seat. Pointer queries use that seat, and keyboard
+monitoring/grabs apply only to its shared logical keyboard stream. Additional
+seats created through `aqueous_input_manager_v1` are outside accessibility
+support; no seat-aware extension is planned. Document and test this boundary.
 
 ### Other edge cases
 
@@ -550,7 +550,7 @@ installed (skip cleanly otherwise). Verify:
    - Vendor the interface XML/reference contract.
    - Validate keycode, keysym, Unicode, modifier-mask, grab, and pointer
      semantics with a fake client and, if available, Orca.
-   - Decide the AppResolver fallback and per-device vs. group-level key
+   - Confirm the AppResolver fallback and the single-seat group-level keyboard
      reporting.
 2. **Manager core and session environment**
    - D-Bus transport, name ownership, event-loop integration.
@@ -570,26 +570,36 @@ installed (skip cleanly otherwise). Verify:
    - Session helper/service, single-owner startup, config, status, greeter
      handoff.
 7. **Hardening and acceptance**
-   - Lock screen, multi-seat, nested sessions, scaled/rotated outputs,
+   - Lock screen, single-seat boundary, nested sessions, scaled/rotated outputs,
      real-Orca acceptance, documentation.
 
 ## 9. Open decisions and risks
 
-- **Application/toplevel identity:** lazy PID/app/toplevel resolution and the
-  conservative ambiguous-result fallback are implemented. Real-toolkit Orca
-  acceptance remains necessary to measure coverage across AT-SPI bridges.
-- **Access control:** same-UID access is the minimum, but keyboard monitoring
-  is sensitive. Decide whether the initial policy allowlists known screen
-  readers or relies on session-level enablement plus logging.
-- **Key reporting granularity:** per-device events vs. the group-coalesced
-  stream when multiple keyboards send the same keycode.
-- **Grab edge cases:** XOR of pre-grab held keys, modifier double-press, and
-  state updates must not leave clients or modifiers stuck.
-- **Multi-seat:** the standard interfaces do not select a seat; define and
-  document aggregate behavior.
-- **Session ownership:** decide the exact owner and restart behavior for Orca
-  across greeter, login, lock, and logout.
-- **Compositor UI coordinates:** define pointer-locator behavior over overview
-  and switcher cards, which are cloned rather than live client surfaces.
-- **Preference synchronization:** avoid multiple independent sources of truth
-  for whether the screen reader is enabled.
+- **Application/toplevel identity (decided):** lazy PID/app/toplevel resolution
+  and the conservative ambiguous-result fallback are implemented. Real GTK4
+  and optional Qt6 probes exercise the resolver; Qt's depth-one filler role and
+  application-level `AccessibleId` precedence are supported. Electron and
+  other bridges use the same conservative fallback and remain unmeasured.
+- **Access control (decided):** keep same-UID, same-session,
+  monitoring-enabled access with bounded caller PID/UID/session/executable
+  logging; no configurable allowlist is added until a concrete requirement
+  exists.
+- **Key reporting granularity (decided):** all keyboards on the single seat are
+  treated as one logical keyboard device using the group-coalesced stream; no
+  per-device event tap is planned.
+- **Grab edge cases (decided):** XOR of pre-grab held keys, modifier
+  double-press, swallowed releases, sender disconnect and device teardown are
+  covered by unit and private-bus tests.
+- **Multi-seat (decided):** accessibility targets the single default seat;
+  additional protocol seats are outside the accessibility contract. See
+  [accessibility-completion-plan.md](accessibility-completion-plan.md).
+- **Session ownership (decided):** `aqueous-a11y-session` owns only the Orca
+  process it starts, follows the runtime policy file, publishes bounded owner
+  state, uses `--replace` for greeter handoff and survives lock/unlock. The
+  compositor never manages Orca.
+- **Compositor UI coordinates (decided):** overview/switcher cards map through
+  the card rectangle into the represented window; compositor-only regions use
+  the desktop fallback. Pinboard remains owned by `aqueous-pinboard-v1`.
+- **Preference synchronization (decided):** the compositor's runtime policy
+  file is authoritative during a real session; the owner falls back to wrapper
+  environment/GSettings only for startup before the file exists.

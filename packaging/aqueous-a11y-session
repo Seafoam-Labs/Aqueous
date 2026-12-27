@@ -18,8 +18,15 @@ fi
 child=
 watcher=
 sleeper=
+owner_status=
 backoff=1
 failures=0
+
+set_owner_status() {
+    [ "${owner_status:-}" = "$1" ] && return 0
+    owner_status=$1
+    aq_a11y_write_owner_status "$1"
+}
 
 poll_sleep() {
     # Always invoked in the background. exec makes the recorded PID the actual
@@ -35,6 +42,10 @@ poll_sleep() {
 stop() {
     status=$?
     trap - EXIT HUP INT TERM
+    case ${owner_status:-} in
+        ''|unavailable|gave_up) ;;
+        *) set_owner_status stopped ;;
+    esac
     if [ -n "$watcher" ]; then
         kill "$watcher" 2>/dev/null || true
         wait "$watcher" 2>/dev/null || true
@@ -70,6 +81,7 @@ watch_policy() {
 
 while :; do
     if ! aq_a11y_screen_reader_enabled; then
+        set_owner_status disabled
         poll_sleep &
         sleeper=$!
         wait "$sleeper" 2>/dev/null || true
@@ -79,13 +91,16 @@ while :; do
         continue
     fi
     if ! command -v orca >/dev/null 2>&1; then
+        set_owner_status unavailable
         exit 0
     fi
 
     # --replace hands off an existing greeter/session Orca instead of creating
     # a second reader. The PID is kept here; no pkill/killall is used.
+    set_owner_status starting
     orca --replace &
     child=$!
+    set_owner_status running
     watch_policy "$child" &
     watcher=$!
     started=$(date +%s)
@@ -103,6 +118,7 @@ while :; do
     if ! aq_a11y_screen_reader_enabled; then
         failures=0
         backoff=1
+        set_owner_status disabled
         continue
     fi
 
@@ -110,6 +126,7 @@ while :; do
     # exponential backoff; six restart delays (then a seventh failure) stop
     # the owner rather than spinning forever. A stable 60-second run resets it.
     if [ "$status" -eq 0 ]; then
+        set_owner_status stopped
         exit 0
     fi
     finished=$(date +%s)
@@ -119,10 +136,12 @@ while :; do
     fi
     failures=$((failures + 1))
     if [ "$failures" -gt 6 ]; then
+        set_owner_status gave_up
         printf '%s\n' 'aqueous-a11y: Orca failed repeatedly; giving up' >&2
         exit 1
     fi
 
+    set_owner_status backoff
     sleep "$backoff" &
     sleeper=$!
     wait "$sleeper"
