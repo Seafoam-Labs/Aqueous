@@ -230,6 +230,10 @@ const State = struct {
     cursor_status: aqueous.WindowInfoManagerV1.CursorStatus = .success,
     cursor_theme: ?[]u8 = null,
     cursor_size: u32 = 0,
+    cursor_position_done: bool = false,
+    cursor_x: ?i32 = null,
+    cursor_y: ?i32 = null,
+    cursor_output: ?[]u8 = null,
 
     fn deinit(state: *State) void {
         if (state.unmanaged_snapshot) |snapshot| snapshot.destroy();
@@ -249,6 +253,7 @@ const State = struct {
         if (state.layout_output) |value| allocator.free(value);
         if (state.layout_name) |value| allocator.free(value);
         if (state.cursor_theme) |value| allocator.free(value);
+        if (state.cursor_output) |value| allocator.free(value);
         state.registry.destroy();
     }
 
@@ -388,9 +393,14 @@ pub fn main(init: std.process.Init) !void {
         } else {
             state.info_manager.?.getCursorTheme();
         }
+        if (state.info_version >= 12) {
+            state.info_manager.?.getCursorPosition();
+        } else {
+            state.cursor_position_done = true;
+        }
         var cursor_rounds: usize = 0;
-        while (!state.cursor_done and cursor_rounds < 8) : (cursor_rounds += 1) tryRoundtrip(display, stderr);
-        if (!state.cursor_done) {
+        while ((!state.cursor_done or !state.cursor_position_done) and cursor_rounds < 8) : (cursor_rounds += 1) tryRoundtrip(display, stderr);
+        if (!state.cursor_done or !state.cursor_position_done) {
             try stderr.writeAll("aqueousctl: timed out waiting for cursor state\n");
             try stderr.flush();
             std.process.exit(1);
@@ -399,6 +409,13 @@ pub fn main(init: std.process.Init) !void {
             try writeCursorJson(stdout, &state);
         } else {
             try stdout.print("Theme: {s}\nSize: {d}\n", .{ state.cursor_theme orelse "", state.cursor_size });
+            if (state.cursor_x != null and state.cursor_y != null) {
+                try stdout.print("Position: {d}, {d}", .{ state.cursor_x.?, state.cursor_y.? });
+                if (state.cursor_output) |output| {
+                    if (output.len > 0) try stdout.print(" ({s})", .{output});
+                }
+                try stdout.writeByte('\n');
+            }
         }
         try stdout.flush();
         if (state.cursor_status != .success) {
@@ -556,7 +573,30 @@ fn writeCursorJson(writer: *Io.Writer, state: *const State) !void {
     try jsonString(writer, @tagName(state.cursor_status));
     try writer.writeAll(",\"theme\":");
     try jsonString(writer, state.cursor_theme orelse "");
-    try writer.print(",\"size\":{d}}}\n", .{state.cursor_size});
+    try writer.print(",\"size\":{d}", .{state.cursor_size});
+    try writer.writeAll(",\"x\":");
+    if (state.cursor_x) |x| {
+        try writer.print("{d}", .{x});
+    } else {
+        try writer.writeAll("null");
+    }
+    try writer.writeAll(",\"y\":");
+    if (state.cursor_y) |y| {
+        try writer.print("{d}", .{y});
+    } else {
+        try writer.writeAll("null");
+    }
+    try writer.writeAll(",\"output\":");
+    if (state.cursor_output) |output| {
+        if (output.len > 0) {
+            try jsonString(writer, output);
+        } else {
+            try writer.writeAll("null");
+        }
+    } else {
+        try writer.writeAll("null");
+    }
+    try writer.writeAll("}\n");
 }
 
 fn layoutOutput(args: []const []const u8) ?[]const u8 {
@@ -620,6 +660,12 @@ fn managerListener(
             replaceString(&state.cursor_theme, mem.span(value.name));
             state.cursor_size = value.size;
             state.cursor_done = true;
+        },
+        .cursor_position => |value| {
+            state.cursor_x = value.x;
+            state.cursor_y = value.y;
+            replaceString(&state.cursor_output, mem.span(value.output));
+            state.cursor_position_done = true;
         },
     }
 }
@@ -1469,6 +1515,35 @@ test "command modes accept only documented argument forms" {
     try testing.expect(parseMode(&.{ "aqueousctl", "cursor", "set", "--theme", "default" }) == null);
     try testing.expect(cursorSize(&.{ "aqueousctl", "cursor", "set", "--theme", "default", "--size", "0" }) == null);
     try testing.expect(cursorSize(&.{ "aqueousctl", "cursor", "set", "--theme", "default", "--size", "513" }) == null);
+}
+
+test "cursor JSON reports logical pointer position and output" {
+    var state: State = .{
+        .registry = undefined,
+        .cursor_status = .success,
+        .cursor_theme = @constCast("Vimix"),
+        .cursor_size = 24,
+        .cursor_x = 123,
+        .cursor_y = -4,
+        .cursor_output = @constCast("DP-2"),
+    };
+    var buffer: [256]u8 = undefined;
+    var writer = Io.Writer.fixed(&buffer);
+    try writeCursorJson(&writer, &state);
+    try std.testing.expectEqualStrings(
+        "{\"ok\":true,\"status\":\"success\",\"theme\":\"Vimix\",\"size\":24,\"x\":123,\"y\":-4,\"output\":\"DP-2\"}\n",
+        writer.buffered(),
+    );
+
+    state.cursor_x = null;
+    state.cursor_y = null;
+    state.cursor_output = null;
+    writer = Io.Writer.fixed(&buffer);
+    try writeCursorJson(&writer, &state);
+    try std.testing.expectEqualStrings(
+        "{\"ok\":true,\"status\":\"success\",\"theme\":\"Vimix\",\"size\":24,\"x\":null,\"y\":null,\"output\":null}\n",
+        writer.buffered(),
+    );
 }
 
 test "outputs render advertised refresh rates and mode flags" {

@@ -113,6 +113,7 @@ pkgname = aqueous-session-git
 	depends = systemd
 	depends = ghostty
 	depends = grabit
+	depends = snapper
 	depends = wl-clipboard
 	depends = libnotify
 	depends = xdg-desktop-portal

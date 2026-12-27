@@ -20,10 +20,11 @@
     adds independent enumeration of unmanaged XWayland surfaces. Version 10 adds
     full-output direct scanout state to overlay-plane snapshots. Version 11 adds
     the pinned state flag for windows held by the pinboard overlay
-    (aqueous-pinboard-v1).
+    (aqueous-pinboard-v1). Version 12 adds a read-only query for the current
+    logical pointer position and containing output.
   </description>
 
-  <interface name="aqueous_window_info_manager_v1" version="11">
+  <interface name="aqueous_window_info_manager_v1" version="12">
     <description summary="window information factory">
       Create a one-shot information snapshot for an Aqueous toplevel.
     </description>
@@ -129,9 +130,25 @@
       </description>
       <arg name="id" type="new_id" interface="aqueous_unmanaged_snapshot_v1"/>
     </request>
+
+    <request name="get_cursor_position" since="12">
+      <description summary="query the current pointer position"/>
+    </request>
+
+    <event name="cursor_position" since="12">
+      <description summary="result of a cursor position query">
+        Coordinates are in the compositor's logical coordinate space and match
+        the logical geometry reported for windows and outputs. The output is
+        the connector containing the pointer, or empty when the pointer is not
+        over an enabled output. The query targets the default seat.
+      </description>
+      <arg name="x" type="int" summary="global logical x coordinate"/>
+      <arg name="y" type="int" summary="global logical y coordinate"/>
+      <arg name="output" type="string" summary="containing output connector, or empty"/>
+    </event>
   </interface>
 
-  <interface name="aqueous_window_info_v1" version="11">
+  <interface name="aqueous_window_info_v1" version="12">
     <description summary="one-shot window information snapshot">
       A read-only snapshot of compositor-owned state for one mapped toplevel.
       The state bitfield also reports stacking layer, snap, fixed-position,

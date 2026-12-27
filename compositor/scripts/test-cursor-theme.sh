@@ -88,6 +88,15 @@ done
 "${client_env[@]}" wlrctl pointer move 200 200
 sleep 0.1
 
+position_json=$("${client_env[@]}" "$AQUEOUSCTL_BIN" cursor --json)
+jq -e --arg output "$output_name" \
+    '.ok == true and .x == 200 and .y == 200 and .output == $output' \
+    <<<"$position_json" >/dev/null ||
+    die "cursor JSON query did not report moved pointer: $position_json"
+position_text=$("${client_env[@]}" "$AQUEOUSCTL_BIN" cursor)
+grep -Fxq "Position: 200, 200 ($output_name)" <<<"$position_text" ||
+    die "cursor text query did not report moved pointer: $position_text"
+
 cursor_extent() {
     local label=$1
     "${client_env[@]}" grim -o "$output_name" "$TEST_ROOT/$label-plain.png"
@@ -107,7 +116,9 @@ sleep 0.1
 [ "$(cursor_extent updated)" = 48x48 ] || die "stationary cursor did not update to 48x48"
 set_json=$("${client_env[@]}" "$AQUEOUSCTL_BIN" cursor set \
     --theme aqueous-cursor-updated --size 48 --json)
-jq -e '.ok == true and .theme == "aqueous-cursor-updated" and .size == 48' <<<"$set_json" >/dev/null ||
+jq -e --arg output "$output_name" \
+    '.ok == true and .theme == "aqueous-cursor-updated" and .size == 48 and .x == 200 and .y == 200 and .output == $output' \
+    <<<"$set_json" >/dev/null ||
     die "cursor JSON update did not acknowledge live state: $set_json"
 
 # A reload-time child is forked after the live change, proving Aqueous updated

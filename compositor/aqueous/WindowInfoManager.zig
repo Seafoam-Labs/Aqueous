@@ -47,7 +47,7 @@ pub fn init(manager: *WindowInfoManager) !void {
         .global = try wl.Global.create(
             server.wl_server,
             aqueous.WindowInfoManagerV1,
-            11,
+            12,
             *WindowInfoManager,
             manager,
             bind,
@@ -99,6 +99,7 @@ fn handleManagerRequest(
             const status = server.input_manager.setCursorConfig(std.mem.span(args.name), args.size);
             sendCursorTheme(resource, status);
         },
+        .get_cursor_position => sendCursorPosition(resource),
         .destroy => {},
     }
 }
@@ -112,6 +113,22 @@ fn sendCursorTheme(manager: *aqueous.WindowInfoManagerV1, status: InputManager.C
         .load_failed => .load_failed,
         .environment_failed => .environment_failed,
     }, config.themeZ().ptr, config.size);
+}
+
+fn sendCursorPosition(manager: *aqueous.WindowInfoManagerV1) void {
+    const position = server.aqueous.api.pointerPosition() orelse {
+        manager.sendCursorPosition(0, 0, "");
+        return;
+    };
+    const output_name: [*:0]const u8 = if (server.aqueous.api.pointerOutputId()) |output_id| blk: {
+        var outputs = server.om.outputs.iterator(.forward);
+        while (outputs.next()) |output| {
+            if (output.policyId() != output_id) continue;
+            if (output.wlr_output) |wlr_output| break :blk wlr_output.name;
+        }
+        break :blk "";
+    } else "";
+    manager.sendCursorPosition(position.x, position.y, output_name);
 }
 
 fn splitU64(value: u64) struct { u32, u32 } {

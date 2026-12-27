@@ -235,9 +235,15 @@ height = 300
         create(label='target')
         create()
         point()
+        cursor = ctl('cursor')
+        assert cursor['x'] == int(position()[0]) and cursor['y'] == int(position()[1]), (cursor, position())
+        assert cursor['output'] == 'HEADLESS-1', cursor
         g = window()['geometry']
         warp(0, 60.25, 40.75)
         assert position()==(g['x']+60.25, g['y']+40.75), position()
+        cursor = ctl('cursor')
+        assert cursor['x'] == int(g['x']+60.25) and cursor['y'] == int(g['y']+40.75), (cursor, g)
+        assert cursor['output'] == 'HEADLESS-1', cursor
         for x,y in [(0,0),(319+255/256,0),(0,239+255/256),(319+255/256,239+255/256)]:
             warp(0,x,y)
         for x,y in [(-1/256,20),(20,-1/256),(320,20),(20,240),(8388607,20)]:

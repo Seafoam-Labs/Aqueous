@@ -55,7 +55,8 @@ stable identifiers to request compositor-owned state. With window-info version
 9, windows and inspect also enumerate unmanaged XWayland override-redirect
 surfaces. JSON marks these as managed=false; generated rules use
 scope="override_redirect". Popup rules support opacity, focus=false, output,
-x and y. Shell snapshots/watch include unmanaged_window entities when the
+x and y. Window-info version 12 adds the current logical pointer position to
+cursor queries. Shell snapshots/watch include unmanaged_window entities when the
 compositor supports shell manager version 3. Output information is
 read from the event stream of zwlr_output_manager_v1. Its mutating operations
 include layout and cursor updates. Shell commands use the separate versioned
@@ -142,8 +143,13 @@ aqueous_shell_manager_v1 protocol for live state and typed policy actions.
 	and does not edit configuration files.
 
 *cursor [--json]*
-	Print the effective compositor cursor theme and base size. With *--json*,
-	print a stable object containing *ok*, *status*, *theme*, and *size*.
+	Print the effective compositor cursor theme, base size, and current pointer
+	position. With *--json*, print a stable object containing *ok*, *status*,
+	*theme*, *size*, *x*, *y*, and *output*. Coordinates are integers in the
+	compositor's logical layout space, matching window and output geometry; the
+	query targets the default seat. *output* is the connector containing the
+	pointer, or null when the pointer is not over an enabled output. *x*, *y*,
+	and *output* are null when the compositor predates window-info version 12.
 
 *cursor set --theme NAME --size SIZE [--json]*
 	Immediately apply an Xcursor theme and base size from 1 through 512 to every
@@ -151,7 +157,8 @@ aqueous_shell_manager_v1 protocol for live state and typed policy actions.
 	and applications subsequently launched by Aqueous inherit matching
 	*XCURSOR_THEME* and *XCURSOR_SIZE* values. Native Wayland clients may provide
 	their own cursor surfaces and are not forcibly restyled.
-	With *--json*, print the resulting state using the same fields as the query.
+	With *--json*, print the resulting state using the same fields as the query,
+	including the pointer position when window-info version 12 is available.
 
 	Environment files are read when a session starts and cannot mutate an
 	existing compositor. Desktop settings tools making a live change should
