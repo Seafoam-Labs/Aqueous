@@ -147,6 +147,40 @@ test "output transfer admits then reorders in every non-stacking layout" {
     }
 }
 
+test "dwindle suspended options retain a window's slot through the engine" {
+    const allocator = std.testing.allocator;
+    const area: types.Rect = .{ .x = 0, .y = 0, .width = 100, .height = 80 };
+    var snapshot: config.Snapshot = .{};
+    snapshot.default = .dwindle;
+    snapshot.options[@backingInt(config.LayoutId.dwindle)] = .{
+        .gaps_outer = 0,
+        .gaps_inner = 4,
+        .master_ratio = 0.5,
+        .border = types.Border.none,
+    };
+    const windows = [_]types.Window{ .{ .handle = 1 }, .{ .handle = 2 }, .{ .handle = 3 } };
+    const retained = [_]types.Handle{2};
+    var state: State = .{};
+    defer state.deinit(allocator);
+
+    const initial = try arrange(allocator, &state, &snapshot, area, &windows, 1, .{});
+    defer allocator.free(initial);
+    snapshot.options[@backingInt(config.LayoutId.dwindle)].suspended_handles = &retained;
+    const suspended = try arrange(allocator, &state, &snapshot, area, &.{ windows[0], windows[2] }, 1, .{});
+    defer allocator.free(suspended);
+    try std.testing.expectEqual(@as(usize, 2), suspended.len);
+    for (suspended) |placement| try std.testing.expect(placement.handle != 2);
+    try std.testing.expectEqual(@as(?u32, 1), orderIndex(&state, 2));
+
+    snapshot.options[@backingInt(config.LayoutId.dwindle)].suspended_handles = &.{};
+    const resumed = try arrange(allocator, &state, &snapshot, area, &windows, 1, .{});
+    defer allocator.free(resumed);
+    for (resumed, initial) |now, before| {
+        try std.testing.expectEqual(before.handle, now.handle);
+        try std.testing.expectEqual(before.geometry, now.geometry);
+    }
+}
+
 test "transferring a scrolling member retains its former column peers" {
     const allocator = std.testing.allocator;
     var snapshot: config.Snapshot = .{};

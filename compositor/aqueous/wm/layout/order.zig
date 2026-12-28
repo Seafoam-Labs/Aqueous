@@ -12,9 +12,21 @@ pub const State = struct {
     }
 
     pub fn sync(state: *State, allocator: std.mem.Allocator, windows: []const types.Window) !void {
+        return state.syncWithRetained(allocator, windows, &.{});
+    }
+
+    /// Like `sync`, but keeps existing entries for retained handles even while
+    /// they are absent from `windows`. Retained handles that were not already
+    /// members are not admitted; they must return through `windows`.
+    pub fn syncWithRetained(
+        state: *State,
+        allocator: std.mem.Allocator,
+        windows: []const types.Window,
+        retained: []const types.Handle,
+    ) !void {
         var write: usize = 0;
         for (state.items.items) |handle| {
-            if (containsWindow(windows, handle)) {
+            if (containsWindow(windows, handle) or std.mem.indexOfScalar(types.Handle, retained, handle) != null) {
                 state.items.items[write] = handle;
                 write += 1;
             }
@@ -58,6 +70,20 @@ test "sync retains live order, drops stale, and appends new handles" {
     try state.sync(std.testing.allocator, &.{ .{ .handle = 1 }, .{ .handle = 2 } });
     try state.sync(std.testing.allocator, &.{ .{ .handle = 3 }, .{ .handle = 1 } });
     try std.testing.expectEqualSlices(types.Handle, &.{ 1, 3 }, state.items.items);
+}
+
+test "sync with retained keeps suspended members and drops absent handles" {
+    var state: State = .{};
+    defer state.deinit(std.testing.allocator);
+    try state.syncWithRetained(std.testing.allocator, &.{ .{ .handle = 1 }, .{ .handle = 2 }, .{ .handle = 3 } }, &.{});
+    try state.syncWithRetained(std.testing.allocator, &.{ .{ .handle = 1 }, .{ .handle = 3 } }, &.{2});
+    try std.testing.expectEqualSlices(types.Handle, &.{ 1, 2, 3 }, state.items.items);
+    // Dropping retention allows the suspended member to leave.
+    try state.syncWithRetained(std.testing.allocator, &.{ .{ .handle = 1 }, .{ .handle = 3 } }, &.{});
+    try std.testing.expectEqualSlices(types.Handle, &.{ 1, 3 }, state.items.items);
+    // A retained handle that was never a member is not admitted.
+    try state.syncWithRetained(std.testing.allocator, &.{.{ .handle = 1 }}, &.{4});
+    try std.testing.expectEqualSlices(types.Handle, &.{1}, state.items.items);
 }
 
 test "reorder follows a preferred projection" {

@@ -495,6 +495,8 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
         if (aqueous.layout_overrides.get(layout_key)) |override| output_layout.default = override;
         var managed: std.ArrayListUnmanaged(layout_types.Window) = .empty;
         defer managed.deinit(util.gpa);
+        var suspended: std.ArrayListUnmanaged(layout_types.Handle) = .empty;
+        defer suspended.deinit(util.gpa);
         var requested: std.ArrayListUnmanaged(layout_types.Placement) = .empty;
         defer requested.deinit(util.gpa);
         var focusable: std.ArrayListUnmanaged(layout_types.Window) = .empty;
@@ -505,6 +507,7 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
         var new_floats: std.ArrayListUnmanaged(layout_types.Handle) = .empty;
         defer new_floats.deinit(util.gpa);
         try managed.ensureTotalCapacity(util.gpa, output.windows.len);
+        try suspended.ensureTotalCapacity(util.gpa, output.windows.len);
         try requested.ensureTotalCapacity(util.gpa, output.windows.len);
         try focusable.ensureTotalCapacity(util.gpa, output.windows.len);
         try new_floats.ensureTotalCapacity(util.gpa, output.windows.len);
@@ -564,10 +567,12 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
                 fullscreen_owner = window.handle;
             }
             if (state.kind() == .minimized or state.iconic_unmapped) {
+                suspended.appendAssumeCapacity(window.handle);
                 requested.appendAssumeCapacity(.{ .handle = window.handle, .geometry = .empty, .z_order = -1, .visible = false, .border = .none, .tiling = .untiled });
                 continue;
             }
             if (effect.fullscreen) {
+                suspended.appendAssumeCapacity(window.handle);
                 requested.appendAssumeCapacity(.{
                     .handle = window.handle,
                     .geometry = output.area,
@@ -581,6 +586,7 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
                 continue;
             }
             if (state.kind() == .maximized) {
+                suspended.appendAssumeCapacity(window.handle);
                 const max_area = if (aqueous.config.wm.maximize_full_output) output.area else usable_area;
                 const max_z: i32 = if (aqueous.layoutIsFloating(layout_key)) stacking.floating_band else stacking.maximized_band;
                 // Reserve shell-drawn titlebar extents so a maximized decorated
@@ -602,6 +608,7 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
                 continue;
             }
             if (state.kind() == .floating) {
+                suspended.appendAssumeCapacity(window.handle);
                 // Keep a newly parented XDG transient out of ordinary floating
                 // placement while its initial 0x0 configure asks the client for
                 // a natural size. Otherwise the generic floating fallback would
@@ -673,6 +680,7 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
                 std.mem.swap(layout_types.Window, &managed.items[0], &managed.items[managed.items.len - 1]);
             }
         }
+        for (&output_layout.options) |*options| options.suspended_handles = suspended.items;
         // Admission focus is resolved only after workspace/focusability rules,
         // so apply focus-sensitive visuals in a second pass using the focus
         // target which Seat.manageFinish() will commit this transaction.

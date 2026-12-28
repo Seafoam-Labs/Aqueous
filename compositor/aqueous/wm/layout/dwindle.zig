@@ -56,8 +56,14 @@ pub fn arrange(allocator: std.mem.Allocator, state: *State, usable_area: types.R
     if (dwindle_options.split_focused) return arrangeTree(allocator, state, usable_area, windows, options, dwindle_options);
     if (state.root) |root| destroyTree(allocator, root);
     state.root = null;
-    try state.order.sync(allocator, windows);
-    const handles = state.order.items.items;
+    try state.order.syncWithRetained(allocator, windows, options.suspended_handles);
+    var active: std.ArrayListUnmanaged(types.Handle) = .empty;
+    defer active.deinit(allocator);
+    try active.ensureTotalCapacity(allocator, windows.len);
+    for (state.order.items.items) |handle| {
+        if (isActive(handle, windows)) active.appendAssumeCapacity(handle);
+    }
+    const handles = active.items;
     const result = try allocator.alloc(types.Placement, handles.len);
     var area = layoutArea(usable_area, windows, options);
     var vertical = dwindle_options.start_vertical;
@@ -92,6 +98,15 @@ fn contains(area: types.Rect, child: types.Rect) bool {
 
 fn overflowPlacement(handle: types.Handle) types.Placement {
     return .{ .handle = handle, .overflow = true, .geometry = .empty, .visible = false, .z_order = 0, .border = .none };
+}
+
+fn isActive(handle: types.Handle, windows: []const types.Window) bool {
+    for (windows) |window| if (window.handle == handle) return true;
+    return false;
+}
+
+fn isSuspended(handle: types.Handle, options: types.Options) bool {
+    return std.mem.indexOfScalar(types.Handle, options.suspended_handles, handle) != null;
 }
 
 fn windowMinimum(handle: types.Handle, windows: []const types.Window) types.Size {
@@ -187,14 +202,14 @@ fn arrangeTree(allocator: std.mem.Allocator, state: *State, usable_area: types.R
 
     // Drop windows that left this layout; each sibling takes over the space.
     while (state.root) |root| {
-        const stale = findStale(root, windows) orelse break;
+        const stale = findStale(root, windows, options) orelse break;
         removeLeaf(allocator, state, stale);
     }
 
     if (state.root) |root| {
         for ([_]?types.Handle{ dwindle_options.focused, options.new_window_anchor }) |candidate| {
             const handle = candidate orelse continue;
-            if (findLeaf(root, handle) != null) state.last_focused = handle;
+            if (isActive(handle, windows) and findLeaf(root, handle) != null) state.last_focused = handle;
         }
     }
 
@@ -220,11 +235,14 @@ fn arrangeTree(allocator: std.mem.Allocator, state: *State, usable_area: types.R
     if (state.root) |root| place(root, area, windows, options, dwindle_options, &placements);
     for (rejected.items) |handle| placements.appendAssumeCapacity(overflowPlacement(handle));
 
-    // Keep the published order in tree order so order-based queries and
-    // swaps agree with what is on screen.
+    // Keep the published order in tree order, including suspended leaves
+    // that intentionally have no placement, so order-based queries and swaps
+    // agree with the split tree.
     state.order.items.clearRetainingCapacity();
-    try state.order.items.ensureTotalCapacity(allocator, placements.items.len);
-    for (placements.items) |placement| state.order.items.appendAssumeCapacity(placement.handle);
+    const leaf_count = if (state.root) |root| treeLeafCount(root) else 0;
+    try state.order.items.ensureTotalCapacity(allocator, leaf_count + rejected.items.len);
+    if (state.root) |root| appendTreeOrder(root, &state.order.items);
+    for (rejected.items) |handle| state.order.items.appendAssumeCapacity(handle);
     return placements.toOwnedSlice(allocator);
 }
 
@@ -239,7 +257,14 @@ fn insert(allocator: std.mem.Allocator, state: *State, handle: types.Handle, anc
         state.root = leaf;
         return true;
     };
-    const target = (if (anchor) |value| findLeaf(root, value) else null) orelse lastLeaf(root);
+    const target = blk: {
+        if (anchor) |value| {
+            if (isActive(value, windows)) {
+                if (findLeaf(root, value)) |leaf| break :blk leaf;
+            }
+        }
+        break :blk lastActiveLeaf(root, windows) orelse lastLeaf(root);
+    };
     var depth: u32 = 0;
     var ancestor = target.parent;
     while (ancestor) |parent| : (ancestor = parent.parent) depth += 1;
@@ -286,18 +311,28 @@ fn replaceChild(state: *State, parent: ?*Node, old: *Node, new: *Node) void {
 
 fn place(node: *Node, area: types.Rect, windows: []const types.Window, options: types.Options, dwindle_options: Options, out: *std.ArrayListUnmanaged(types.Placement)) void {
     switch (node.kind) {
-        .leaf => |handle| out.appendAssumeCapacity(makePlacement(handle, area, windows, options)),
+        .leaf => |handle| {
+            if (!isActive(handle, windows)) return;
+            out.appendAssumeCapacity(makePlacement(handle, area, windows, options));
+        },
         .branch => |branch| {
             const pair = split(area, branch.vertical, dwindle_options.split_ratio, options.gaps_inner, dwindle_options.reverse);
             if (!contains(area, pair.primary) or !contains(area, pair.remainder) or
                 !fits(pair.primary, firstLeaf(branch.first), windows, options) or
                 !fits(pair.remainder, firstLeaf(branch.second), windows, options))
             {
-                // Collapse this subtree to its first window. Keep all other
-                // handles in tree order for the workspace transfer planner.
+                // Collapse this subtree to its first active window. Keep all
+                // other active handles in tree order for the transfer planner.
                 const start = out.items.len;
-                overflowTree(node, out);
-                out.items[start] = makePlacement(firstLeaf(node), area, windows, options);
+                const visible = firstActiveLeaf(node, windows);
+                overflowTree(node, out, windows);
+                if (visible) |handle| {
+                    if (out.items.len > start) {
+                        out.items[start] = makePlacement(handle, area, windows, options);
+                    } else {
+                        out.appendAssumeCapacity(makePlacement(handle, area, windows, options));
+                    }
+                }
                 return;
             }
             place(branch.first, pair.primary, windows, options, dwindle_options, out);
@@ -313,12 +348,36 @@ fn firstLeaf(node: *const Node) types.Handle {
     };
 }
 
-fn overflowTree(node: *const Node, out: *std.ArrayListUnmanaged(types.Placement)) void {
+fn firstActiveLeaf(node: *const Node, windows: []const types.Window) ?types.Handle {
+    return switch (node.kind) {
+        .leaf => |handle| if (isActive(handle, windows)) handle else null,
+        .branch => |branch| firstActiveLeaf(branch.first, windows) orelse firstActiveLeaf(branch.second, windows),
+    };
+}
+
+fn overflowTree(node: *const Node, out: *std.ArrayListUnmanaged(types.Placement), windows: []const types.Window) void {
     switch (node.kind) {
-        .leaf => |handle| out.appendAssumeCapacity(overflowPlacement(handle)),
+        .leaf => |handle| if (isActive(handle, windows)) out.appendAssumeCapacity(overflowPlacement(handle)),
         .branch => |branch| {
-            overflowTree(branch.first, out);
-            overflowTree(branch.second, out);
+            overflowTree(branch.first, out, windows);
+            overflowTree(branch.second, out, windows);
+        },
+    }
+}
+
+fn treeLeafCount(node: *const Node) usize {
+    return switch (node.kind) {
+        .leaf => 1,
+        .branch => |branch| treeLeafCount(branch.first) + treeLeafCount(branch.second),
+    };
+}
+
+fn appendTreeOrder(node: *const Node, items: *std.ArrayListUnmanaged(types.Handle)) void {
+    switch (node.kind) {
+        .leaf => |handle| items.appendAssumeCapacity(handle),
+        .branch => |branch| {
+            appendTreeOrder(branch.first, items);
+            appendTreeOrder(branch.second, items);
         },
     }
 }
@@ -358,12 +417,17 @@ fn findLeaf(node: *Node, handle: types.Handle) ?*Node {
     };
 }
 
-fn findStale(node: *Node, windows: []const types.Window) ?*Node {
+fn findStale(node: *Node, windows: []const types.Window, options: types.Options) ?*Node {
     return switch (node.kind) {
-        .leaf => |handle| for (windows) |window| {
-            if (window.handle == handle) break null;
-        } else node,
-        .branch => |branch| findStale(branch.first, windows) orelse findStale(branch.second, windows),
+        .leaf => |handle| if (isActive(handle, windows) or isSuspended(handle, options)) null else node,
+        .branch => |branch| findStale(branch.first, windows, options) orelse findStale(branch.second, windows, options),
+    };
+}
+
+fn lastActiveLeaf(node: *Node, windows: []const types.Window) ?*Node {
+    return switch (node.kind) {
+        .leaf => |handle| if (isActive(handle, windows)) node else null,
+        .branch => |branch| lastActiveLeaf(branch.second, windows) orelse lastActiveLeaf(branch.first, windows),
     };
 }
 
@@ -474,6 +538,102 @@ test "split focused gives a closed window's space to its sibling and supports sw
     // Turning the option off drops the tree and returns to ordinary dwindle.
     a.free(try arrange(a, &state, area, &.{ .{ .handle = 2 }, .{ .handle = 3 } }, options, .{}));
     try std.testing.expectEqual(@as(?*Node, null), state.root);
+}
+
+test "ordinary dwindle restores a suspended window to its original slot" {
+    const a = std.testing.allocator;
+    const area: types.Rect = .{ .x = 0, .y = 0, .width = 100, .height = 80 };
+    const options: types.Options = .{ .gaps_outer = 0, .gaps_inner = 4, .master_ratio = 0.5 };
+    const windows = [_]types.Window{ .{ .handle = 1 }, .{ .handle = 2 }, .{ .handle = 3 } };
+    const retained = [_]types.Handle{2};
+    var state: State = .{};
+    defer state.deinit(a);
+
+    const initial = try arrange(a, &state, area, &windows, options, .{});
+    defer a.free(initial);
+
+    var suspended_options = options;
+    suspended_options.suspended_handles = &retained;
+    const suspended = try arrange(a, &state, area, &.{ windows[0], windows[2] }, suspended_options, .{});
+    defer a.free(suspended);
+    try std.testing.expectEqual(@as(usize, 2), suspended.len);
+    for (suspended) |placement| try std.testing.expect(placement.handle != 2);
+    try std.testing.expectEqualSlices(types.Handle, &.{ 1, 2, 3 }, state.order.items.items);
+
+    const resumed = try arrange(a, &state, area, &windows, options, .{});
+    defer a.free(resumed);
+    try std.testing.expectEqual(@as(usize, 3), resumed.len);
+    for (resumed, initial) |now, before| {
+        try std.testing.expectEqual(before.handle, now.handle);
+        try std.testing.expectEqual(before.geometry, now.geometry);
+    }
+}
+
+test "split focused restores a suspended leaf and keeps its order" {
+    const a = std.testing.allocator;
+    const area: types.Rect = .{ .x = 0, .y = 0, .width = 100, .height = 80 };
+    const options: types.Options = .{ .gaps_outer = 0, .gaps_inner = 4 };
+    const split_options: Options = .{ .split_focused = true };
+    const windows = [_]types.Window{ .{ .handle = 1 }, .{ .handle = 2 }, .{ .handle = 3 } };
+    const retained = [_]types.Handle{2};
+    var state: State = .{};
+    defer state.deinit(a);
+
+    const initial = try arrange(a, &state, area, &windows, options, split_options);
+    defer a.free(initial);
+    try std.testing.expectEqualSlices(types.Handle, &.{ 1, 2, 3 }, state.order.items.items);
+
+    var suspended_options = options;
+    suspended_options.suspended_handles = &retained;
+    const suspended = try arrange(a, &state, area, &.{ windows[0], windows[2] }, suspended_options, split_options);
+    defer a.free(suspended);
+    try std.testing.expectEqual(@as(usize, 2), suspended.len);
+    for (suspended) |placement| try std.testing.expect(placement.handle != 2);
+    try std.testing.expectEqualSlices(types.Handle, &.{ 1, 2, 3 }, state.order.items.items);
+
+    const resumed = try arrange(a, &state, area, &windows, options, split_options);
+    defer a.free(resumed);
+    try std.testing.expectEqual(@as(usize, 3), resumed.len);
+    for (resumed, initial) |now, before| {
+        try std.testing.expectEqual(before.handle, now.handle);
+        try std.testing.expectEqual(before.geometry, now.geometry);
+    }
+
+    // A suspended handle that is genuinely removed next cycle is pruned.
+    const pruned = try arrange(a, &state, area, &.{ windows[0], windows[2] }, options, split_options);
+    defer a.free(pruned);
+    try std.testing.expectEqualSlices(types.Handle, &.{ 1, 3 }, state.order.items.items);
+}
+
+test "split focused overflow skips suspended leaves" {
+    const a = std.testing.allocator;
+    const area: types.Rect = .{ .x = 0, .y = 0, .width = 100, .height = 80 };
+    const options: types.Options = .{ .gaps_outer = 0, .gaps_inner = 4 };
+    const split_options: Options = .{ .split_focused = true };
+    const windows = [_]types.Window{ .{ .handle = 1 }, .{ .handle = 2 } };
+    const retained = [_]types.Handle{1};
+    var state: State = .{};
+    defer state.deinit(a);
+
+    const initial = try arrange(a, &state, area, &windows, options, split_options);
+    defer a.free(initial);
+
+    var suspended_options = options;
+    suspended_options.suspended_handles = &retained;
+    const large = [_]types.Window{.{ .handle = 2, .min_width = 200 }};
+    const overflowed = try arrange(a, &state, area, &large, suspended_options, split_options);
+    defer a.free(overflowed);
+    try std.testing.expectEqual(@as(usize, 1), overflowed.len);
+    try std.testing.expectEqual(@as(types.Handle, 2), overflowed[0].handle);
+    try std.testing.expect(!overflowed[0].overflow);
+    try std.testing.expectEqualSlices(types.Handle, &.{ 1, 2 }, state.order.items.items);
+
+    const resumed = try arrange(a, &state, area, &windows, options, split_options);
+    defer a.free(resumed);
+    for (resumed, initial) |now, before| {
+        try std.testing.expectEqual(before.handle, now.handle);
+        try std.testing.expectEqual(before.geometry, now.geometry);
+    }
 }
 
 test "reverse dwindle horizontally mirrors placements" {
