@@ -455,6 +455,11 @@ fn handleCommit(listener: *wl.Listener(*wlr.Surface), _: *wlr.Surface) void {
                 );
 
                 window.setDimensions(@intCast(toplevel.geometry.width), @intCast(toplevel.geometry.height));
+                // Before the last configure is acked, this may be the answer to an older one.
+                const base = toplevel.wlr_toplevel.base;
+                if (mapped and base.configure_idle == null and base.configure_list.empty()) {
+                    window.adoptClientSize(@intCast(toplevel.geometry.width), @intCast(toplevel.geometry.height));
+                }
             } else if (mapped and (old_geometry.x != toplevel.geometry.x or
                 old_geometry.y != toplevel.geometry.y))
             {

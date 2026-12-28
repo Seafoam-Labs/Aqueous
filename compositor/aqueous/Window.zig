@@ -1192,6 +1192,19 @@ pub fn setDimensions(window: *Window, width: u31, height: u31) void {
     }
 }
 
+/// Record a size the client chose, so placements neither restore the old one nor skip a configure that matches it.
+pub fn adoptClientSize(window: *Window, width: u31, height: u31) void {
+    if (window.interactive != .none or server.pinboard.isPinnedHandle(@bitCast(window.ref))) return;
+    // The size may belong to a state that policy has not applied yet.
+    if (window.wm_scheduled.fullscreen_requested != .no_request or
+        window.wm_scheduled.maximize_requested != .no_request) return;
+    const sent_width = window.configure_sent.width orelse return;
+    const sent_height = window.configure_sent.height orelse return;
+    if (!server.aqueous.adoptClientSize(@bitCast(window.ref), sent_width, sent_height, width, height)) return;
+    window.configure_sent.width = width;
+    window.configure_sent.height = height;
+}
+
 pub fn setDecorationHint(window: *Window, hint: aqueous.WindowV1.DecorationHint) void {
     window.wm_scheduled.decoration_hint = hint;
     if (hint != window.wm_sent.decoration_hint) {

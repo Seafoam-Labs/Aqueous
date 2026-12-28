@@ -458,6 +458,14 @@ static bool request_state(struct app *app, const char *command) {
         xdg_toplevel_unset_maximized(app->toplevel);
     } else if (strcmp(command, "minimize") == 0) {
         xdg_toplevel_set_minimized(app->toplevel);
+    } else if (strcmp(command, "fullscreen") == 0) {
+        xdg_toplevel_set_fullscreen(app->toplevel, NULL);
+    } else if (strcmp(command, "early-fullscreen") == 0) {
+        // Resize without waiting for the configure.
+        xdg_toplevel_set_fullscreen(app->toplevel, NULL);
+        if (!attach_buffer(app, 1280, 720)) return false;
+    } else if (strcmp(command, "unfullscreen") == 0 || strcmp(command, "leave-fullscreen") == 0) {
+        xdg_toplevel_unset_fullscreen(app->toplevel);
     } else {
         return false;
     }
@@ -500,8 +508,9 @@ int main(int argc, char **argv) {
          strcmp(mode, "move-hold") != 0 &&
          strcmp(mode, "maximize") != 0 &&
          strcmp(mode, "maximize-move") != 0 &&
-         strcmp(mode, "minimize") != 0)) {
-        fprintf(stderr, "usage: %s SYNC_DIR APP_ID [idle|clicks|move-only|move-resize|move-hold|maximize|maximize-move|minimize]\n", argv[0]);
+         strcmp(mode, "minimize") != 0 &&
+         strcmp(mode, "self-resize") != 0)) {
+        fprintf(stderr, "usage: %s SYNC_DIR APP_ID [idle|clicks|move-only|move-resize|move-hold|maximize|maximize-move|minimize|self-resize]\n", argv[0]);
         return 2;
     }
     struct app app = {
@@ -579,6 +588,22 @@ int main(int argc, char **argv) {
             !publish_marker(&app, "minimize-done") ||
             !wait_for_marker(&app, "finish")) {
             fail(&app, "minimize command failed");
+        }
+    } else if (strcmp(mode, "self-resize") == 0) {
+        if (!wait_for_marker(&app, "self-resize") ||
+            !attach_buffer(&app, 480, 300) ||
+            !roundtrip(&app) ||
+            !publish_marker(&app, "self-resize-done") ||
+            !request_state(&app, "fullscreen") ||
+            !publish_marker(&app, "fullscreen-done") ||
+            !request_state(&app, "unfullscreen") ||
+            !publish_marker(&app, "unfullscreen-done") ||
+            !request_state(&app, "early-fullscreen") ||
+            !publish_marker(&app, "early-fullscreen-done") ||
+            !request_state(&app, "leave-fullscreen") ||
+            !publish_marker(&app, "leave-fullscreen-done") ||
+            !wait_for_marker(&app, "finish")) {
+            fail(&app, "self-resize command failed");
         }
     } else if (strcmp(mode, "move-only") == 0 || strcmp(mode, "move-resize") == 0 ||
                strcmp(mode, "move-hold") == 0) {

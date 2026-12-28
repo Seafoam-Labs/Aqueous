@@ -21,3 +21,9 @@ width = 320
 height = 200
 x = 180
 y = 120
+
+[[window]]
+app_id = "aqueous.self-resize"
+floating = true
+width = 1280
+height = 720

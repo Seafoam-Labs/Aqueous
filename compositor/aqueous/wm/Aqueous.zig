@@ -3697,6 +3697,27 @@ pub fn clientWindowUsesFloatingLayout(
     }, handle);
 }
 
+/// Returns false when policy owns the window's current size.
+pub fn adoptClientSize(aqueous: *Aqueous, handle: layout_types.Handle, sent_width: i32, sent_height: i32, width: i32, height: i32) bool {
+    if (!aqueous.mode.runsInternal() or aqueous.api.windowIsFullscreen(handle)) return false;
+    const state = aqueous.window_states.get(handle) orelse return false;
+    if (state.geometry_state != .normal or state.snap_state != .none) return false;
+    const workspace = aqueous.api.windowWorkspace(handle) orelse return false;
+    const key: LayoutStateKey = .{ .output = workspace.output_id, .workspace = workspace.workspace_number };
+    const layout_floating = aqueous.ownsFloatingLayoutGeometry(key, handle);
+    if (state.presentation != .floating and !layout_floating) return false;
+    var rect = if (layout_floating) blk: {
+        const layout_state = aqueous.layout_states.getPtr(key) orelse return false;
+        break :blk layout_engine.floatingGeometry(layout_state, handle) orelse return false;
+    } else state.floating_geometry;
+    if (rect.width <= 0 or rect.height <= 0) return false;
+    // Policy has a newer size that is not sent yet.
+    if (rect.width != sent_width or rect.height != sent_height) return false;
+    rect.width = width;
+    rect.height = height;
+    return aqueous.storeFreeformGeometry(key, handle, state, layout_floating, rect);
+}
+
 /// Read the existing layout order; shell refresh already diffs changed entities.
 pub fn clientWindowLayoutIndex(aqueous: *Aqueous, handle: layout_types.Handle) ?u32 {
     if (!aqueous.mode.runsInternal()) return null;

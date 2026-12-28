@@ -172,6 +172,16 @@ wait_geometry_changed() {
     die "timed out waiting for $app_id geometry to change from $prior"
 }
 
+wait_geometry() {
+    local app_id=$1 wanted=$2 actual=""
+    for _ in $(seq 1 160); do
+        actual=$(window_json "$app_id" | geometry)
+        [ "$actual" = "$wanted" ] && return 0
+        sleep 0.05
+    done
+    die "$app_id geometry is $actual, expected $wanted"
+}
+
 wait_focused() {
     local app_id=$1 json=""
     for _ in $(seq 1 160); do
@@ -386,4 +396,19 @@ for pid in "${STACK_PIDS[@]}"; do
 done
 STACK_PIDS=()
 
-echo "PASS: xdg floating requests, dock restoration, and overlap focus work"
+# Floated at the output size, so fullscreen asks for the size configured before
+# the client resized itself.
+SELF_RESIZE_SYNC="$TEST_ROOT/self-resize-sync"
+start_idle_fixture aqueous.self-resize "$SELF_RESIZE_SYNC" "$TEST_ROOT/self-resize.log" self-resize
+for step in "self-resize 480 300" "fullscreen 1280 720" "unfullscreen 480 300" \
+    "early-fullscreen 1280 720" "leave-fullscreen 480 300"; do
+    read -r command width height <<<"$step"
+    touch "$SELF_RESIZE_SYNC/$command"
+    wait_stack_marker "${STACK_PIDS[0]}" "$SELF_RESIZE_SYNC" "$command-done" "$TEST_ROOT/self-resize.log"
+    wait_geometry aqueous.self-resize $'0\t0\t'"$width"$'\t'"$height"
+done
+touch "$SELF_RESIZE_SYNC/finish"
+wait "${STACK_PIDS[0]}" || die "self-resize fixture failed"
+STACK_PIDS=()
+
+echo "PASS: xdg floating requests, dock restoration, overlap focus, and client-chosen sizes work"
