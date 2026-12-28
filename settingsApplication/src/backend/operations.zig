@@ -2622,6 +2622,21 @@ test "schema ids are unique and defaults validate" {
     }
 }
 
+test "accessibility screen reader select round trips and rejects unknown values" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const spec = schema.find("accessibility.screen_reader").?;
+    for (spec.options) |option| {
+        const encoded = try encodeTomlValue(allocator, spec, .{ .string = option });
+        const expected = try std.fmt.allocPrint(allocator, "\"{s}\"", .{option});
+        try std.testing.expectEqualStrings(expected, encoded);
+        try validateFieldRaw(spec, encoded);
+    }
+    try std.testing.expectError(error.InvalidSelection, encodeTomlValue(allocator, spec, .{ .string = "on" }));
+    try std.testing.expectError(error.InvalidSelection, validateFieldRaw(spec, "\"on\""));
+}
+
 test "rotation fields project device defaults and validate finite angles" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

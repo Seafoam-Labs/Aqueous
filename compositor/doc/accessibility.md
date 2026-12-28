@@ -112,7 +112,8 @@ input-inert and absent from accessible semantics.
 ## Policy, sessions, and status
 
 `[accessibility] screen_reader` accepts `auto`, `enabled`, and `disabled` in
-`wm.toml`. `auto` follows the session's sampled GNOME screen-reader state;
+`wm.toml`; the default is `disabled`. `auto` follows the session's sampled
+GNOME screen-reader state;
 `enabled` permits monitoring; `disabled` immediately clears watches, grabs,
 and pointer requesters. In a real session the compositor also publishes the
 policy at `$XDG_RUNTIME_DIR/<instance>/a11y-screen-reader-policy`; the session

@@ -231,8 +231,9 @@ pub const Snapshot = struct {
     color_filter: color_filter.Mode = .off,
     /// Filter strength 0–1; 1 is full correction, 0 is identity.
     color_filter_strength: f64 = 1,
-    /// Screen-reader policy. `auto` follows the session accessibility state.
-    screen_reader: ScreenReaderPolicy = .auto,
+    /// Screen-reader policy. Disabled by default; `auto` follows the session
+    /// accessibility state only when explicitly selected.
+    screen_reader: ScreenReaderPolicy = .disabled,
     /// Startup-only diagnostic flip/fence trace (wlroots AQUEOUS_TRACE_FLIP).
     /// Logs slow page-flips plus color-pipeline and image-description changes.
     trace_flip: bool = false,
@@ -679,6 +680,8 @@ test "accessibility color filter parses modes and clamps strength" {
 test "accessibility screen reader policy parses and preserves invalid values" {
     var snapshot: Snapshot = .{};
     var layout_snapshot: layout.Snapshot = .{};
+    try std.testing.expectEqual(ScreenReaderPolicy.disabled, snapshot.screen_reader);
+    apply(&snapshot, &layout_snapshot, "[accessibility]\nscreen_reader = \"auto\"");
     try std.testing.expectEqual(ScreenReaderPolicy.auto, snapshot.screen_reader);
     apply(&snapshot, &layout_snapshot, "[accessibility]\nscreen_reader = \"enabled\"");
     try std.testing.expectEqual(ScreenReaderPolicy.enabled, snapshot.screen_reader);

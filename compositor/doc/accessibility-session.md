@@ -41,8 +41,8 @@ so logout stops it, while locking and unlocking do not stop it.
 The compositor publishes `[accessibility] screen_reader` as
 `$XDG_RUNTIME_DIR/<instance>/a11y-screen-reader-policy` in a real session.
 The running owner reads that file as the runtime source of truth and falls
-back to `AQUEOUS_SCREEN_READER=auto|enabled|disabled` (default `auto`) when
-the compositor has not written it. Session wrapper startup continues to use
+back to `AQUEOUS_SCREEN_READER=auto|enabled|disabled` (default `disabled`)
+when the compositor has not written it. Session wrapper startup continues to use
 `AQUEOUS_SCREEN_READER` and the sampled GSettings value so a stale file from
 an earlier compositor instance cannot alter environment propagation.
 

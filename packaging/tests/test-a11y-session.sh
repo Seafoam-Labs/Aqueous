@@ -395,7 +395,7 @@ for mode in uwsm dbus systemctl; do
         AQUEOUS_SCREEN_READER AQUEOUS_A11Y_SESSION AQUEOUS_A11Y_PRODUCTION AQUEOUS_NESTED AQUEOUS_TEST_SESSION AQUEOUS_TEST; do
         grep -F "$key" "$capture" >/dev/null
     done
-    grep -F 'policy=auto' "$capture" >/dev/null
+    grep -F 'policy=disabled' "$capture" >/dev/null
     grep -F 'optin=0' "$capture" >/dev/null
     grep -F 'production=1' "$capture" >/dev/null
     grep -F 'aqueous-a11y.service' "$capture" >/dev/null
@@ -404,7 +404,7 @@ done
 : > "$base/init-bus-failure"
 run_init_capture bus-failure "$base/init-bus-failure"
 grep -F 'GTK_A11Y' "$base/init-bus-failure" >/dev/null
-grep -F 'policy=auto' "$base/init-bus-failure" >/dev/null
+grep -F 'policy=disabled' "$base/init-bus-failure" >/dev/null
 grep -F 'production=1' "$base/init-bus-failure" >/dev/null
 grep -F 'aqueous-a11y.service' "$base/init-bus-failure" >/dev/null
 : > "$base/init-nested"

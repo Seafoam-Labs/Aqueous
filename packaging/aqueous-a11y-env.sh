@@ -62,7 +62,7 @@ aq_a11y_write_owner_status() {
 }
 
 aq_a11y_policy() {
-    _aq_a11y_policy=${AQUEOUS_SCREEN_READER:-auto}
+    _aq_a11y_policy=${AQUEOUS_SCREEN_READER:-disabled}
     if [ "${AQUEOUS_A11Y_RUNTIME_POLICY:-0}" = 1 ]; then
         _aq_a11y_policy_file=$(aq_a11y_policy_file)
         if [ -f "$_aq_a11y_policy_file" ] && [ ! -L "$_aq_a11y_policy_file" ]; then
@@ -88,7 +88,7 @@ aq_a11y_environment() {
 
     # Carry the policy and session markers into the user manager as well, so
     # the Orca owner sees the same real/isolated context as this wrapper.
-    export AQUEOUS_SCREEN_READER="${AQUEOUS_SCREEN_READER:-auto}"
+    export AQUEOUS_SCREEN_READER="${AQUEOUS_SCREEN_READER:-disabled}"
     export AQUEOUS_A11Y_SESSION="${AQUEOUS_A11Y_SESSION:-0}"
     export AQUEOUS_NESTED="${AQUEOUS_NESTED:-0}"
     export AQUEOUS_TEST_SESSION="${AQUEOUS_TEST_SESSION:-0}"

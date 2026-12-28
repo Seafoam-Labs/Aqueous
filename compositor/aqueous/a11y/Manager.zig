@@ -45,7 +45,7 @@ pub const StatusSnapshot = struct {
 };
 
 launch_allowed: bool = false,
-policy: Policy = .auto,
+policy: Policy = .disabled,
 monitoring_enabled: bool = false,
 started: bool = false,
 bus_available: bool = false,

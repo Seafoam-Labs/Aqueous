@@ -93,8 +93,8 @@ environment or starts session services. A separate window manager or output
 manager is not required.
 
 The [accessibility] screen_reader key accepts auto, enabled, or disabled.
-The default auto policy follows the session screen-reader state exported by
-the session wrappers. enabled permits keyboard monitoring after the manager
+The default disabled policy keeps the screen reader off; the auto policy
+follows the session screen-reader state exported by the session wrappers. enabled permits keyboard monitoring after the manager
 starts; disabled releases all watches, grabs, and pointer requesters and
 prevents their use. In a real session the policy is also published to the
 screen-reader session owner so it can start or stop its own Orca process at

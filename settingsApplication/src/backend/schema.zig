@@ -132,6 +132,7 @@ pub const fields = [_]Field{
 
     s("accessibility.color_filter", .appearance, "Colorblind filter", "Daltonization remaps confused hues; monochrome desaturates to grayscale. Applied at the display output, not to screenshots.", .wm, "accessibility", "color_filter", "off", &.{ "off", "protanopia", "deuteranopia", "tritanopia", "monochrome" }),
     f("accessibility.color_filter_strength", .appearance, "Colorblind filter strength", "0 is no correction, 1 is full correction.", .wm, "accessibility", "color_filter_strength", .double, "1.0", 0, 1),
+    s("accessibility.screen_reader", .appearance, "Screen reader", "Defaults to disabled. Automatic follows the session accessibility state; enabled monitors regardless of external status; disabled stops monitoring and the owned screen reader.", .wm, "accessibility", "screen_reader", "disabled", &.{ "auto", "enabled", "disabled" }),
 
     s("bell.mode", .appearance, "System bell", "Visual feedback, custom sound, both, or off.", .wm, "bell", "mode", "visual", &.{ "visual", "sound", "both", "off" }),
     t("bell.sound_file", .appearance, "Bell sound file", "WAV or supported Ogg file; absolute or relative to wm.toml. Empty disables audio; playback is capped at 2 seconds.", .wm, "bell", "sound_file", ""),
@@ -464,4 +465,23 @@ fn singleWindowField(value: Field) Field {
     var result = value;
     result.section_aliases = &.{"layout.options.reverse_dwindle"};
     return result;
+}
+
+test "accessibility screen reader schema declares a valid default" {
+    const spec = find("accessibility.screen_reader").?;
+    try std.testing.expectEqual(Category.appearance, spec.category);
+    try std.testing.expectEqual(FileId.wm, spec.file);
+    try std.testing.expectEqual(Kind.select, spec.kind);
+    try std.testing.expectEqualStrings("accessibility", spec.section);
+    try std.testing.expectEqualStrings("screen_reader", spec.key);
+    try std.testing.expectEqualStrings("disabled", spec.default_raw);
+
+    const expected_options = [_][]const u8{ "auto", "enabled", "disabled" };
+    try std.testing.expectEqual(expected_options.len, spec.options.len);
+    var default_valid = false;
+    for (expected_options, spec.options) |expected, actual| {
+        try std.testing.expectEqualStrings(expected, actual);
+        if (std.mem.eql(u8, actual, spec.default_raw)) default_valid = true;
+    }
+    try std.testing.expect(default_valid);
 }
