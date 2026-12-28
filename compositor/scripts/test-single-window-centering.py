@@ -182,7 +182,7 @@ right = 24
             geometry(0, centered)
             run([args.ctl.resolve(), 'window', 'activate', '--id', native_id(0), '--seat', 'default', '--json'])
             run(['wlrctl', 'keyboard', 'type', 'm', 'modifiers', 'SUPER,SHIFT'])
-            geometry(0, dict(x=16, y=24, width=3400, height=1416))
+            geometry(0, dict(x=18, y=26, width=3396, height=1412))
             run(['wlrctl', 'keyboard', 'type', 'm', 'modifiers', 'SUPER,SHIFT'])
             geometry(0, centered)
             configure(layout, False)
