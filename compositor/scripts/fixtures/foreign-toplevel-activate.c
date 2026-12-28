@@ -175,5 +175,6 @@ int main(int argc, char **argv) {
         if (wl_display_roundtrip(app.display) < 0) return 2;
     }
     if (!app.activated) return 1;
-    return wl_display_flush(app.display) < 0 ? 2 : 0;
+    // The compositor drops unread requests of a client that disconnects.
+    return wl_display_roundtrip(app.display) < 0 ? 2 : 0;
 }
