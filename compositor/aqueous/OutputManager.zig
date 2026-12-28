@@ -116,8 +116,11 @@ fn handleSessionActive(listener: *wl.Listener(void)) void {
     const om: *OutputManager = @fieldParentPtr("session_active", listener);
     const active = if (om.session) |session| session.active else false;
     const resumed = active and !om.session_was_active;
+    const suspended = !active and om.session_was_active;
     om.session_was_active = active;
     om.warming.active(active);
+    if (suspended) server.aqueous.handleSessionInactive();
+    if (resumed) server.aqueous.handleSessionResumed();
     var outputs = om.outputs.iterator(.forward);
     while (outputs.next()) |output| output.adaptive_sync_policy.reset();
     server.wm.dirtyWindowing();

@@ -487,6 +487,8 @@ fn manageStart(wm: *WindowManager) void {
         while (windows.next()) |window| window.recoverOutput(output);
     }
 
+    server.aqueous.applyPendingSessionSnapshot();
+
     assert(wm.sent.output_config == null);
     wm.sent.output_config = wm.scheduled.output_config;
     wm.scheduled.output_config = null;

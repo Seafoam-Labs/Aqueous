@@ -31,6 +31,82 @@ pub const State = struct {
     }
 };
 
+pub const NodeSnapshot = struct {
+    vertical: bool = false,
+    leaf: ?types.Handle = null,
+    first: ?u32 = null,
+    second: ?u32 = null,
+};
+
+pub const TreeSnapshot = struct {
+    nodes: []const NodeSnapshot = &.{},
+    root: ?u32 = null,
+};
+
+/// Capture the focused-split tree as a flat index-addressed node list so it can
+/// be persisted without retaining heap pointers. Ordinary dwindle leaves the
+/// tree empty.
+pub fn captureTree(allocator: std.mem.Allocator, root: ?*const Node) !TreeSnapshot {
+    const root_node = root orelse return .{};
+    var nodes: std.ArrayListUnmanaged(NodeSnapshot) = .empty;
+    errdefer nodes.deinit(allocator);
+    const index = try captureNode(allocator, root_node, &nodes, 0);
+    return .{ .nodes = try nodes.toOwnedSlice(allocator), .root = index };
+}
+
+fn captureNode(allocator: std.mem.Allocator, node: *const Node, nodes: *std.ArrayListUnmanaged(NodeSnapshot), depth: u32) !u32 {
+    if (depth > max_tree_depth) return error.LayoutSnapshotTooDeep;
+    const index: u32 = @intCast(nodes.items.len);
+    try nodes.append(allocator, .{});
+    switch (node.kind) {
+        .leaf => |handle| nodes.items[index] = .{ .leaf = handle },
+        .branch => |branch| {
+            const first = try captureNode(allocator, branch.first, nodes, depth + 1);
+            const second = try captureNode(allocator, branch.second, nodes, depth + 1);
+            nodes.items[index] = .{ .vertical = branch.vertical, .first = first, .second = second };
+        },
+    }
+    return index;
+}
+
+pub fn restoreTree(allocator: std.mem.Allocator, snapshot: TreeSnapshot) !?*Node {
+    const root = snapshot.root orelse return null;
+    if (snapshot.nodes.len == 0) return error.InvalidLayoutSnapshot;
+    const used = try allocator.alloc(bool, snapshot.nodes.len);
+    defer allocator.free(used);
+    @memset(used, false);
+    return try buildNode(allocator, snapshot.nodes, root, null, used, 0);
+}
+
+fn buildNode(
+    allocator: std.mem.Allocator,
+    nodes: []const NodeSnapshot,
+    index: u32,
+    parent: ?*Node,
+    used: []bool,
+    depth: u32,
+) !*Node {
+    if (depth > max_tree_depth or index >= nodes.len or used[index]) return error.InvalidLayoutSnapshot;
+    used[index] = true;
+    const spec = nodes[index];
+    const node = try allocator.create(Node);
+    errdefer allocator.destroy(node);
+    node.* = .{ .parent = parent, .kind = .{ .leaf = 0 } };
+    if (spec.leaf) |handle| {
+        if (spec.first != null or spec.second != null or spec.vertical) return error.InvalidLayoutSnapshot;
+        node.kind = .{ .leaf = handle };
+    } else {
+        const first_index = spec.first orelse return error.InvalidLayoutSnapshot;
+        const second_index = spec.second orelse return error.InvalidLayoutSnapshot;
+        const first = try buildNode(allocator, nodes, first_index, node, used, depth + 1);
+        errdefer destroyTree(allocator, first);
+        const second = try buildNode(allocator, nodes, second_index, node, used, depth + 1);
+        errdefer destroyTree(allocator, second);
+        node.kind = .{ .branch = .{ .vertical = spec.vertical, .first = first, .second = second } };
+    }
+    return node;
+}
+
 pub const Options = struct {
     start_vertical: bool = true,
     split_ratio: f64 = 0.5,

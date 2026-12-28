@@ -11,6 +11,7 @@ const server = &@import("../main.zig").server;
 
 const Seat = @import("../Seat.zig");
 const Window = @import("../Window.zig");
+const Output = @import("../Output.zig");
 const Pinboard = @import("../Pinboard.zig");
 const CompositorApi = @import("CompositorApi.zig");
 const Mode = @import("Mode.zig").Mode;
@@ -19,6 +20,7 @@ const layout_config = @import("config/layout.zig");
 const config_loader = @import("config/loader.zig");
 const action_config = @import("config/actions.zig");
 const layout_engine = @import("layout/engine.zig");
+const layout_geometry = @import("layout/geometry.zig");
 const game_mode = @import("layout/game_mode.zig");
 const floating_layout = @import("layout/floating.zig");
 const stacking = @import("layout/stacking.zig");
@@ -33,6 +35,7 @@ const output_transfer = @import("input/output_transfer.zig");
 const wheel_input = @import("input/wheel.zig");
 const StateStore = @import("state/store.zig");
 const PolicyState = @import("state/PolicyState.zig");
+const snapshot_types = @import("state/session_snapshot.zig");
 const WorkspaceStack = @import("state/stack.zig");
 const transient = @import("state/transient.zig");
 const OutputService = @import("output/Service.zig");
@@ -91,6 +94,12 @@ pending_focus: PendingFocus,
 pending_new_focus: layout_types.Handle = 0,
 window_states: StateStore,
 output_service: OutputService,
+/// Placement snapshot captured at session lock or session-inactive
+/// (suspend/hibernate) and restored on unlock/resume.
+session_snapshot_arena: ?std.heap.ArenaAllocator = null,
+session_snapshot: ?snapshot_types.Snapshot = null,
+session_snapshot_restore_pending: bool = false,
+session_snapshot_persisted: bool = false,
 started: bool = false,
 /// Windows admitted while this is true satisfy `matching = "startup"` rules.
 /// Armed by `start()` for a settle window so autostart clients racing the
@@ -223,6 +232,7 @@ pub fn deinit(aqueous: *Aqueous) void {
     aqueous.started = false;
     aqueous.rule_startup_phase = true;
     aqueous.cancelOverview();
+    aqueous.discardSessionSnapshot();
     aqueous.output_service.deinit();
     if (aqueous.reload_timer) |timer| timer.remove();
     if (aqueous.hover_focus_timer) |timer| timer.remove();
@@ -4683,6 +4693,410 @@ fn intersectRects(a: layout_types.Rect, b: layout_types.Rect) layout_types.Rect 
         .width = @max(1, right - left),
         .height = @max(1, bottom - top),
     };
+}
+
+fn sessionRectFromBox(box: anytype) layout_types.Rect {
+    return .{
+        .x = @intCast(box.x),
+        .y = @intCast(box.y),
+        .width = @intCast(box.width),
+        .height = @intCast(box.height),
+    };
+}
+
+fn sessionSnapshotRect(rect: layout_types.Rect) snapshot_types.Rect {
+    return snapshot_types.Rect.fromLayout(rect);
+}
+
+/// Capture placement and size state before a lock or session-inactive
+/// transition. Only placement-affecting policy, layout, workspace and output
+/// state is retained; focus, transient UI and client buffers are not copied.
+pub fn captureSessionSnapshot(aqueous: *Aqueous, reason: snapshot_types.Reason) void {
+    if (!aqueous.started or !aqueous.mode.runsInternal()) return;
+    if (aqueous.session_snapshot != null or aqueous.session_snapshot_persisted) return;
+    var arena = std.heap.ArenaAllocator.init(util.gpa);
+    const snapshot = aqueous.buildSessionSnapshot(arena.allocator(), reason) catch |err| {
+        log.warn("failed to capture session layout snapshot: {}", .{err});
+        arena.deinit();
+        return;
+    };
+    const window_count = @max(@as(usize, 1), snapshot.windows.len);
+    aqueous.session_snapshot_arena = arena;
+    aqueous.session_snapshot = snapshot;
+    aqueous.session_snapshot_restore_pending = false;
+    if (arena.queryCapacity() > snapshot_types.max_bytes_per_window * window_count) {
+        log.warn("session layout snapshot exceeds 64 KiB per window; persisting to file and releasing memory", .{});
+        aqueous.persistSessionSnapshot();
+        if (aqueous.session_snapshot_persisted) {
+            if (aqueous.session_snapshot_arena) |*stored| stored.deinit();
+            aqueous.session_snapshot_arena = null;
+            aqueous.session_snapshot = null;
+        }
+    }
+}
+
+fn buildSessionSnapshot(aqueous: *Aqueous, allocator: std.mem.Allocator, reason: snapshot_types.Reason) !snapshot_types.Snapshot {
+    const token = try snapshot_types.sessionToken(allocator, server.shell_manager.session[0..32]);
+    var outputs: std.ArrayListUnmanaged(snapshot_types.OutputSnapshot) = .empty;
+    var windows: std.ArrayListUnmanaged(snapshot_types.WindowSnapshot) = .empty;
+    var workspaces: std.ArrayListUnmanaged(snapshot_types.WorkspaceSnapshot) = .empty;
+    var stacks: std.ArrayListUnmanaged(snapshot_types.StackSnapshot) = .empty;
+    var snap_overrides: std.ArrayListUnmanaged(snapshot_types.SnapLayoutOverride) = .empty;
+
+    var outputs_it = server.om.outputs.iterator(.forward);
+    while (outputs_it.next()) |output| {
+        if (!output.policyExposed()) continue;
+        const full_box = output.policyFullBox();
+        if (full_box.width <= 0 or full_box.height <= 0) continue;
+        const name = output.policyName();
+        if (name.len == 0) continue;
+        const full = sessionRectFromBox(full_box);
+        const usable = aqueous.effectiveUsableArea(full, sessionRectFromBox(output.policyUsableBox()));
+        try outputs.append(allocator, .{
+            .name = try allocator.dupe(u8, name),
+            .box = sessionSnapshotRect(full),
+            .usable = sessionSnapshotRect(usable),
+            .active_workspace = output.policyActiveWorkspaceNumber(),
+        });
+        if (aqueous.snap_layout_overrides.get(output.policyId())) |id| {
+            if (id.slice().len != 0) try snap_overrides.append(allocator, .{
+                .output = try allocator.dupe(u8, name),
+                .layout = try allocator.dupe(u8, id.slice()),
+            });
+        }
+        var workspace_it = output.workspaces.iterator(.forward);
+        var number: u32 = 1;
+        while (workspace_it.next()) |_| : (number += 1) {
+            const key: LayoutStateKey = .{ .output = output.policyId(), .workspace = number };
+            const layout_override = aqueous.layout_overrides.get(key);
+            var layout_data: @import("layout/snapshot.zig").Snapshot = .{};
+            var have_layout = false;
+            if (aqueous.layout_states.getPtr(key)) |state| {
+                layout_data = try @import("layout/snapshot.zig").capture(allocator, state);
+                have_layout = true;
+            }
+            if (have_layout or layout_override != null) {
+                try workspaces.append(allocator, .{
+                    .output = try allocator.dupe(u8, name),
+                    .workspace = number,
+                    .layout_override = layout_override,
+                    .layout = layout_data,
+                });
+            }
+            if (aqueous.workspace_stacks.getPtr(key)) |stack| {
+                if (stack.items.items.len != 0) try stacks.append(allocator, .{
+                    .output = try allocator.dupe(u8, name),
+                    .workspace = number,
+                    .handles = try allocator.dupe(u64, stack.items.items),
+                });
+            }
+        }
+    }
+
+    var windows_it = server.wm.windows.iterator();
+    while (windows_it.next()) |window| {
+        if (window.state != .mapped or window.pinboard.pinned) continue;
+        const workspace = window.workspace orelse continue;
+        const output = workspace.output;
+        if (!output.policyExposed()) continue;
+        const name = output.policyName();
+        if (name.len == 0) continue;
+        var fullscreen_output: ?[]const u8 = null;
+        if (window.wm_requested.fullscreen) |fullscreen| {
+            const fullscreen_name = fullscreen.policyName();
+            if (fullscreen_name.len != 0) fullscreen_output = try allocator.dupe(u8, fullscreen_name);
+        }
+        try windows.append(allocator, .{
+            .handle = @bitCast(window.ref),
+            .output = try allocator.dupe(u8, name),
+            .workspace = workspace.policyNumber(),
+            .content_rect = sessionSnapshotRect(sessionRectFromBox(window.box)),
+            .fullscreen_output = fullscreen_output,
+            .policy = try snapshot_types.capturePolicy(allocator, &window.policy_state),
+        });
+    }
+
+    return .{
+        .version = 1,
+        .session = token,
+        .reason = reason,
+        .captured_at_ms = @intCast(util.msecTimestamp()),
+        .outputs = try outputs.toOwnedSlice(allocator),
+        .windows = try windows.toOwnedSlice(allocator),
+        .workspaces = try workspaces.toOwnedSlice(allocator),
+        .stacks = try stacks.toOwnedSlice(allocator),
+        .snap_layout_overrides = try snap_overrides.toOwnedSlice(allocator),
+    };
+}
+
+/// Capture the state that must survive a lock request. A later suspend of the
+/// same locked session reuses this snapshot and persists it for hibernation.
+pub fn handleLockStarted(aqueous: *Aqueous) void {
+    aqueous.captureSessionSnapshot(.lock);
+    if (aqueous.session_snapshot != null) aqueous.persistSessionSnapshot();
+}
+
+/// wlroots destroys DRM outputs synchronously inside its session-active
+/// listener, before Aqueous's own session listener runs. Capture the last
+/// pre-teardown state while the first output still exposes its connector
+/// name and geometry.
+pub fn captureSessionSnapshotIfSessionInactive(aqueous: *Aqueous) void {
+    if (!aqueous.started or !aqueous.mode.runsInternal()) return;
+    const session = server.session orelse return;
+    if (session.active) return;
+    if (aqueous.session_snapshot == null) aqueous.captureSessionSnapshot(.sleep);
+}
+
+/// The session became inactive (suspend or hibernate). Write the placement
+/// snapshot to the state file so hibernation survives even if the in-memory
+/// compositor image is discarded; the file is also used for suspend recovery.
+pub fn handleSessionInactive(aqueous: *Aqueous) void {
+    if (!aqueous.mode.runsInternal()) return;
+    if (aqueous.session_snapshot == null and !aqueous.session_snapshot_persisted) aqueous.captureSessionSnapshot(.sleep);
+    if (aqueous.session_snapshot) |*snapshot| {
+        snapshot.reason = .sleep;
+        aqueous.persistSessionSnapshot();
+    }
+}
+
+pub fn handleSessionResumed(aqueous: *Aqueous) void {
+    if (!aqueous.mode.runsInternal()) return;
+    if (aqueous.session_snapshot != null or aqueous.session_snapshot_persisted) aqueous.session_snapshot_restore_pending = true;
+}
+
+pub fn handleLockEnded(aqueous: *Aqueous) void {
+    if (!aqueous.mode.runsInternal()) return;
+    if (aqueous.session_snapshot != null or aqueous.session_snapshot_persisted) aqueous.session_snapshot_restore_pending = true;
+}
+
+fn persistSessionSnapshot(aqueous: *Aqueous) void {
+    const snapshot = if (aqueous.session_snapshot) |*value| value else return;
+    const path = snapshot_types.defaultFilePath(util.gpa, build_options.instance_name) catch |err| {
+        log.warn("cannot resolve session layout state path: {}", .{err});
+        return;
+    };
+    defer util.gpa.free(path);
+    snapshot_types.writePersisted(util.gpa, path, snapshot) catch |err| {
+        log.warn("failed to persist session layout snapshot: {}", .{err});
+        return;
+    };
+    aqueous.session_snapshot_persisted = true;
+    log.info("persisted session layout snapshot ({} windows, {} workspaces)", .{ snapshot.windows.len, snapshot.workspaces.len });
+}
+
+fn removePersistedSessionSnapshot(aqueous: *Aqueous) void {
+    if (!aqueous.session_snapshot_persisted) return;
+    const path = snapshot_types.defaultFilePath(util.gpa, build_options.instance_name) catch return;
+    defer util.gpa.free(path);
+    snapshot_types.removePersisted(path);
+    aqueous.session_snapshot_persisted = false;
+}
+
+pub fn discardSessionSnapshot(aqueous: *Aqueous) void {
+    if (aqueous.session_snapshot_arena) |*arena| arena.deinit();
+    aqueous.session_snapshot_arena = null;
+    aqueous.session_snapshot = null;
+    aqueous.session_snapshot_restore_pending = false;
+    aqueous.removePersistedSessionSnapshot();
+}
+
+fn findLiveOutputByName(name: []const u8) ?*Output {
+    var it = server.om.outputs.iterator(.forward);
+    while (it.next()) |output| {
+        if (!output.policyExposed()) continue;
+        if (std.mem.eql(u8, output.policyName(), name)) return output;
+    }
+    return null;
+}
+
+fn findSavedOutput(snapshot: *const snapshot_types.Snapshot, name: []const u8) ?*const snapshot_types.OutputSnapshot {
+    for (snapshot.outputs, 0..) |output, index| {
+        if (std.mem.eql(u8, output.name, name)) return &snapshot.outputs[index];
+    }
+    return null;
+}
+
+const SessionOutputGeometry = struct { full: layout_types.Rect, usable: layout_types.Rect };
+
+fn sessionOutputGeometry(aqueous: *const Aqueous, output: *Output) SessionOutputGeometry {
+    const full = sessionRectFromBox(output.policyFullBox());
+    return .{
+        .full = full,
+        .usable = aqueous.effectiveUsableArea(full, sessionRectFromBox(output.policyUsableBox())),
+    };
+}
+
+fn clampSessionGeometry(rect: layout_types.Rect, area: layout_types.Rect) layout_types.Rect {
+    if (rect.width <= 0 or rect.height <= 0 or area.width <= 0 or area.height <= 0) return rect;
+    const width = @min(rect.width, area.width);
+    const height = @min(rect.height, area.height);
+    return geometry.keepReachable(.{ .x = rect.x, .y = rect.y, .width = width, .height = height }, area, width, height);
+}
+
+/// Apply a pending snapshot at the start of a manage cycle, after outputs and
+/// workspace recovery exist but before policy arranges the windows.
+pub fn applyPendingSessionSnapshot(aqueous: *Aqueous) void {
+    if (!aqueous.session_snapshot_restore_pending) return;
+    if (!aqueous.mode.runsInternal()) {
+        aqueous.discardSessionSnapshot();
+        return;
+    }
+    if (server.lock_manager.state != .unlocked) return;
+    if (server.session) |session| if (!session.active) return;
+
+    var file_arena = std.heap.ArenaAllocator.init(util.gpa);
+    defer file_arena.deinit();
+    var loaded: ?snapshot_types.Snapshot = null;
+    var source: ?*const snapshot_types.Snapshot = null;
+    var path_owned: ?[]u8 = null;
+    defer if (path_owned) |path| util.gpa.free(path);
+
+    if (aqueous.session_snapshot_persisted) {
+        if (snapshot_types.defaultFilePath(util.gpa, build_options.instance_name)) |path| {
+            path_owned = path;
+            loaded = snapshot_types.readPersisted(file_arena.allocator(), path) catch |err| blk: {
+                log.warn("failed to read persisted session layout snapshot: {}", .{err});
+                break :blk null;
+            };
+            if (loaded) |*snapshot| {
+                const token = snapshot_types.sessionToken(file_arena.allocator(), server.shell_manager.session[0..32]) catch "";
+                if (std.mem.eql(u8, snapshot.session, token)) {
+                    source = snapshot;
+                } else {
+                    log.warn("ignoring session layout snapshot from another compositor session", .{});
+                }
+            }
+        } else |err| log.warn("cannot resolve session layout state path: {}", .{err});
+    }
+    if (source == null) {
+        if (aqueous.session_snapshot) |*snapshot| source = snapshot;
+    }
+    const snapshot = source orelse {
+        aqueous.discardSessionSnapshot();
+        return;
+    };
+    aqueous.restoreSessionSnapshot(snapshot) catch |err| {
+        log.warn("failed to restore session layout snapshot: {}", .{err});
+    };
+    if (path_owned) |path| snapshot_types.removePersisted(path);
+    aqueous.session_snapshot_persisted = false;
+    if (aqueous.session_snapshot_arena) |*arena| arena.deinit();
+    aqueous.session_snapshot_arena = null;
+    aqueous.session_snapshot = null;
+    aqueous.session_snapshot_restore_pending = false;
+    log.info("restored session layout snapshot", .{});
+}
+
+fn restoreSessionSnapshot(aqueous: *Aqueous, snapshot: *const snapshot_types.Snapshot) !void {
+    for (snapshot.outputs) |output_snapshot| {
+        const output = findLiveOutputByName(output_snapshot.name) orelse continue;
+        if (output_snapshot.active_workspace == 0) continue;
+        if (output.ensureWorkspaceNumber(output_snapshot.active_workspace)) |workspace| {
+            output.activateWorkspace(workspace);
+        }
+    }
+
+    for (snapshot.workspaces) |workspace_snapshot| {
+        const output = findLiveOutputByName(workspace_snapshot.output) orelse continue;
+        _ = output.ensureWorkspaceNumber(workspace_snapshot.workspace) orelse continue;
+        const key: LayoutStateKey = .{ .output = output.policyId(), .workspace = workspace_snapshot.workspace };
+        var restored = @import("layout/snapshot.zig").restore(util.gpa, &workspace_snapshot.layout) catch |err| {
+            log.warn("failed to restore layout state for {s}/{d}: {}", .{ workspace_snapshot.output, workspace_snapshot.workspace, err });
+            continue;
+        };
+        if (findSavedOutput(snapshot, workspace_snapshot.output)) |saved| {
+            const current = sessionOutputGeometry(aqueous, output);
+            if (!std.meta.eql(saved.box.toLayout(), current.full)) {
+                layout_engine.reconfigureOutput(&restored, saved.box.toLayout(), current.full, current.usable);
+            }
+        }
+        if (aqueous.layout_states.fetchRemove(key)) |removed| {
+            var old = removed.value;
+            old.deinit(util.gpa);
+        }
+        aqueous.layout_states.put(util.gpa, key, restored) catch |err| {
+            log.warn("failed to install restored layout state for {s}/{d}: {}", .{ workspace_snapshot.output, workspace_snapshot.workspace, err });
+            restored.deinit(util.gpa);
+            continue;
+        };
+        if (workspace_snapshot.layout_override) |layout_id| {
+            aqueous.layout_overrides.put(util.gpa, key, layout_id) catch |err| {
+                log.warn("failed to restore layout override for {s}/{d}: {}", .{ workspace_snapshot.output, workspace_snapshot.workspace, err });
+            };
+        } else {
+            _ = aqueous.layout_overrides.remove(key);
+        }
+    }
+
+    for (snapshot.stacks) |stack_snapshot| {
+        const output = findLiveOutputByName(stack_snapshot.output) orelse continue;
+        _ = output.ensureWorkspaceNumber(stack_snapshot.workspace) orelse continue;
+        const key: LayoutStateKey = .{ .output = output.policyId(), .workspace = stack_snapshot.workspace };
+        var restored: WorkspaceStack = .{};
+        restored.items.appendSlice(util.gpa, stack_snapshot.handles) catch |err| {
+            log.warn("failed to restore workspace stack for {s}/{d}: {}", .{ stack_snapshot.output, stack_snapshot.workspace, err });
+            continue;
+        };
+        if (aqueous.workspace_stacks.fetchRemove(key)) |removed| {
+            var old = removed.value;
+            old.deinit(util.gpa);
+        }
+        aqueous.workspace_stacks.put(util.gpa, key, restored) catch |err| {
+            restored.deinit(util.gpa);
+            log.warn("failed to install workspace stack for {s}/{d}: {}", .{ stack_snapshot.output, stack_snapshot.workspace, err });
+        };
+    }
+
+    for (snapshot.snap_layout_overrides) |override| {
+        const output = findLiveOutputByName(override.output) orelse continue;
+        var id: layout_config.SnapId = .{};
+        if (!id.set(override.layout)) continue;
+        aqueous.snap_layout_overrides.put(util.gpa, output.policyId(), id) catch |err| {
+            log.warn("failed to restore snap layout override for {s}: {}", .{ override.output, err });
+        };
+    }
+
+    for (snapshot.windows) |window_snapshot| {
+        const ref: Window.Ref = @bitCast(window_snapshot.handle);
+        const window = ref.get() orelse continue;
+        if (window.state != .mapped or window.pinboard.pinned) continue;
+        if (findLiveOutputByName(window_snapshot.output)) |output| {
+            if (output.ensureWorkspaceNumber(window_snapshot.workspace)) |workspace| {
+                window.restoreSessionWorkspace(workspace);
+            }
+            var policy = window_snapshot.policy;
+            const current = sessionOutputGeometry(aqueous, output);
+            if (findSavedOutput(snapshot, window_snapshot.output)) |saved| {
+                const old_full = saved.box.toLayout();
+                if (!std.meta.eql(old_full, current.full)) {
+                    policy.floating_geometry = sessionSnapshotRect(layout_geometry.reconfigureGeometry(window_snapshot.policy.floating_geometry.toLayout(), old_full, current.full, current.usable));
+                    policy.snap_restore_geometry = sessionSnapshotRect(layout_geometry.reconfigureGeometry(window_snapshot.policy.snap_restore_geometry.toLayout(), old_full, current.full, current.usable));
+                }
+            }
+            policy.floating_geometry = sessionSnapshotRect(clampSessionGeometry(policy.floating_geometry.toLayout(), current.usable));
+            policy.snap_restore_geometry = sessionSnapshotRect(clampSessionGeometry(policy.snap_restore_geometry.toLayout(), current.usable));
+            snapshot_types.applyPolicy(&window.policy_state, &policy);
+            if (window_snapshot.fullscreen_output) |fullscreen_name| {
+                if (findLiveOutputByName(fullscreen_name)) |fullscreen_output| {
+                    window.policySetFullscreen(fullscreen_output);
+                } else {
+                    window.policyClearFullscreen();
+                }
+            } else {
+                window.policyClearFullscreen();
+            }
+        } else {
+            snapshot_types.applyPolicy(&window.policy_state, &window_snapshot.policy);
+            window.policy_state.needs_output_recovery = true;
+            if (window.workspace) |workspace| {
+                const current = sessionOutputGeometry(aqueous, workspace.output);
+                window.policy_state.floating_geometry = clampSessionGeometry(window.policy_state.floating_geometry, current.usable);
+                window.policy_state.snap_restore_geometry = clampSessionGeometry(window.policy_state.snap_restore_geometry, current.usable);
+            }
+            window.rememberOutputHome(window_snapshot.output, window_snapshot.workspace);
+            window.policyClearFullscreen();
+        }
+    }
 }
 
 fn effectiveUsableArea(aqueous: *const Aqueous, area: layout_types.Rect, live_usable_area: layout_types.Rect) layout_types.Rect {

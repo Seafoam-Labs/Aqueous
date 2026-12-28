@@ -5,6 +5,8 @@
 test {
     _ = @import("layout/tests.zig");
     _ = @import("layout/engine.zig");
+    _ = @import("layout/snapshot.zig");
+    _ = @import("state/session_snapshot.zig");
     _ = @import("config/layout.zig");
     _ = @import("workspaces/overflow.zig");
 }

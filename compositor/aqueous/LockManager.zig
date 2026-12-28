@@ -84,6 +84,7 @@ fn handleLock(listener: *wl.Listener(*wlr.SessionLockV1), lock: *wlr.SessionLock
     manager.lock = lock;
 
     if (manager.state == .unlocked) {
+        server.aqueous.handleLockStarted();
         server.aqueous.cancelOverview();
         server.window_switcher.dismiss();
         server.aqueous.cancelSnapPreview();
@@ -191,6 +192,7 @@ fn handleUnlock(listener: *wl.Listener(void)) void {
     const manager: *LockManager = @fieldParentPtr("unlock", listener);
 
     manager.state = .unlocked;
+    server.aqueous.handleLockEnded();
     server.input_activity.refresh();
     @import("OutputMirror.zig").invalidateAll();
 

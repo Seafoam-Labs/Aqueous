@@ -2024,6 +2024,10 @@ fn handleBind(listener: *wl.Listener(*wlr.Output.event.Bind), _: *wlr.Output.eve
 
 fn handleDestroy(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) void {
     const output: *Output = @fieldParentPtr("destroy", listener);
+    // Session suspend/hibernate tears outputs down from wlroots' listener
+    // before Aqueous receives the session-active change. Preserve placement
+    // while this first output still has its connector identity.
+    server.aqueous.captureSessionSnapshotIfSessionInactive();
     server.om.warming.remove(wlr_output);
     output.discardOverlayCandidate();
     // Teardown can reveal occluded surfaces (for example when closing a layer

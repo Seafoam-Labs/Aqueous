@@ -1061,6 +1061,15 @@ pub fn setWorkspace(window: *Window, workspace: *Workspace) void {
     window.assignWorkspace(workspace);
 }
 
+/// Restore a session snapshot's workspace placement without treating the move
+/// as a manual placement change. The snapshot's fullscreen target is applied
+/// separately after the workspace is selected.
+pub fn restoreSessionWorkspace(window: *Window, workspace: *Workspace) void {
+    window.forgetOutputHome();
+    window.output_recovery = null;
+    window.assignWorkspace(workspace);
+}
+
 fn assignWorkspace(window: *Window, workspace: *Workspace) void {
     window.output_recovery = null;
     if (window.workspace == workspace) return;

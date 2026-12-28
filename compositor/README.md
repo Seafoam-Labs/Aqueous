@@ -1210,3 +1210,21 @@ Use `--compositor` and `--ctl` to select matching binaries from a separate build
 The test exercises tile, grid, rows, dwindle and reverse-dwindle with opening,
 closing, minimization, workspace moves, dialogs, floating overlays, fullscreen,
 maximization and configuration reload. It uses temporary configuration only.
+
+## Session layout recovery
+
+In integrated-policy mode Aqueous captures window placement and size when the
+session locks, and when the session becomes inactive for suspend or hibernate.
+The snapshot includes placement policy state, workspace/output placement, stack
+order, and the layout-engine state needed to reproduce tiled, scrolling,
+dwindle, floating and composable arrangements. It is restored before the first
+manage cycle after unlock or resume, with coordinates remapped if output
+geometry changed meanwhile.
+
+Snapshots are persisted as `$XDG_STATE_HOME/<instance>/session-layout-v1.json`
+(fallback `$HOME/.local/state/<instance>/session-layout-v1.json`) with owner-only
+permissions for lock and session-inactive recovery, so hibernation can restore
+the same layout even when recovery is driven from the on-disk copy. The file is
+validated against the current compositor session token, removed after restore or
+exit, and rejected if malformed or stale. External window-manager policy mode
+does not capture or restore placement.
