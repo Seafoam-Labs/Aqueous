@@ -86,17 +86,28 @@ def main():
             layout('dwindle')
         activate(1)
 
-    def check_readable(expected):
+    def check_valid(expected):
         observed = windows()
         assert len(observed) == expected, (len(observed), expected)
         owners = {number: w['workspace'] for number, w in observed.items()}
         for number in range(1, 10):
             activate(number)
-            wait(lambda: all(w['geometry']['width'] >= 320 and w['geometry']['height'] >= 200
+            wait(lambda: all(w['geometry']['width'] >= 1 and w['geometry']['height'] >= 1
                              for i, w in windows().items() if w['workspace'] == spaces[number] and i != 100),
-                 'readable content dimensions')
+                 'positive content dimensions')
         assert owners == {number: w['workspace'] for number, w in windows().items()}, 'transfers repeated on visit'
         return owners
+
+    def probe_capacity():
+        clear()
+        activate(1)
+        for number in range(300, 340):
+            create(number)
+        wait(lambda: all(w.get('workspace') for w in windows().values()), 'probe window placement')
+        capacity = sum(w['workspace'] == spaces[1] for w in windows().values())
+        assert 0 < capacity < 40, f'unexpected dwindle capacity {capacity}'
+        clear()
+        return capacity
 
     try:
         generated = []
@@ -139,6 +150,9 @@ def main():
         wait(lambda: any(e['event'] == 'ready' for e in events()), 'client ready')
         output = records('output')[0]
         spaces = {w['number']: w['id'] for w in records('workspace') if w['output'] == output['id']}
+        capacity = probe_capacity()
+        assert capacity < 19, f'19-window transition requires dwindle overflow, capacity {capacity}'
+        print(f'Dwindle capacity at headless output: {capacity} windows', flush=True)
         for origin, count, target in [('floating', 19, 'dwindle'), ('scrolling', 26, 'reverse-dwindle')]:
             clear()
             layout(origin)
@@ -152,35 +166,38 @@ def main():
             wait(lambda: windows()[100]['workspace'] == windows()[18]['workspace'], 'dialog follows parent')
             wait(lambda: any(w['focused'] and w['workspace'] == spaces[1] for w in windows().values()),
                  'focus remains on source workspace after focused window overflows')
-            owners = check_readable(count + 1)
+            owners = check_valid(count + 1)
             time.sleep(.25)
             assert owners == {number: w['workspace'] for number, w in windows().items()}, 'rule returned overflow'
             print(f'PASS {origin} -> {target}: {count} windows, dialog transfer, stable ownership and navigation', flush=True)
 
         for source in (1, 9):
             clear()
-            # At the headless output's 1280x720 logical size three dwindle
-            # windows fit. Fill every workspace, then overload the source.
+            # Fill every workspace to the measured capacity, then overload the
+            # source. Dwindle derives capacity from valid split geometry, not a
+            # fixed readability floor.
             for number in range(1, 10):
                 activate(number)
-                for index in range(3):
-                    create(number * 4 + index)
+                for index in range(capacity):
+                    create(number * 30 + index)
             activate(source)
             layout('floating')
-            for number in range(50, 76):
+            for number in range(400, 426):
                 create(number)
             layout('dwindle')
-            wait(lambda: sum(w['workspace'] == spaces[9] for w in windows().values()) > 3, 'overflow reaches workspace nine')
+            wait(lambda: sum(w['workspace'] == spaces[9] for w in windows().values()) > capacity,
+                 'overflow reaches workspace nine')
             assert next(w for w in records('workspace') if w['active'])['id'] == spaces[source]
             owners = {number: w['workspace'] for number, w in windows().items()}
-            assert len(owners) == 53
+            assert len(owners) == 9 * capacity + 26
             activate(9)
             assert ctl('layout', '--output', output['name'])['layout'] == 'scrolling'
-            for number in range(36, 39):
+            residents = [9 * 30 + index for index in range(capacity)]
+            for number in residents:
                 assert windows()[number]['workspace'] == spaces[9], 'resident displaced'
             # The shell omits layout_index for off-viewport windows. Reveal
             # each resident before checking its index and reachability.
-            for index, number in enumerate(range(36, 39)):
+            for index, number in enumerate(residents):
                 ctl('window', 'activate', '--id', windows()[number]['id'], '--seat', 'default')
                 wait(lambda: windows()[number]['focused'] and windows()[number]['visible'] and
                      windows()[number]['layout_index'] == index, 'scrolling resident order and reachability')

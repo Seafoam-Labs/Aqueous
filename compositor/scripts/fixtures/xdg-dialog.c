@@ -41,7 +41,7 @@ struct window {
     bool delay, mapped;
     uint32_t serial, states;
 };
-#define MAX_WINDOWS 128
+#define MAX_WINDOWS 512
 static struct window windows[MAX_WINDOWS];
 static void release(void *data, struct wl_buffer *buffer) { (void)data; wl_buffer_destroy(buffer); }
 static const struct wl_buffer_listener buffer_listener = {.release = release};

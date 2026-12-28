@@ -161,12 +161,15 @@ build to check output transfers with real pointer events. `--compositor` and
 
 ## Workspace cycling
 
-Dwindle and reverse dwindle stop splitting before windows become unreadable.
-Their minimum content size is `max(client minimum, 320 x 200)` logical pixels.
-The floor does not scale with output size, so larger displays admit more tiled
-windows instead of stretching a fixed handful across the screen. Dimensions are
-logical pixels after output scaling and panel/strut reservations. Borders and
-gaps consume additional space. The same checks apply to focused splits. An
+Dwindle and reverse dwindle keep splitting while the next split can produce
+contained tiles whose content is at least one logical pixel after client
+minimums, borders, and gaps are reserved. When the next split would produce an
+invalid, zero-sized, or out-of-bounds tile, that window overflows instead of
+creating degenerate geometry. There is no fixed window count or readability
+floor; capacity follows the output's logical work area, borders, gaps, split
+ratio, and client minimum sizes. Dimensions are logical pixels after output
+scaling and panel/strut reservations. The same checks apply to focused splits,
+and the focused split tree bounds its recursion depth as a safety guard. An
 output too small for even one minimum-sized window retains one bounded tile.
 
 Overflow moves forward through workspaces on the same output, wrapping once

@@ -156,9 +156,11 @@ gaps_inner = 4
 
 [layout.options.dwindle]
 # Dwindle moves overflow to the next workspace with room on the same output.
-# Minimum content size is max(client minimum, 320 x 200) logical pixels, plus
-# borders/gaps. The floor does not scale with output size, so larger displays
-# admit more tiled windows instead of stretching a fixed handful across the screen.
+# Splits continue while both sides stay contained and keep at least one logical
+# pixel of content after client minimums, borders, and gaps. The next split that
+# would produce invalid or out-of-bounds geometry moves that window instead;
+# capacity follows available output area rather than a fixed window count or
+# readability floor.
 # If all nine workspaces are full, workspace 9 switches to scrolling and takes
 # the overflow. It stays scrolling until you select another layout there.
 # Reverse dwindle and focused splitting use the same capacity policy.

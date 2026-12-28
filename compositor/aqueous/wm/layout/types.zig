@@ -139,9 +139,6 @@ pub const Border = struct {
 };
 
 pub const Options = struct {
-    /// Fixed readability floor injected by policy. Child layouts inherit this
-    /// rather than shrinking the readability threshold per output.
-    readable_minimum: ?Size = null,
     gaps_outer: i32 = 8,
     gaps_inner: i32 = 4,
     master_ratio: f64 = 0.55,
@@ -198,15 +195,13 @@ pub const Placement = struct {
 
 pub const Size = struct { width: i32, height: i32 };
 
-/// Fixed readability floor in logical pixels. This deliberately does not scale
-/// with the output size, so larger displays admit more tiled windows instead of
-/// stretching a fixed handful across the screen. Client minimums still raise
-/// this floor per window.
-pub const readable_minimum: Size = .{ .width = 320, .height = 200 };
+/// Smallest content box a tiled cell may shrink to before a layout reports
+/// overflow. Client minimums still raise this per window.
+pub const minimum_tile: Size = .{ .width = 1, .height = 1 };
 
-pub fn readableMinimum(_: Rect) Size {
-    return readable_minimum;
-}
+/// Initial content size offered to an unmapped window whose placement is
+/// hidden during a workspace transfer. This is not a layout capacity floor.
+pub const initial_configure_minimum: Size = .{ .width = 320, .height = 200 };
 
 pub const Direction = enum {
     left,

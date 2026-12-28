@@ -487,7 +487,6 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
         // docks) and the user's static struts. Taking the intersection avoids
         // double-counting when both reserve the same edge.
         const usable_area = aqueous.effectiveUsableArea(output.area, output.usable_area);
-        for (&output_layout.options) |*options| options.readable_minimum = layout_types.readableMinimum(usable_area);
         const workspace_key = workspaceKey(output.id, output.workspace_number);
         const layout_key: LayoutStateKey = .{ .output = output.id, .workspace = output.workspace_number };
         const stack_entry = try aqueous.workspace_stacks.getOrPut(util.gpa, layout_key);
@@ -4100,7 +4099,6 @@ fn distributeLayoutOverflow(
         if (aqueous.config.wm.resolveWorkspace(output.name, @intCast(number))) |id| workspace.layout.default = id;
         if (aqueous.layout_overrides.get(key)) |id| workspace.layout.default = id;
         if (aqueous.layout_states.getPtr(key)) |state| workspace.state = try layout_clone.layout(a, state);
-        for (&workspace.layout.options) |*options| options.readable_minimum = layout_types.readableMinimum(area);
         for (residents) |window| {
             if (!aqueous.api.windowOnWorkspace(window.handle, output.id, @intCast(number))) continue;
             const state = aqueous.window_states.get(window.handle) orelse continue;

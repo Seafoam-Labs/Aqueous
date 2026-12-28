@@ -94,10 +94,9 @@ fn overflowPlacement(handle: types.Handle) types.Placement {
     return .{ .handle = handle, .overflow = true, .geometry = .empty, .visible = false, .z_order = 0, .border = .none };
 }
 
-fn windowMinimum(handle: types.Handle, windows: []const types.Window, options: types.Options) types.Size {
-    const minimum = options.readable_minimum orelse types.Size{ .width = 1, .height = 1 };
-    var width = minimum.width;
-    var height = minimum.height;
+fn windowMinimum(handle: types.Handle, windows: []const types.Window) types.Size {
+    var width = types.minimum_tile.width;
+    var height = types.minimum_tile.height;
     for (windows) |window| if (window.handle == handle) {
         width = @max(width, window.min_width);
         height = @max(height, window.min_height);
@@ -107,7 +106,7 @@ fn windowMinimum(handle: types.Handle, windows: []const types.Window, options: t
 }
 
 fn fits(rect: types.Rect, handle: types.Handle, windows: []const types.Window, options: types.Options) bool {
-    const minimum = windowMinimum(handle, windows, options);
+    const minimum = windowMinimum(handle, windows);
     const border = @max(0, options.border.width) *| 2;
     return rect.width -| border >= minimum.width and rect.height -| border >= minimum.height;
 }
@@ -147,7 +146,7 @@ fn mirrorHorizontally(area: types.Rect, rect: types.Rect) types.Rect {
 
 fn makePlacement(handle: types.Handle, geometry: types.Rect, windows: []const types.Window, options: types.Options) types.Placement {
     const border = options.border;
-    const minimum = windowMinimum(handle, windows, options);
+    const minimum = windowMinimum(handle, windows);
     // Layout rectangles include decorations; configure only the content box.
     const inset = @min(@max(0, border.width), insetLimit(geometry, minimum));
     var bounded_border = border;
@@ -163,7 +162,7 @@ fn insetLimit(area: types.Rect, minimum: types.Size) i32 {
 }
 
 fn layoutArea(area: types.Rect, windows: []const types.Window, options: types.Options) types.Rect {
-    var minimum = options.readable_minimum orelse types.Size{ .width = 1, .height = 1 };
+    var minimum = types.minimum_tile;
     for (windows) |window| {
         minimum.width = @max(minimum.width, window.min_width);
         minimum.height = @max(minimum.height, window.min_height);
@@ -229,6 +228,10 @@ fn arrangeTree(allocator: std.mem.Allocator, state: *State, usable_area: types.R
     return placements.toOwnedSlice(allocator);
 }
 
+/// Bound focused-split tree depth so pathological geometry or split ratios
+/// overflow instead of recursing until the stack is exhausted.
+const max_tree_depth: u32 = 256;
+
 fn insert(allocator: std.mem.Allocator, state: *State, handle: types.Handle, anchor: ?types.Handle, area: types.Rect, windows: []const types.Window, options: types.Options, dwindle_options: Options) !bool {
     const root = state.root orelse {
         const leaf = try allocator.create(Node);
@@ -237,6 +240,10 @@ fn insert(allocator: std.mem.Allocator, state: *State, handle: types.Handle, anc
         return true;
     };
     const target = (if (anchor) |value| findLeaf(root, value) else null) orelse lastLeaf(root);
+    var depth: u32 = 0;
+    var ancestor = target.parent;
+    while (ancestor) |parent| : (ancestor = parent.parent) depth += 1;
+    if (depth >= max_tree_depth) return false;
     const rect = rectOf(root, target, area, options.gaps_inner, dwindle_options) orelse area;
     // Split along the longer side so both halves stay as square as possible.
     const vertical = if (rect.width != rect.height) rect.width > rect.height else dwindle_options.start_vertical;
@@ -529,7 +536,7 @@ fn expectHorizontalMirrors(bounds: types.Rect, normal: []const types.Placement, 
     }
 }
 
-test "readable split includes borders client minima and excessive gaps" {
+test "split bounds include borders client minima and excessive gaps" {
     const a = std.testing.allocator;
     const area: types.Rect = .{ .x = 50, .y = -100, .width = 1920, .height = 1080 };
     const windows = [_]types.Window{ .{ .handle = 1, .min_width = 1400 }, .{ .handle = 2 } };
@@ -537,7 +544,6 @@ test "readable split includes borders client minima and excessive gaps" {
         var state: State = .{};
         defer state.deinit(a);
         const placements = try arrange(a, &state, area, &windows, .{
-            .readable_minimum = types.readableMinimum(area),
             .gaps_inner = std.math.maxInt(i32),
             .gaps_outer = std.math.maxInt(i32),
             .border = .{ .width = std.math.maxInt(i32), .focused = 0, .normal = 0, .urgent = 0 },
@@ -545,8 +551,8 @@ test "readable split includes borders client minima and excessive gaps" {
         defer a.free(placements);
         try std.testing.expect(!placements[0].overflow);
         try std.testing.expect(placements[1].overflow);
-        try std.testing.expect(placements[0].geometry.width >= 320);
-        try std.testing.expect(placements[0].geometry.height >= 200);
+        try std.testing.expect(placements[0].geometry.width >= 1400);
+        try std.testing.expect(placements[0].geometry.height >= types.minimum_tile.height);
         try std.testing.expect(placements[0].geometry.x >= area.x);
         try std.testing.expect(placements[0].geometry.bottom() <= area.bottom());
     }

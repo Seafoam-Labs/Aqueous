@@ -730,7 +730,7 @@ pub fn hideTransferredWindow(_: CompositorApi, handle: layout.Handle, output: Po
     const initial = (window.state == .ready or window.state == .initialized) and
         window.policy_state.pending_natural_parent == 0;
     const hint = window.wm_scheduled.dimensions_hint;
-    const minimum = layout.readableMinimum(area);
+    const minimum = layout.initial_configure_minimum;
     const width = if (initial) @min(@max(1, area.width), @max(minimum.width, @as(i32, hint.min_width))) else 0;
     const height = if (initial) @min(@max(1, area.height), @max(minimum.height, @as(i32, hint.min_height))) else 0;
     const tiled = window.policy_state.kind() == .tiled and !server.aqueous.clientWindowUsesFloatingLayout(handle);

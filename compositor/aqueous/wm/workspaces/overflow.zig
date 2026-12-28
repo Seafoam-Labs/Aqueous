@@ -142,9 +142,8 @@ fn admit(a: std.mem.Allocator, area: types.Rect, destination: *Workspace, window
         const resident = for (destination.windows.items) |item| {
             if (item.handle == placement.handle) break item;
         } else unreachable;
-        const minimum = types.readableMinimum(area);
-        if (placement.geometry.width < @max(minimum.width, resident.min_width) or
-            placement.geometry.height < @max(minimum.height, resident.min_height)) return false;
+        if (placement.geometry.width < @max(types.minimum_tile.width, resident.min_width) or
+            placement.geometry.height < @max(types.minimum_tile.height, resident.min_height)) return false;
         if (placement.clip == null) {
             const rect = placement.geometry;
             const border: i64 = @max(0, placement.border.width);
@@ -163,43 +162,35 @@ fn admit(a: std.mem.Allocator, area: types.Rect, destination: *Workspace, window
 const test_area: types.Rect = .{ .x = 0, .y = 0, .width = 1920, .height = 1080 };
 
 fn testWorkspace() Workspace {
-    var result: Workspace = .{ .layout = .{ .default = .dwindle } };
-    for (&result.layout.options) |*options| options.readable_minimum = types.readableMinimum(test_area);
-    return result;
+    return .{ .layout = .{ .default = .dwindle } };
 }
 
 fn addWindows(a: std.mem.Allocator, workspace: *Workspace, first: u64, count: usize) !void {
     for (0..count) |index| try workspace.windows.append(a, .{ .handle = first + index });
 }
 
-fn expectReadable(a: std.mem.Allocator, workspace: *Workspace) !void {
+fn expectValid(a: std.mem.Allocator, workspace: *Workspace) !void {
     const placements = try workspace.arrange(a, test_area);
     defer a.free(placements);
-    const minimum = types.readableMinimum(test_area);
     for (placements) |placement| {
         try std.testing.expect(!placement.overflow);
         if (workspace.layout.default == .scrolling) continue;
-        try std.testing.expect(placement.geometry.width >= minimum.width);
-        try std.testing.expect(placement.geometry.height >= minimum.height);
+        const resident = for (workspace.windows.items) |window| {
+            if (window.handle == placement.handle) break window;
+        } else unreachable;
+        try std.testing.expect(placement.geometry.width >= @max(types.minimum_tile.width, resident.min_width));
+        try std.testing.expect(placement.geometry.height >= @max(types.minimum_tile.height, resident.min_height));
         try std.testing.expect(placement.geometry.x >= 0 and placement.geometry.y >= 0);
         try std.testing.expect(placement.geometry.right() <= test_area.width);
         try std.testing.expect(placement.geometry.bottom() <= test_area.height);
     }
 }
 
-test "readability minimum is a fixed floor" {
-    const expected: types.Size = .{ .width = 320, .height = 200 };
-    try std.testing.expectEqual(expected, types.readableMinimum(test_area));
-    try std.testing.expectEqual(expected, types.readableMinimum(.{ .x = 0, .y = 0, .width = 2560, .height = 1440 }));
-    try std.testing.expectEqual(expected, types.readableMinimum(.{ .x = -1920, .y = 0, .width = 1921, .height = 1081 }));
-    try std.testing.expectEqual(expected, types.readableMinimum(.{ .x = 0, .y = 0, .width = 800, .height = 600 }));
-}
-
-test "dwindle capacity grows with output size under a fixed floor" {
+test "dwindle capacity grows with output size under the content minimum" {
     const a = std.testing.allocator;
     const cases = [_]struct { area: types.Rect, count: usize }{
-        .{ .area = test_area, .count = 5 },
-        .{ .area = .{ .x = 0, .y = 0, .width = 3840, .height = 2160 }, .count = 7 },
+        .{ .area = test_area, .count = 14 },
+        .{ .area = .{ .x = 0, .y = 0, .width = 3840, .height = 2160 }, .count = 16 },
     };
     for (cases) |case| {
         var workspace = testWorkspace();
@@ -218,7 +209,7 @@ test "dwindle capacity grows with output size under a fixed floor" {
     }
 }
 
-test "19 and 26 window transitions distribute readable dwindle tiles" {
+test "19 and 26 window transitions distribute valid dwindle tiles" {
     const a = std.testing.allocator;
     for ([_]config.LayoutId{ .floating, .scrolling }) |origin| {
         for ([_]config.LayoutId{ .dwindle, .reverse_dwindle }) |target| {
@@ -238,7 +229,7 @@ test "19 and 26 window transitions distribute readable dwindle tiles" {
                     var total: usize = 0;
                     for (&workspaces) |*workspace| {
                         total += workspace.windows.items.len;
-                        try expectReadable(a, workspace);
+                        try expectValid(a, workspace);
                     }
                     try std.testing.expectEqual(count, total);
                     // A settled second transaction must not shuttle windows.
@@ -255,17 +246,19 @@ test "admission fills partial workspaces skips full ones and wraps once" {
     const a = std.testing.allocator;
     var workspaces: [9]Workspace = @splat(testWorkspace());
     defer for (&workspaces) |*workspace| workspace.deinit(a);
-    try addWindows(a, &workspaces[0], 100, 4);
-    try addWindows(a, &workspaces[1], 200, 3);
-    try addWindows(a, &workspaces[8], 1, 7);
+    try addWindows(a, &workspaces[0], 100, 14);
+    try addWindows(a, &workspaces[1], 200, 13);
+    try addWindows(a, &workspaces[8], 1, 16);
     const moves = try plan(a, test_area, &workspaces, 9);
     defer a.free(moves);
     try std.testing.expectEqual(@as(usize, 2), moves.len);
-    try std.testing.expectEqual(@as(u32, 1), moves[0].destination);
-    try std.testing.expectEqual(@as(u32, 2), moves[1].destination);
-    try std.testing.expectEqual(@as(usize, 5), workspaces[0].windows.items.len);
-    try std.testing.expectEqual(@as(usize, 4), workspaces[1].windows.items.len);
+    try std.testing.expectEqual(@as(u32, 2), moves[0].destination);
+    try std.testing.expectEqual(@as(u32, 3), moves[1].destination);
+    try std.testing.expectEqual(@as(usize, 14), workspaces[0].windows.items.len);
+    try std.testing.expectEqual(@as(usize, 14), workspaces[1].windows.items.len);
     try std.testing.expectEqual(@as(u64, 200), workspaces[1].windows.items[0].handle);
+    try std.testing.expectEqual(@as(usize, 1), workspaces[2].windows.items.len);
+    try std.testing.expectEqual(@as(u64, 16), workspaces[2].windows.items[0].handle);
 }
 
 test "all full converts workspace nine to scrolling including source nine" {
@@ -273,16 +266,21 @@ test "all full converts workspace nine to scrolling including source nine" {
     for ([_]usize{ 0, 8 }) |source| {
         var workspaces: [9]Workspace = @splat(testWorkspace());
         defer for (&workspaces) |*workspace| workspace.deinit(a);
-        for (&workspaces, 0..) |*workspace, index| try addWindows(a, workspace, index * 100 + 1, 5);
+        for (&workspaces, 0..) |*workspace, index| try addWindows(a, workspace, index * 100 + 1, 14);
         try addWindows(a, &workspaces[source], 1000, 22);
         const moves = try plan(a, test_area, &workspaces, @intCast(source + 1));
         defer a.free(moves);
         try std.testing.expect(workspaces[8].force_scrolling);
         try std.testing.expectEqual(config.LayoutId.scrolling, workspaces[8].layout.default);
-        try std.testing.expectEqual(@as(usize, 27), workspaces[8].windows.items.len);
-        for (moves) |move| try std.testing.expectEqual(@as(u32, 9), move.destination);
-        try expectReadable(a, &workspaces[8]);
-        for (0..5) |index| try std.testing.expectEqual(@as(u64, 801 + index), workspaces[8].windows.items[index].handle);
+        try std.testing.expectEqual(@as(usize, 36), workspaces[8].windows.items.len);
+        if (source == 0) {
+            try std.testing.expectEqual(@as(usize, 22), moves.len);
+            for (moves) |move| try std.testing.expectEqual(@as(u32, 9), move.destination);
+        } else {
+            try std.testing.expectEqual(@as(usize, 0), moves.len);
+        }
+        try expectValid(a, &workspaces[8]);
+        for (0..14) |index| try std.testing.expectEqual(@as(u64, 801 + index), workspaces[8].windows.items[index].handle);
     }
 }
 
@@ -311,12 +309,12 @@ test "incoming layout rules are included in destination capacity" {
     var destination = testWorkspace();
     defer destination.deinit(a);
     destination.layout.default = .floating;
-    try addWindows(a, &destination, 1, 5);
+    try addWindows(a, &destination, 1, 14);
     const rules = [_]LayoutRule{.{ .handle = 99, .layout = .dwindle }};
     destination.layout_rules = &rules;
     try std.testing.expect(!try admit(a, test_area, &destination, .{ .handle = 99 }));
     try std.testing.expectEqual(config.LayoutId.floating, destination.layout.default);
-    try std.testing.expectEqual(@as(usize, 5), destination.windows.items.len);
+    try std.testing.expectEqual(@as(usize, 14), destination.windows.items.len);
     destination.layout.default = .scrolling;
     destination.layout_locked = true;
     try std.testing.expect(try admit(a, test_area, &destination, .{ .handle = 99 }));
@@ -351,7 +349,7 @@ fn allocationFailureExercise(a: std.mem.Allocator) !void {
     var workspaces: [2]Workspace = @splat(testWorkspace());
     defer for (&workspaces) |*workspace| workspace.deinit(a);
     workspaces[0].layout.dwindle_split_focused = true;
-    try addWindows(a, &workspaces[0], 1, 6);
+    try addWindows(a, &workspaces[0], 1, 18);
     try addWindows(a, &workspaces[1], 100, 4);
     const moves = try plan(a, test_area, &workspaces, 1);
     defer a.free(moves);
