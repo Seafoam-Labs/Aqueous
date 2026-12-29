@@ -10,6 +10,7 @@ const math = std.math;
 
 const wlr = @import("wlroots");
 const wl = @import("wayland").server.wl;
+const c = @import("xwayland_c");
 
 const server = &@import("main.zig").server;
 const util = @import("util.zig");
@@ -62,6 +63,15 @@ projection_scale: f64 = 1,
 /// Recorded here so handleUnmap can keep the window managed even if the unmap
 /// notify is processed before xsurface.minimized settles (issue #179).
 iconic_pending: bool = false,
+/// The wl_surface is gone, but wlroots' X11 WM connection may not have
+/// delivered the preceding WM_CHANGE_STATE / UnmapNotify yet. Xwayland destroys
+/// the wl_surface while unrealizing the X window, and that Wayland event can
+/// be dispatched before the WM X11 events (issue #268). Keep the decision
+/// pending until the WM stream settles it.
+unmap_deferred: bool = false,
+/// The current association's UnmapNotify/DestroyNotify was observed on the WM
+/// connection before the surface unmap callback ran.
+x11_unmap_seen: bool = false,
 
 // Active while the xsurface is associated with a wlr_surface
 map: wl.Listener(void) = .init(handleMap),
@@ -274,13 +284,18 @@ fn handleDestroy(listener: *wl.Listener(void)) void {
             server.wm.dirtyWindowing();
         },
         // A mapped Xwayland surface must emit unmap before destroy — except a
-        // window kept managed across an iconic unmap (issue #179), whose surface
-        // is already gone; release its workspace like a pre-map destroy.
+        // window kept managed across an iconic unmap (issue #179), or one whose
+        // surface unmap is still waiting for the X11 WM stream (issue #268).
         .mapped => {
-            if (!window.policy_state.iconic_unmapped) unreachable;
-            window.clearWorkspace();
-            window.state = .closing;
-            server.wm.dirtyWindowing();
+            if (window.policy_state.iconic_unmapped) {
+                window.clearWorkspace();
+                window.state = .closing;
+                server.wm.dirtyWindowing();
+            } else if (xwindow.unmap_deferred) {
+                xwindow.unmap_deferred = false;
+                xwindow.x11_unmap_seen = false;
+                window.unmap();
+            } else unreachable;
         },
     }
     window.impl = .destroying;
@@ -320,6 +335,9 @@ pub fn handleMap(listener: *wl.Listener(void)) void {
     const xwindow: *XwaylandWindow = @fieldParentPtr("map", listener);
     const window = xwindow.window;
     const surface = xwindow.xsurface.surface.?;
+
+    xwindow.unmap_deferred = false;
+    xwindow.x11_unmap_seen = false;
 
     xwindow.surface_tree = window.surfaces.tree.createSceneSubsurfaceTree(surface) catch {
         log.err("out of memory", .{});
@@ -464,18 +482,25 @@ fn handleUnmap(listener: *wl.Listener(void)) void {
     // stays in the taskbar and window switcher and can be restored, rather than
     // dropping it from the tree entirely. A non-iconic unmap (withdrawn or
     // destroyed window) still takes the normal removal path below.
-    if ((xwindow.iconic_pending or xwindow.xsurface.minimized) and window.state == .mapped) {
+    if (window.state == .mapped) {
         window.surfaces.save();
         xwindow.surface_tree.?.node.destroy();
         xwindow.surface_tree = null;
-        xwindow.iconic_pending = false;
-        window.policy_state.iconic_unmapped = true;
-        // The unmap notify marked the surface withdrawn; keep WM_STATE at Iconic
-        // (minimized) rather than Withdrawn so a later restore reads NormalState.
-        xwindow.xsurface.setWithdrawn(false);
-        _ = server.aqueous.window_states.minimize(@bitCast(window.ref)) catch {};
-        server.wm.dirtyWindowing();
-        server.wm.dirtyRendering();
+
+        if (xwindow.iconic_pending or xwindow.xsurface.minimized) {
+            adoptIconicUnmap(xwindow);
+        } else if (xwindow.x11_unmap_seen) {
+            xwindow.x11_unmap_seen = false;
+            window.unmap();
+        } else {
+            // Issue #268: Xwayland destroys the wl_surface while unrealizing
+            // the X window. That Wayland event can be dispatched before
+            // wlroots' xwm reads WM_CHANGE_STATE / UnmapNotify from its
+            // separate X11 connection, so wait for the WM stream before
+            // deciding whether this unmap is iconic.
+            log.debug("deferring Xwayland unmap window=0x{x}", .{xwindow.xsurface.window_id});
+            xwindow.unmap_deferred = true;
+        }
         return;
     }
 
@@ -485,6 +510,102 @@ fn handleUnmap(listener: *wl.Listener(void)) void {
     // to save buffers for frame perfection.
     xwindow.surface_tree.?.node.destroy();
     xwindow.surface_tree = null;
+}
+
+/// Keep a self-minimized X11 window managed across its iconic unmap (issue #179).
+fn adoptIconicUnmap(xwindow: *XwaylandWindow) void {
+    const window = xwindow.window;
+    xwindow.iconic_pending = false;
+    xwindow.unmap_deferred = false;
+    xwindow.x11_unmap_seen = false;
+    window.policy_state.iconic_unmapped = true;
+    // The unmap notify marked the surface withdrawn; keep WM_STATE at Iconic
+    // (minimized) rather than Withdrawn so a later restore reads NormalState.
+    xwindow.xsurface.setWithdrawn(false);
+    _ = server.aqueous.window_states.minimize(@bitCast(window.ref)) catch {};
+    server.wm.dirtyWindowing();
+    server.wm.dirtyRendering();
+}
+
+/// Resolve a surface unmap that arrived before the WM connection delivered the
+/// X11 events for it. By the time UnmapNotify is observed on the WM stream, any
+/// preceding WM_CHANGE_STATE has already been dispatched to handleRequestMinimize.
+fn settleDeferredUnmap(xwindow: *XwaylandWindow) void {
+    if (!xwindow.unmap_deferred) return;
+    xwindow.unmap_deferred = false;
+    const window = xwindow.window;
+    if (window.state != .mapped) {
+        xwindow.iconic_pending = false;
+        xwindow.x11_unmap_seen = false;
+        return;
+    }
+    if (xwindow.iconic_pending or xwindow.xsurface.minimized) {
+        adoptIconicUnmap(xwindow);
+    } else {
+        xwindow.x11_unmap_seen = false;
+        window.unmap();
+    }
+}
+
+/// A DestroyNotify means the X window is going away regardless of any pending
+/// minimize request; complete the normal teardown.
+fn settleDeferredUnmapNormal(xwindow: *XwaylandWindow) void {
+    if (!xwindow.unmap_deferred) return;
+    xwindow.unmap_deferred = false;
+    xwindow.iconic_pending = false;
+    xwindow.x11_unmap_seen = false;
+    if (xwindow.window.state == .mapped) xwindow.window.unmap();
+}
+
+fn managedByWindowId(window_id: c.xcb_window_t) ?*XwaylandWindow {
+    var it = server.wm.windows.iterator();
+    while (it.next()) |window| {
+        switch (window.impl) {
+            .xwayland => |*xwindow| if (xwindow.xsurface.window_id == window_id) return xwindow,
+            else => {},
+        }
+    }
+    return null;
+}
+
+fn observeX11Unmap(window_id: c.xcb_window_t, destroying: bool) void {
+    const xwindow = managedByWindowId(window_id) orelse return;
+    log.debug("observed X11 unmap window=0x{x} destroying={} deferred={}", .{
+        window_id,
+        destroying,
+        xwindow.unmap_deferred,
+    });
+    if (xwindow.unmap_deferred) {
+        if (destroying) {
+            settleDeferredUnmapNormal(xwindow);
+        } else {
+            settleDeferredUnmap(xwindow);
+        }
+        return;
+    }
+    if (xwindow.window.state == .mapped and !xwindow.window.policy_state.iconic_unmapped) {
+        xwindow.x11_unmap_seen = true;
+    }
+}
+
+/// Observe X11 WM events before wlroots' default xwm handling. The X11 WM
+/// connection is FIFO, so when UnmapNotify arrives here any preceding
+/// WM_CHANGE_STATE has already been dispatched through handleRequestMinimize.
+/// Returning false keeps wlroots' normal event handling unchanged.
+pub fn handleX11Event(_: *wlr.Xwayland, event: *anyopaque) callconv(.c) bool {
+    const raw: *const c.xcb_generic_event_t = @ptrCast(@alignCast(event));
+    switch (raw.response_type & 127) {
+        c.XCB_UNMAP_NOTIFY => {
+            const unmap: *const c.xcb_unmap_notify_event_t = @ptrCast(@alignCast(event));
+            observeX11Unmap(unmap.window, false);
+        },
+        c.XCB_DESTROY_NOTIFY => {
+            const destroy: *const c.xcb_destroy_notify_event_t = @ptrCast(@alignCast(event));
+            observeX11Unmap(destroy.window, true);
+        },
+        else => {},
+    }
+    return false;
 }
 
 fn handleRequestConfigure(
@@ -567,6 +688,7 @@ fn handleSetOverrideRedirect(listener: *wl.Listener(void)) void {
 
     if (xsurface.surface) |surface| {
         if (surface.mapped) {
+            xwindow.x11_unmap_seen = true;
             handleUnmap(&xwindow.unmap);
         }
         handleDissociate(&xwindow.dissociate);
@@ -696,6 +818,9 @@ fn handleRequestMinimize(
     const xwindow: *XwaylandWindow = @fieldParentPtr("request_minimize", listener);
     xwindow.iconic_pending = event.minimize;
     xwindow.xsurface.setMinimized(event.minimize);
+    if (event.minimize and xwindow.unmap_deferred) {
+        settleDeferredUnmap(xwindow);
+    }
     xwindow.window.wm_scheduled.minimize_requested = if (event.minimize) .minimize else .unminimize;
     server.wm.dirtyWindowing();
 }
