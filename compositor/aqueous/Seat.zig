@@ -476,7 +476,7 @@ fn processInteractiveMotionBatch(seat: *Seat, first: Event) void {
         switch (event) {
             .pointer_motion_relative => |ev| seat.cursor.processMotionRelative(&ev),
             .pointer_motion_absolute => |ev| seat.cursor.processMotionAbsolute(&ev),
-            .pointer_frame => seat.wlr_seat.pointerNotifyFrame(),
+            .pointer_frame => seat.cursor.notifyFrame(),
             else => unreachable,
         }
 
@@ -564,7 +564,7 @@ pub fn processEvents(seat: *Seat) void {
                 seat.cursor.processButton(&ev);
             },
             .pointer_axis => |ev| seat.processAxis(&ev),
-            .pointer_frame => seat.wlr_seat.pointerNotifyFrame(),
+            .pointer_frame => seat.cursor.notifyFrame(),
 
             .pointer_swipe_begin => |ev| {
                 seat.gesture.reset();

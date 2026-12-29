@@ -1,0 +1,70 @@
+diff --git a/include/wlr/types/wlr_seat.h b/include/wlr/types/wlr_seat.h
+--- a/include/wlr/types/wlr_seat.h
++++ b/include/wlr/types/wlr_seat.h
+@@ -15,6 +15,10 @@
+ #include <wlr/types/wlr_keyboard.h>
+ #include <wlr/types/wlr_pointer.h>
+ 
++#ifndef WL_POINTER_WARP_SINCE_VERSION
++#error "wl_pointer.warp requires Wayland 1.26 or newer"
++#endif
++
+ struct wlr_surface;
+ 
+ #define WLR_SERIAL_RINGSET_SIZE 128
+@@ -407,6 +411,13 @@
+ 		double sx, double sy);
+ 
+ /**
++ * Send a warp event to the surface with pointer focus. Coordinates are
++ * surface-local. This function does not respect pointer grabs: the caller must
++ * send a frame separately and must not batch warp with enter or motion.
++ */
++void wlr_seat_pointer_send_warp(struct wlr_seat *wlr_seat, double sx, double sy);
++
++/**
+  * Send a button event to the surface with pointer focus. Coordinates for the
+  * button event are surface-local. Returns the serial. This function does not
+  * respect pointer grabs: you probably want wlr_seat_pointer_notify_button()
+diff --git a/types/seat/wlr_seat.c b/types/seat/wlr_seat.c
+--- a/types/seat/wlr_seat.c
++++ b/types/seat/wlr_seat.c
+@@ -11,7 +11,7 @@
+ #include "types/wlr_seat.h"
+ #include "util/global.h"
+ 
+-#define SEAT_VERSION 9
++#define SEAT_VERSION 11
+ 
+ static void seat_handle_get_pointer(struct wl_client *client,
+ 		struct wl_resource *seat_resource, uint32_t id) {
+diff --git a/types/seat/wlr_seat_pointer.c b/types/seat/wlr_seat_pointer.c
+--- a/types/seat/wlr_seat_pointer.c
++++ b/types/seat/wlr_seat_pointer.c
+@@ -275,6 +275,26 @@
+ 	wlr_seat->pointer_state.sy = sy;
+ }
+ 
++void wlr_seat_pointer_send_warp(struct wlr_seat *wlr_seat, double sx, double sy) {
++	wlr_seat_pointer_warp(wlr_seat, sx, sy);
++
++	struct wlr_seat_client *client = wlr_seat->pointer_state.focused_client;
++	if (client == NULL || wlr_seat->pointer_state.focused_surface == NULL) {
++		return;
++	}
++
++	wl_fixed_t sx_fixed = wl_fixed_from_double(sx);
++	wl_fixed_t sy_fixed = wl_fixed_from_double(sy);
++	struct wl_resource *resource;
++	wl_resource_for_each(resource, &client->pointers) {
++		if (wlr_seat_client_from_pointer_resource(resource) == NULL ||
++				wl_resource_get_version(resource) < WL_POINTER_WARP_SINCE_VERSION) {
++			continue;
++		}
++		wl_pointer_send_warp(resource, sx_fixed, sy_fixed);
++	}
++}
++
+ void wlr_seat_pointer_send_motion(struct wlr_seat *wlr_seat, uint32_t time,
+ 		double sx, double sy) {
+ 	struct wlr_seat_client *client = wlr_seat->pointer_state.focused_client;

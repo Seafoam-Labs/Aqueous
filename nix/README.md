@@ -22,8 +22,8 @@ With flakes, build it from a configuration repository by importing the overlay:
 }
 ```
 
-The package requires a Nixpkgs revision containing Zig 0.17 and
-`wayland-protocols` 1.50 or newer.
+The package requires a Nixpkgs revision containing Zig 0.17, Wayland 1.26 or
+newer, and `wayland-protocols` 1.50 or newer.
 
 ## Enable the NixOS session
 

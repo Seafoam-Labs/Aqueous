@@ -30,7 +30,7 @@ package_aqueous-core-bin() {
     pkgdesc="Aqueous core (prebuilt)"
     # The staged core root carries all four compositor/LICENSES/* texts.
     license=('GPL-3.0-only' 'MIT' '0BSD' 'CC-BY-SA-4.0')
-    depends=("freetype2" "wayland" "libxkbcommon" "libinput" "pixman" "libpng" "libdrm" "libevdev" "libdecor" "xorg-xwayland" "pipewire" "glib2" "fontconfig" "mesa" "systemd-libs" "seatd" "libdisplay-info" "libliftoff" "lcms2" "vulkan-icd-loader" "libxcb" "xcb-util-errors" "xcb-util-wm" "xcb-util-renderutil" "brightnessctl" "playerctl")
+    depends=("freetype2" "wayland>=1.26" "libxkbcommon" "libinput" "pixman" "libpng" "libdrm" "libevdev" "libdecor" "xorg-xwayland" "pipewire" "glib2" "fontconfig" "mesa" "systemd-libs" "seatd" "libdisplay-info" "libliftoff" "lcms2" "vulkan-icd-loader" "libxcb" "xcb-util-errors" "xcb-util-wm" "xcb-util-renderutil" "brightnessctl" "playerctl")
     conflicts=('aqueous-git<1.0.2.r6' 'aqueous-git-intel' 'aqueous-git-dms' 'aqueous-core' 'aqueous<0.7.0-2' 'aqueous-bin<0.7.0-2')
     provides=("aqueous-core=$pkgver-$pkgrel")
     _stage_component core
@@ -47,7 +47,7 @@ package_aqueous-session-bin() {
 
 package_xdg-desktop-portal-aqueous-bin() {
     pkgdesc="Aqueous portal (prebuilt)"
-    depends=("gtk4" "libinih" "pipewire" "wayland" "systemd-libs" "xdg-desktop-portal")
+    depends=("gtk4" "libinih" "pipewire" "wayland>=1.26" "systemd-libs" "xdg-desktop-portal")
     conflicts=('aqueous-git<1.0.2.r6' 'aqueous-git-intel' 'aqueous-git-dms' 'xdg-desktop-portal-aqueous' 'aqueous<0.7.0-2' 'aqueous-bin<0.7.0-2')
     provides=("xdg-desktop-portal-aqueous=$pkgver-$pkgrel")
     _stage_component portal

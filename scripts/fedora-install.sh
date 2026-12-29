@@ -66,7 +66,7 @@ fedora_dependencies() {
         rpm-build redhat-rpm-config meson ninja-build pkgconf-pkg-config \
         scdoc glslang glslc hwdata python3 jq ripgrep desktop-file-utils \
         'zig >= 0.17.1' 'pkgconfig(wayland-protocols) >= 1.50' \
-        'pkgconfig(wayland-server)' 'pkgconfig(wayland-client)' \
+        'pkgconfig(wayland-server) >= 1.26' 'pkgconfig(wayland-client) >= 1.26' \
         'pkgconfig(wayland-scanner)' 'pkgconfig(xkbcommon)' \
         'pkgconfig(libinput)' 'pkgconfig(libevdev)' 'pkgconfig(pixman-1)' \
         'pkgconfig(libdrm)' 'pkgconfig(gbm)' 'pkgconfig(egl)' \
@@ -100,6 +100,10 @@ fedora_tools_check() {
         fedora_die "Zig >= 0.17.1 is required; found $version."
     pkg-config --atleast-version=1.50 wayland-protocols ||
         fedora_die 'wayland-protocols >= 1.50 is required. Update Fedora packages before retrying.'
+    pkg-config --atleast-version=1.26 wayland-server ||
+        fedora_die 'Wayland 1.26 or newer is required for wl_pointer.warp. Update Fedora packages before retrying.'
+    pkg-config --atleast-version=1.26 wayland-client ||
+        fedora_die 'Wayland 1.26 client headers are required for pointer-warp tests. Update Fedora packages before retrying.'
     [[ $fedora_component == core ]] && return 0
     # Fedora exposes Qt tools with a -qt6 suffix, unlike the Arch recipe.
     export QMLTESTRUNNER=${QMLTESTRUNNER:-$(command -v qmltestrunner-qt6 || true)}

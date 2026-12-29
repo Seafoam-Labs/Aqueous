@@ -2,7 +2,8 @@ name: Release
 
 # Build Aqueous and its inspection client and attach them to a
 # GitHub Release. Runs inside an Arch Linux container so the build has
-# wayland-protocols 1.50 for presentation-time version 3.
+# Wayland 1.26 for wl_pointer.warp and wayland-protocols 1.50 for
+# presentation-time version 3.
 
 on:
   push:
@@ -61,11 +62,13 @@ jobs:
       - name: Setup Zig 0.17.1
         uses: ./.github/actions/setup-zig
 
-      - name: Verify color management and presentation time protocol versions
+      - name: Verify Wayland, color management and presentation time protocol versions
         shell: bash
         run: |
           set -euxo pipefail
-          pacman -Q wayland-protocols
+          pacman -Q wayland wayland-protocols
+          pkg-config --atleast-version=1.26 wayland-server
+          pkg-config --atleast-version=1.26 wayland-client
           pkg-config --atleast-version=1.50 wayland-protocols
           grep -E 'name="wp_color_manager_v1" version="3"' \
             /usr/share/wayland-protocols/staging/color-management/color-management-v1.xml

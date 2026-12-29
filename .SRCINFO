@@ -16,7 +16,7 @@ pkgbase = aqueous
 	makedepends = jq
 	makedepends = gtk4
 	makedepends = freetype2
-	makedepends = wayland
+	makedepends = wayland>=1.26
 	makedepends = libxkbcommon
 	makedepends = libinput
 	makedepends = pixman
@@ -60,7 +60,7 @@ pkgbase = aqueous
 	options = !debug
 	options = !zipman
 	source = aqueous::git+https://github.com/Seafoam-Labs/Aqueous.git#tag=v1.7.0
-	source = wlroots-0.20.3.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.3/wlroots-0.20.3.tar.gz
+	source = wlroots-0.20.3.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/0.20.3/downloads/wlroots-0.20.3.tar.gz
 	source = xdg-desktop-portal-wlr-0.8.4.tar.gz::https://github.com/emersion/xdg-desktop-portal-wlr/archive/refs/tags/v0.8.4.tar.gz
 	sha256sums = SKIP
 	sha256sums = SKIP
@@ -73,7 +73,7 @@ pkgname = aqueous-core
 	license = 0BSD
 	license = CC-BY-SA-4.0
 	depends = freetype2
-	depends = wayland
+	depends = wayland>=1.26
 	depends = libxkbcommon
 	depends = libinput
 	depends = pixman
@@ -141,7 +141,7 @@ pkgname = xdg-desktop-portal-aqueous
 	depends = gtk4
 	depends = libinih
 	depends = pipewire
-	depends = wayland
+	depends = wayland>=1.26
 	depends = systemd-libs
 	depends = xdg-desktop-portal
 	conflicts = aqueous-git<1.0.2.r6

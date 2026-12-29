@@ -62,9 +62,9 @@ disabled only when the sole visible buffer has effect metadata that requires
 the custom draw; fullscreen and effect-free buffers retain the normal scanout
 path.
 
-The dependency is pinned to the official wlroots 0.20.3 source archive with
-SHA-256
-`5824878b5fde4092656406ff9aa95057329ad4ab62b8e3b346e7afbe6137379f`.
+The dependency is pinned to the official wlroots 0.20.3 release source archive
+with SHA-256
+`461111b1642392c274d09b661147ed53e71e557c096ff63c9ff1ee1831b9fb62`.
 The patch has a compile-time API version check, a reproducible build script,
 and a CI job that builds Aqueous against the patched library.
 

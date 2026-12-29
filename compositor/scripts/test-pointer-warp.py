@@ -66,6 +66,24 @@ def main():
                 pass
         return result
 
+    def check_frame_order(label):
+        motion_open = {}
+        for line in (work / f'{label}.jsonl').read_text().splitlines():
+            try:
+                value = json.loads(line)
+            except ValueError:
+                continue
+            pointer = value.get('pointer')
+            if pointer is None:
+                continue
+            kind = value.get('event')
+            if kind in ('enter', 'motion'):
+                motion_open[pointer] = True
+            elif kind == 'warp':
+                assert not motion_open.get(pointer, False), (label, value, 'warp shared a frame with enter/motion')
+            elif kind == 'frame':
+                motion_open[pointer] = False
+
     def command(value, label='source', error=False):
         child = clients[label]
         before = len(events(label, 'command'))
@@ -119,21 +137,28 @@ def main():
         wait(lambda: events(label, 'enter') and events(label, 'enter')[-1]['id']==id, 'pointer focus')
 
     def warp(id, x, y, serial='enter', pointer=0, label='source', accept=True):
+        def requested_warps():
+            return [e for e in events(label, 'warp') if e.get('pointer')==pointer]
+
         before = position()
         motion = len(events(label, 'motion'))
+        all_warps = len(events(label, 'warp'))
+        warp_event = len(requested_warps())
         frame = len(events(label, 'frame'))
         relative = len(events(label, 'relative'))
         snapshot = ctl('shell', 'snapshot')
         focus_before = [(r['id'], r.get('window')) for r in snapshot['upsert'] if r['kind']=='seat']
         command(f'warp {id} {x} {y} {serial} {pointer}', label)
         if accept:
-            wait(lambda: len(events(label, 'motion'))>motion, 'warp motion')
-            m = events(label, 'motion')[-1]
-            assert abs(m['x']-x)<.005 and abs(m['y']-y)<.005, m
+            wait(lambda: len(requested_warps())>warp_event and
+                 abs(requested_warps()[-1]['x']-x)<.005 and
+                 abs(requested_warps()[-1]['y']-y)<.005, 'core warp event')
+            assert len(events(label, 'motion'))==motion, 'explicit warp synthesized motion'
             assert len(events(label, 'frame'))>frame, 'missing protocol-only frame'
         else:
             assert position()==before, (before, position())
             assert len(events(label, 'motion'))==motion, 'rejected warp sent motion'
+            assert len(events(label, 'warp'))==all_warps, 'rejected warp sent core warp'
         assert len(events(label, 'relative'))==relative, 'warp synthesized relative motion'
         after = ctl('shell', 'snapshot')
         assert [(r['id'], r.get('window')) for r in after['upsert'] if r['kind']=='seat']==focus_before
@@ -238,6 +263,45 @@ height = 300
         cursor = ctl('cursor')
         assert cursor['x'] == int(position()[0]) and cursor['y'] == int(position()[1]), (cursor, position())
         assert cursor['output'] == 'HEADLESS-1', cursor
+
+        # Geometry-only transitions must update the client's cached click
+        # position without turning a stationary pointer into mouse look.
+        layout = position()
+        motion = len(events('source', 'motion'))
+        warp_event = len(events('source', 'warp'))
+        ctl('window', 'state', '--id', str(window()['id']), '--fullscreen', 'true')
+        wait(lambda: 'fullscreen' in window()['states'] and
+             len(events('source', 'warp'))>warp_event, 'fullscreen pointer warp')
+        g = window()['geometry']
+        expected = (layout[0]-g['x'], layout[1]-g['y'])
+        w = events('source', 'warp')[-1]
+        assert abs(w['x']-expected[0])<.01 and abs(w['y']-expected[1])<.01, (w, expected, g)
+        assert len(events('source', 'motion'))==motion, 'fullscreen emitted synthetic motion'
+        buttons = len(events('source', 'button'))
+        command('press')
+        command('release')
+        wait(lambda: len(events('source', 'button'))>=buttons+2, 'fullscreen click events')
+        b = events('source', 'button')[-1]
+        assert abs(b['x']-expected[0])<.01 and abs(b['y']-expected[1])<.01, (b, expected)
+
+        motion = len(events('source', 'motion'))
+        warp_event = len(events('source', 'warp'))
+        ctl('window', 'state', '--id', str(window()['id']), '--fullscreen', 'false')
+        wait(lambda: 'fullscreen' not in window()['states'] and
+             len(events('source', 'warp'))>warp_event, 'floating pointer warp')
+        g = window()['geometry']
+        expected = (layout[0]-g['x'], layout[1]-g['y'])
+        w = events('source', 'warp')[-1]
+        assert abs(w['x']-expected[0])<.01 and abs(w['y']-expected[1])<.01, (w, expected, g)
+        assert len(events('source', 'motion'))==motion, 'floating transition emitted synthetic motion'
+        buttons = len(events('source', 'button'))
+        command('press')
+        command('release')
+        wait(lambda: len(events('source', 'button'))>=buttons+2, 'floating click events')
+        b = events('source', 'button')[-1]
+        assert abs(b['x']-expected[0])<.01 and abs(b['y']-expected[1])<.01, (b, expected)
+        print('PASS stationary fullscreen round-trip updates warp and click coordinates', flush=True)
+
         g = window()['geometry']
         warp(0, 60.25, 40.75)
         assert position()==(g['x']+60.25, g['y']+40.75), position()
@@ -251,9 +315,14 @@ height = 300
         for serial in ['0','4294967295']:
             warp(0,50,50,serial,accept=False)
         command('save')
+        command('legacy-pointer')
+        wait(lambda: any(e.get('pointer')==8 for e in events('source', 'enter')), 'legacy pointer binding')
         command('pointer')
         warp(0,52,53,'saved',0)
+        assert any(e.get('pointer')==1 and abs(e['x']-52)<.005 and abs(e['y']-53)<.005
+                   for e in events('source', 'warp')), 'second version-11 pointer missed warp'
         warp(0,54,55,'enter',1)
+        assert not [e for e in events('source', 'warp') if e.get('pointer')==8], 'version-7 pointer received warp'
         command('create-seat')
         wait(lambda: events('source','second-seat'), 'second seat pointer capability')
         warp(0,70,80,'saved',7,accept=False)
@@ -261,7 +330,7 @@ height = 300
         warp(0,70,80,'saved',7,accept=False) # now an inert pointer resource
         command('rebind')
         warp(0,56,57,'saved',0)
-        print('PASS registry, fractions/edges, invalid serials/bounds, late pointer binding and manager lifecycle', flush=True)
+        print('PASS registry, fractions/edges, invalid serials/bounds, version gating, multiple pointers and manager lifecycle', flush=True)
 
         # A retained enter from another surface of this client is valid.
         create(1)
@@ -435,6 +504,7 @@ height = 300
         warp(0,80.25,90.5)
         warp(0,81.25,91.5)
         print('PASS lock/overview/DnD isolation, ancestor confinement, popups, geometry inset, transformed fractional output and off-output rejection', flush=True)
+        check_frame_order('source')
         command('quit',error=True)
         command('quit','target',error=True)
         compositor.terminate()

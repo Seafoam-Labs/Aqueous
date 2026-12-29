@@ -79,6 +79,8 @@
   version ? "1.7.0",
 }:
 
+assert lib.assertMsg (lib.versionAtLeast wayland.version "1.26")
+  "Aqueous requires Wayland 1.26 or newer for wl_pointer.warp";
 assert lib.assertMsg (lib.versionAtLeast wayland-protocols.version "1.50")
   "Aqueous requires wayland-protocols 1.50 or newer";
 
@@ -104,8 +106,8 @@ let
     ];
     buildInputs = (old.buildInputs or [ ]) ++ [ libliftoff ];
     src = fetchurl {
-      url = "https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.3/wlroots-0.20.3.tar.gz";
-      hash = "sha256-WCSHi1/eQJJlZAb/mqlQVzKa1KtiuOOzRuevvmE3N58=";
+      url = "https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/0.20.3/downloads/wlroots-0.20.3.tar.gz";
+      hash = "sha256-RhERsWQjksJ00JtmEUftU+ceVXwJb/Y8n/HuGDG5+2I=";
     };
 
     patches = (old.patches or [ ]) ++ [
@@ -173,6 +175,8 @@ let
       "${src}/compositor/patches/wlroots/0070-vrr-repaint-driver.patch"
       "${src}/compositor/patches/wlroots/0073-libinput-switch-default-case.patch"
       "${src}/compositor/patches/wlroots/0074-dmabuf-v6-feedback.patch"
+      "${src}/compositor/patches/wlroots/0075-liftoff-register-planes-in-id-order.patch"
+      "${src}/compositor/patches/wlroots/0076-pointer-warp.patch"
     ];
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending

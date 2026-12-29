@@ -13,14 +13,14 @@ license=('GPL-3.0-only' 'MIT')
 options=('!strip' '!debug' '!zipman')
 makedepends=('git' 'curl' 'patch' 'scdoc' 'jq' 'python' 'shaderc' 'clang' 'lld' 'llvm'
              'wayland-protocols>=1.50' 'pkgconf' 'meson' 'ninja' 'glslang'
-             'vulkan-headers' 'hwdata' 'zig=0.17.1' 'libinih' 'freetype2' 'wayland'
+             'vulkan-headers' 'hwdata' 'zig=0.17.1' 'libinih' 'freetype2' 'wayland>=1.26'
              'libxkbcommon' 'libinput' 'pixman' 'libpng' 'libdrm' 'libevdev' 'libdecor'
              'xorg-xwayland' 'pipewire' 'glib2' 'fontconfig' 'mesa' 'systemd-libs'
              'seatd' 'libdisplay-info' 'libliftoff' 'lcms2' 'vulkan-icd-loader'
              'libxcb' 'xcb-util-errors' 'xcb-util-wm' 'xcb-util-renderutil')
 checkdepends=('jq' 'ripgrep' 'gsettings-desktop-schemas')
 source=("aqueous::git+${url}.git"
-        'wlroots-0.20.3.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.3/wlroots-0.20.3.tar.gz'
+        'wlroots-0.20.3.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/0.20.3/downloads/wlroots-0.20.3.tar.gz'
         'xdg-desktop-portal-wlr-0.8.4.tar.gz::https://github.com/emersion/xdg-desktop-portal-wlr/archive/refs/tags/v0.8.4.tar.gz')
 sha256sums=('SKIP' 'SKIP'
             'SKIP')
@@ -48,7 +48,7 @@ _stage() {
 package_aqueous-core-git() {
     pkgdesc='Aqueous development compositor, helper and control client (co-installable with stable)'
     license=('GPL-3.0-only' 'MIT' '0BSD' 'CC-BY-SA-4.0')
-    depends=('bash' 'freetype2' 'wayland' 'libxkbcommon' 'libinput' 'pixman' 'libpng'
+    depends=('bash' 'freetype2' 'wayland>=1.26' 'libxkbcommon' 'libinput' 'pixman' 'libpng'
              'libdrm' 'libevdev' 'libdecor' 'xorg-xwayland' 'pipewire' 'glib2' 'fontconfig'
              'mesa' 'systemd-libs' 'seatd' 'libdisplay-info' 'libliftoff' 'lcms2'
              'vulkan-icd-loader' 'libxcb' 'xcb-util-errors' 'xcb-util-wm' 'xcb-util-renderutil'
@@ -68,7 +68,7 @@ package_aqueous-session-git() {
 }
 package_xdg-desktop-portal-aqueous-git() {
     pkgdesc='Aqueous Git screen capture portal'
-    depends=('libinih' 'pipewire' 'wayland' 'systemd-libs' 'libdrm' 'mesa' 'xdg-desktop-portal')
+    depends=('libinih' 'pipewire' 'wayland>=1.26' 'systemd-libs' 'libdrm' 'mesa' 'xdg-desktop-portal')
     _stage portal
 }
 package_aqueous-integration-dms-git() {

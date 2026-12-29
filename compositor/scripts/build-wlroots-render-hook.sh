@@ -3,8 +3,10 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 version=0.20.3
-archive_sha256=5824878b5fde4092656406ff9aa95057329ad4ab62b8e3b346e7afbe6137379f
-archive_url="https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/$version/wlroots-$version.tar.gz"
+archive_sha256=461111b1642392c274d09b661147ed53e71e557c096ff63c9ff1ee1831b9fb62
+# The uploaded release asset is immutable. The /-/archive/ endpoint can change
+# compression (tar.gz currently returns bzip2), invalidating its pinned bytes.
+archive_url="https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/$version/downloads/wlroots-$version.tar.gz"
 patch_files=(
     "$here/patches/wlroots/0001-aqueous-vulkan-render-hook.patch"
     "$here/patches/wlroots/0003-color-management-v1-srgb-compat.patch"
@@ -74,6 +76,7 @@ patch_files=(
     "$here/patches/wlroots/0073-libinput-switch-default-case.patch"
     "$here/patches/wlroots/0074-dmabuf-v6-feedback.patch"
     "$here/patches/wlroots/0075-liftoff-register-planes-in-id-order.patch"
+    "$here/patches/wlroots/0076-pointer-warp.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
@@ -85,17 +88,27 @@ for tool in cc curl meson ninja patch pkg-config python3 sha256sum tar; do
 done
 pkg-config --atleast-version=1.50 wayland-protocols ||
     die "wayland-protocols 1.50 or newer is required"
+pkg-config --atleast-version=1.26 wayland-server ||
+    die "wayland-server 1.26 or newer is required for wl_pointer.warp"
 for patch_file in "${patch_files[@]}"; do
     [ -r "$patch_file" ] || die "missing wlroots patch: $patch_file"
 done
 
 mkdir -p "$cache_dir"
+verify_archive() {
+    printf '%s  %s\n' "$archive_sha256" "$1" | sha256sum -c - >/dev/null 2>&1
+}
+if [ -f "$archive" ] && ! verify_archive "$archive"; then
+    rm -f "$archive"
+fi
 if [ ! -f "$archive" ]; then
     curl -L --fail --silent --show-error "$archive_url" -o "$archive.tmp"
+    verify_archive "$archive.tmp" || {
+        rm -f "$archive.tmp"
+        die "wlroots source archive checksum mismatch: $archive_url"
+    }
     mv "$archive.tmp" "$archive"
 fi
-printf '%s  %s\n' "$archive_sha256" "$archive" | sha256sum -c - >/dev/null ||
-    die "wlroots source archive checksum mismatch"
 
 build_root=$(mktemp -d /tmp/aqueous-wlroots-render-hook.XXXXXX)
 cleanup() { rm -rf "$build_root"; }
@@ -116,6 +129,11 @@ grep -Fq 'Seafoam-Labs/Aqueous#174' "$source_dir/xwayland/selection/outgoing.c" 
     die "patched wlroots does not serve the outgoing X11 selection without a focus gate"
 grep -Fq '#define WM_BASE_VERSION 7' "$source_dir/types/xdg_shell/wlr_xdg_shell.c" ||
     die "pinned wlroots does not support the required xdg-shell version 7"
+grep -Fq '#define SEAT_VERSION 11' "$source_dir/types/seat/wlr_seat.c" ||
+    die "patched wlroots does not advertise wl_pointer.warp"
+grep -Fq 'wlr_seat_pointer_send_warp' "$source_dir/types/seat/wlr_seat_pointer.c" &&
+    grep -Fq 'wlr_seat_pointer_send_warp' "$source_dir/include/wlr/types/wlr_seat.h" ||
+    die "patched wlroots does not expose the pointer warp API"
 grep -Fq '#define WLR_AQUEOUS_FIFO_VERSION 1' \
     "$source_dir/include/wlr/types/wlr_fifo_v1.h" ||
     die "patched wlroots does not expose the required FIFO API"
@@ -244,6 +262,7 @@ for symbol in \
     wlr_buffer_has_color_pipeline \
     wlr_drm_output_supports_color_pipeline \
     wlr_seat_client_validate_pointer_enter_serial \
+    wlr_seat_pointer_send_warp \
     wlr_xdg_toplevel_set_suspended \
     wlr_xdg_toplevel_set_constrained \
     wlr_aqueous_capture_color_manager_v1_create \

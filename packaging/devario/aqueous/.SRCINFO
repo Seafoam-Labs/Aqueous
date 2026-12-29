@@ -27,7 +27,7 @@ pkgbase = aqueous
 	makedepends = vulkan-headers
 	makedepends = hwdata
 	makedepends = zig=0.17.1
-	depends = wayland
+	depends = wayland>=1.26
 	depends = libxkbcommon
 	depends = libinput
 	depends = pixman
@@ -60,7 +60,7 @@ pkgbase = aqueous
 	options = !strip
 	options = !debug
 	source = aqueous::git+https://github.com/Seafoam-Labs/Aqueous.git#tag=v1.7.0
-	source = wlroots-0.20.3.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.3/wlroots-0.20.3.tar.gz
+	source = wlroots-0.20.3.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/0.20.3/downloads/wlroots-0.20.3.tar.gz
 	sha256sums = SKIP
 	sha256sums = SKIP
 
