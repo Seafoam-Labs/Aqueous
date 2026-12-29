@@ -1,0 +1,17 @@
+--- a/types/wlr_linux_dmabuf_v1.c
++++ b/types/wlr_linux_dmabuf_v1.c
+@@ -387,6 +387,14 @@
+ 		}
+ 	}
+ 
++	/* A failed create_immed would disconnect the client */
++	if (buffer_id == 0 && !wlr_drm_format_set_has(&linux_dmabuf->default_formats,
++			attribs.format, attribs.modifier)) {
++		wlr_log(WLR_DEBUG, "DMA-BUF import rejected: unsupported format 0x%08" PRIx32
++			" with modifier 0x%016" PRIx64, attribs.format, attribs.modifier);
++		goto err_failed;
++	}
++
+ 	/* Check if dmabuf is usable */
+ 	if (!sampling_supported || !linux_dmabuf->check_dmabuf_callback(&attribs,
+ 				linux_dmabuf->check_dmabuf_callback_data)) {

@@ -177,6 +177,7 @@ let
       "${src}/compositor/patches/wlroots/0074-dmabuf-v6-feedback.patch"
       "${src}/compositor/patches/wlroots/0075-liftoff-register-planes-in-id-order.patch"
       "${src}/compositor/patches/wlroots/0076-pointer-warp.patch"
+      "${src}/compositor/patches/wlroots/0077-dmabuf-reject-unsupported-modifiers.patch"
     ];
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending

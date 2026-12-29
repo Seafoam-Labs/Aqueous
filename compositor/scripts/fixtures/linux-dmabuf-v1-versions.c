@@ -145,19 +145,66 @@ static void test_scanout_feedback(struct wl_display *display) {
 }
 
 static uint32_t last_flags, last_error;
-static unsigned errors;
+static unsigned errors, import_failures, import_checks;
 static void protocol_log(void *data, enum wl_protocol_logger_type type,
         const struct wl_protocol_logger_message *message) {
     if (type != WL_PROTOCOL_LOGGER_EVENT) return;
     if (!strcmp(message->message->name, "main_device")) main_device_events++;
     if (!strcmp(message->message->name, "tranche_flags")) last_flags = message->arguments[0].u;
     if (!strcmp(message->message->name, "error")) { last_error = message->arguments[1].u; errors++; }
+    if (!strcmp(message->message->name, "failed")) import_failures++;
+}
+
+static bool reject_import(struct wlr_dmabuf_attributes *attribs, void *data) {
+    import_checks++;
+    return false;
+}
+
+static void import_buffer(struct wl_display *display, struct wlr_linux_dmabuf_v1 *dmabuf,
+        uint32_t buffer_id, uint32_t format, uint64_t modifier) {
+    int sockets[2]; assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+    struct wl_client *client = wl_client_create(display, sockets[0]); assert(client);
+    struct wl_resource *resource = wl_resource_create(client, &zwp_linux_buffer_params_v1_interface, 6, 2);
+    struct wlr_linux_buffer_params_v1 *params = calloc(1, sizeof(*params)); assert(resource && params);
+    params->resource = resource;
+    params->linux_dmabuf = dmabuf;
+    for (size_t i = 0; i < WLR_DMABUF_MAX_PLANES; i++) params->attributes.fd[i] = -1;
+    params->attributes.fd[0] = memfd_create("dmabuf", MFD_CLOEXEC);
+    assert(params->attributes.fd[0] >= 0 && ftruncate(params->attributes.fd[0], 4096) == 0);
+    params->attributes.n_planes = 1;
+    params->attributes.stride[0] = 4;
+    params->attributes.modifier = modifier;
+    wl_resource_set_implementation(resource, &buffer_params_impl, params, NULL);
+    params_create_common(resource, buffer_id, 1, 1, format, 0);
+    wl_client_destroy(client); close(sockets[1]);
+}
+
+static void test_unsupported_formats(struct wl_display *display) {
+    struct wlr_linux_dmabuf_feedback_v1_compiled feedback = {0};
+    struct wlr_linux_dmabuf_v1 dmabuf = {
+        .default_feedback = &feedback,
+        .main_device_fd = -1,
+        .check_dmabuf_callback = reject_import,
+    };
+    assert(wlr_drm_format_set_add(&dmabuf.default_formats, DRM_FORMAT_XRGB8888, 1234));
+    errors = 0;
+    import_buffer(display, &dmabuf, 0, DRM_FORMAT_XRGB8888, 1234);
+    assert(import_failures == 1 && import_checks == 1);
+    import_buffer(display, &dmabuf, 0, DRM_FORMAT_XRGB8888, 5678);
+    import_buffer(display, &dmabuf, 0, DRM_FORMAT_ABGR8888, 1234);
+    assert(import_failures == 3 && import_checks == 1 && errors == 0);
+    import_buffer(display, &dmabuf, 3, DRM_FORMAT_XRGB8888, 5678);
+    assert(import_failures == 3 && import_checks == 2 && errors == 1);
+    assert(last_error == ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER);
+    errors = 0;
+    wlr_drm_format_set_finish(&dmabuf.default_formats);
 }
 
 int main(void) {
     struct wl_display *display = wl_display_create(); assert(display);
     struct wl_protocol_logger *logger = wl_display_add_protocol_logger(display, protocol_log, NULL);
     test_scanout_feedback(display);
+    test_unsupported_formats(display);
     for (int version = 4; version <= 6; version++) {
         int sockets[2]; assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
         struct wl_client *client = wl_client_create(display, sockets[0]); assert(client);
@@ -201,5 +248,5 @@ int main(void) {
         wl_client_destroy(client); close(sockets[1]);
     }
     wl_protocol_logger_destroy(logger); wl_display_destroy(display);
-    puts("PASS DMA-BUF v4/v5/v6: scanout and sampling feedback, main_device version, sampling selection and params errors");
+    puts("PASS DMA-BUF v4/v5/v6: scanout and sampling feedback, main_device version, sampling selection, unsupported formats and params errors");
 }
