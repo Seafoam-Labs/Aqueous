@@ -3,8 +3,10 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 version=0.20.3
-archive_sha256=5824878b5fde4092656406ff9aa95057329ad4ab62b8e3b346e7afbe6137379f
-archive_url="https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/$version/wlroots-$version.tar.gz"
+archive_sha256=461111b1642392c274d09b661147ed53e71e557c096ff63c9ff1ee1831b9fb62
+# The uploaded release asset is immutable. The /-/archive/ endpoint can change
+# compression (tar.gz currently returns bzip2), invalidating its pinned bytes.
+archive_url="https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/$version/downloads/wlroots-$version.tar.gz"
 patch_files=(
     "$here/patches/wlroots/0001-aqueous-vulkan-render-hook.patch"
     "$here/patches/wlroots/0003-color-management-v1-srgb-compat.patch"
@@ -93,12 +95,20 @@ for patch_file in "${patch_files[@]}"; do
 done
 
 mkdir -p "$cache_dir"
+verify_archive() {
+    printf '%s  %s\n' "$archive_sha256" "$1" | sha256sum -c - >/dev/null 2>&1
+}
+if [ -f "$archive" ] && ! verify_archive "$archive"; then
+    rm -f "$archive"
+fi
 if [ ! -f "$archive" ]; then
     curl -L --fail --silent --show-error "$archive_url" -o "$archive.tmp"
+    verify_archive "$archive.tmp" || {
+        rm -f "$archive.tmp"
+        die "wlroots source archive checksum mismatch: $archive_url"
+    }
     mv "$archive.tmp" "$archive"
 fi
-printf '%s  %s\n' "$archive_sha256" "$archive" | sha256sum -c - >/dev/null ||
-    die "wlroots source archive checksum mismatch"
 
 build_root=$(mktemp -d /tmp/aqueous-wlroots-render-hook.XXXXXX)
 cleanup() { rm -rf "$build_root"; }

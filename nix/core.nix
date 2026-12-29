@@ -106,8 +106,8 @@ let
     ];
     buildInputs = (old.buildInputs or [ ]) ++ [ libliftoff ];
     src = fetchurl {
-      url = "https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.3/wlroots-0.20.3.tar.gz";
-      hash = "sha256-WCSHi1/eQJJlZAb/mqlQVzKa1KtiuOOzRuevvmE3N58=";
+      url = "https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/0.20.3/downloads/wlroots-0.20.3.tar.gz";
+      hash = "sha256-RhERsWQjksJ00JtmEUftU+ceVXwJb/Y8n/HuGDG5+2I=";
     };
 
     patches = (old.patches or [ ]) ++ [
