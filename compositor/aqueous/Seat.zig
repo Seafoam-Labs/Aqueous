@@ -569,7 +569,10 @@ pub fn processEvents(seat: *Seat) void {
             .pointer_swipe_begin => |ev| {
                 seat.gesture.reset();
                 const captured = server.aqueous.wantsGesture(.swipe, ev.fingers) and seat.gesture.beginSwipe(ev.fingers);
-                if (!captured) pg.sendSwipeBegin(seat.wlr_seat, ev.time_msec, ev.fingers);
+                if (!captured) {
+                    seat.cursor.syncLegacyPosition(ev.time_msec);
+                    pg.sendSwipeBegin(seat.wlr_seat, ev.time_msec, ev.fingers);
+                }
             },
             .pointer_swipe_update => |ev| {
                 if (!seat.gesture.updateSwipe(ev.dx, ev.dy)) pg.sendSwipeUpdate(seat.wlr_seat, ev.time_msec, ev.dx, ev.dy);
@@ -585,7 +588,10 @@ pub fn processEvents(seat: *Seat) void {
             .pointer_pinch_begin => |ev| {
                 seat.gesture.reset();
                 const captured = server.aqueous.wantsGesture(.pinch, ev.fingers) and seat.gesture.beginPinch(ev.fingers);
-                if (!captured) pg.sendPinchBegin(seat.wlr_seat, ev.time_msec, ev.fingers);
+                if (!captured) {
+                    seat.cursor.syncLegacyPosition(ev.time_msec);
+                    pg.sendPinchBegin(seat.wlr_seat, ev.time_msec, ev.fingers);
+                }
             },
             .pointer_pinch_update => |ev| {
                 if (!seat.gesture.updatePinch(ev.scale)) pg.sendPinchUpdate(seat.wlr_seat, ev.time_msec, ev.dx, ev.dy, ev.scale, ev.rotation);
@@ -598,7 +604,10 @@ pub fn processEvents(seat: *Seat) void {
                 }
             },
 
-            .pointer_hold_begin => |ev| pg.sendHoldBegin(seat.wlr_seat, ev.time_msec, ev.fingers),
+            .pointer_hold_begin => |ev| {
+                seat.cursor.syncLegacyPosition(ev.time_msec);
+                pg.sendHoldBegin(seat.wlr_seat, ev.time_msec, ev.fingers);
+            },
             .pointer_hold_end => |ev| pg.sendHoldEnd(seat.wlr_seat, ev.time_msec, ev.cancelled),
         }
     }

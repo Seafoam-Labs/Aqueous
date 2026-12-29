@@ -323,6 +323,28 @@ height = 300
                    for e in events('source', 'warp')), 'second version-11 pointer missed warp'
         warp(0,54,55,'enter',1)
         assert not [e for e in events('source', 'warp') if e.get('pointer')==8], 'version-7 pointer received warp'
+
+        def legacy(kind):
+            return [e for e in events('source', kind) if e.get('pointer')==8]
+
+        # Older pointers get the new position right before a press or scroll.
+        for fullscreen, action, kind in (('true', 'press', 'button'), ('false', 'scroll', 'axis')):
+            motion = len(legacy('motion'))
+            warp_event = len(events('source', 'warp'))
+            ctl('window', 'state', '--id', str(window()['id']), '--fullscreen', fullscreen)
+            wait(lambda: ('fullscreen' in window()['states'])==(fullscreen=='true') and
+                 len(events('source', 'warp'))>warp_event, f'fullscreen {fullscreen} pointer warp')
+            g = window()['geometry']
+            layout = position()
+            expected = (layout[0]-g['x'], layout[1]-g['y'])
+            assert len(legacy('motion'))==motion, 'geometry change sent version-7 motion'
+            count = len(legacy(kind))
+            command(action)
+            wait(lambda: len(legacy(kind))>count, f'version-7 {action}')
+            e = legacy(kind)[-1]
+            assert abs(e['x']-expected[0])<.01 and abs(e['y']-expected[1])<.01, (action, e, expected)
+            if action=='press':
+                command('release')
         command('create-seat')
         wait(lambda: events('source','second-seat'), 'second seat pointer capability')
         warp(0,70,80,'saved',7,accept=False)

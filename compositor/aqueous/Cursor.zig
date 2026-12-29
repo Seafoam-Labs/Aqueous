@@ -37,6 +37,7 @@ const XwaylandOverrideRedirect = @import("XwaylandOverrideRedirect.zig");
 const log = std.log.scoped(.input);
 
 extern fn wlr_seat_pointer_send_warp(seat: *wlr.Seat, sx: f64, sy: f64) void;
+extern fn wlr_seat_pointer_send_legacy_motion(seat: *wlr.Seat, time: u32, sx: f64, sy: f64) void;
 
 const Mode = union(enum) {
     passthrough,
@@ -154,6 +155,8 @@ last_sent_valid: bool = false,
 /// A motion may still be waiting for its queued wl_pointer.frame. Warp must be
 /// emitted in a later frame so it cannot be interpreted as part of that motion.
 pointer_motion_pending: bool = false,
+/// The last position went out as a warp, which older wl_pointer resources missed.
+legacy_position_stale: bool = false,
 
 /// Keeps track of the last known location of all touch points in layout coordinates.
 /// This information is necessary for proper touch dnd support if there are multiple touch points.
@@ -548,6 +551,7 @@ pub fn invalidateLastSent(cursor: *Cursor) void {
 fn notifyMotion(cursor: *Cursor, time: u32, sx: f64, sy: f64) void {
     cursor.seat.wlr_seat.pointerNotifyMotion(time, sx, sy);
     cursor.pointer_motion_pending = true;
+    cursor.legacy_position_stale = false;
 }
 
 pub fn notifyFrame(cursor: *Cursor) void {
@@ -556,10 +560,11 @@ pub fn notifyFrame(cursor: *Cursor) void {
 }
 
 /// Send a compositor-induced coordinate update. Older wl_pointer resources
-/// intentionally receive no synthetic motion fallback: it would look like mouse look.
+/// get the position with the next press, scroll or gesture: an immediate motion would look like mouse look.
 pub fn sendWarp(cursor: *Cursor, lx: f64, ly: f64, sx: f64, sy: f64) void {
     if (cursor.pointer_motion_pending) cursor.notifyFrame();
     wlr_seat_pointer_send_warp(cursor.seat.wlr_seat, sx, sy);
+    cursor.legacy_position_stale = true;
     cursor.last_sent_lx = lx;
     cursor.last_sent_ly = ly;
     cursor.last_sent_sx = sx;
@@ -1002,8 +1007,16 @@ fn syncPointerCoordinates(cursor: *Cursor) void {
     cursor.notifyFrame();
 }
 
+/// Correct a stale position right before input that depends on it.
+pub fn syncLegacyPosition(cursor: *Cursor, time: u32) void {
+    if (!cursor.legacy_position_stale or !cursor.last_sent_valid or cursor.hasActiveLockedPointerConstraint()) return;
+    wlr_seat_pointer_send_legacy_motion(cursor.seat.wlr_seat, time, cursor.last_sent_sx, cursor.last_sent_sy);
+    cursor.legacy_position_stale = false;
+}
+
 fn notifyButton(cursor: *Cursor, event: *const Seat.Event.PointerButton) void {
     cursor.syncPointerCoordinates();
+    if (event.state == .pressed) cursor.syncLegacyPosition(event.time_msec);
     _ = cursor.seat.wlr_seat.pointerNotifyButton(event.time_msec, event.button, event.state);
 }
 
@@ -1194,6 +1207,7 @@ fn handlePendingButtonDestroy(listener: *wl.Listener(*wlr.Surface), _: *wlr.Surf
 }
 
 pub fn processAxis(cursor: *Cursor, event: *const Seat.Event.PointerAxis) void {
+    cursor.syncLegacyPosition(event.time_msec);
     cursor.seat.wlr_seat.pointerNotifyAxis(
         event.time_msec,
         event.orientation,

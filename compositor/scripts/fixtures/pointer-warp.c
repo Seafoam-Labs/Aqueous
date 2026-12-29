@@ -151,11 +151,18 @@ static void p_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint
     printf("{\"event\":\"button\",\"pointer\":%ld,\"serial\":%u,\"state\":%u,\"x\":%f,\"y\":%f}\n",(long)d,s,state,x,y);
 }
 static void p_frame(void *d, struct wl_pointer *p) { (void)p; printf("{\"event\":\"frame\",\"pointer\":%ld}\n",(long)d); }
-static void p_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v) { (void)d;(void)p;(void)t;(void)a;(void)v; }
+static void p_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v) {
+    (void)p;(void)t;(void)a;(void)v;
+    long id=(long)d;
+    double x=id>=0 && id<16?pointer_x[id]:0, y=id>=0 && id<16?pointer_y[id]:0;
+    printf("{\"event\":\"axis\",\"pointer\":%ld,\"x\":%f,\"y\":%f}\n",(long)d,x,y);
+}
 static void p_source(void *d, struct wl_pointer *p, uint32_t s) { (void)d;(void)p;(void)s; }
 static void p_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t a) { (void)d;(void)p;(void)t;(void)a; }
 static void p_discrete(void *d, struct wl_pointer *p, uint32_t a, int32_t v) { (void)d;(void)p;(void)a;(void)v; }
-static const struct wl_pointer_listener pointer_listener = { .enter=p_enter,.leave=p_leave,.motion=p_motion,.button=p_button,.axis=p_axis,.frame=p_frame,.axis_source=p_source,.axis_stop=p_stop,.axis_discrete=p_discrete,.warp=p_warp };
+static void p_value120(void *d, struct wl_pointer *p, uint32_t a, int32_t v) { (void)d;(void)p;(void)a;(void)v; }
+static void p_direction(void *d, struct wl_pointer *p, uint32_t a, uint32_t v) { (void)d;(void)p;(void)a;(void)v; }
+static const struct wl_pointer_listener pointer_listener = { .enter=p_enter,.leave=p_leave,.motion=p_motion,.button=p_button,.axis=p_axis,.frame=p_frame,.axis_source=p_source,.axis_stop=p_stop,.axis_discrete=p_discrete,.axis_value120=p_value120,.axis_relative_direction=p_direction,.warp=p_warp };
 static void relative(void *d, struct zwp_relative_pointer_v1 *p, uint32_t hi, uint32_t lo, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t ux, wl_fixed_t uy) {
     (void)d;(void)p;(void)hi;(void)lo;(void)dx;(void)dy;(void)ux;(void)uy; puts("{\"event\":\"relative\"}");
 }
@@ -359,6 +366,7 @@ static bool command(char *line) {
     else if (!strcmp(op,"move")) { zwlr_virtual_pointer_v1_motion_absolute(pointer,timestamp(),a,b,1280,720); zwlr_virtual_pointer_v1_frame(pointer); }
     else if (!strcmp(op,"button")) { zwlr_virtual_pointer_v1_button(pointer,timestamp(),(uint32_t)a,b?WL_POINTER_BUTTON_STATE_PRESSED:WL_POINTER_BUTTON_STATE_RELEASED); zwlr_virtual_pointer_v1_frame(pointer); }
     else if (!strcmp(op,"relative")) { zwlr_virtual_pointer_v1_motion(pointer,timestamp(),wl_fixed_from_int(a),wl_fixed_from_int(b)); zwlr_virtual_pointer_v1_frame(pointer); }
+    else if (!strcmp(op,"scroll")) { zwlr_virtual_pointer_v1_axis(pointer,timestamp(),WL_POINTER_AXIS_VERTICAL_SCROLL,wl_fixed_from_int(10)); zwlr_virtual_pointer_v1_frame(pointer); }
     else if (!strcmp(op,"press") || !strcmp(op,"release")) { zwlr_virtual_pointer_v1_button(pointer,timestamp(),0x110,!strcmp(op,"press")?WL_POINTER_BUTTON_STATE_PRESSED:WL_POINTER_BUTTON_STATE_RELEASED); zwlr_virtual_pointer_v1_frame(pointer); }
     else if (!strcmp(op,"sandbox")) {
         int sock=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0), closefds[2]; assert(sock>=0 && pipe(closefds)==0);

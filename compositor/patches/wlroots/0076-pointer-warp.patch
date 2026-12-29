@@ -12,7 +12,7 @@ diff --git a/include/wlr/types/wlr_seat.h b/include/wlr/types/wlr_seat.h
  struct wlr_surface;
  
  #define WLR_SERIAL_RINGSET_SIZE 128
-@@ -407,6 +411,13 @@
+@@ -407,6 +411,20 @@
  		double sx, double sy);
  
  /**
@@ -21,6 +21,13 @@ diff --git a/include/wlr/types/wlr_seat.h b/include/wlr/types/wlr_seat.h
 + * send a frame separately and must not batch warp with enter or motion.
 + */
 +void wlr_seat_pointer_send_warp(struct wlr_seat *wlr_seat, double sx, double sy);
++
++/**
++ * Send a motion event and its frame to the pointers of the focused client that
++ * are too old for warp events. This function does not respect pointer grabs.
++ */
++void wlr_seat_pointer_send_legacy_motion(struct wlr_seat *wlr_seat, uint32_t time,
++		double sx, double sy);
 +
 +/**
   * Send a button event to the surface with pointer focus. Coordinates for the
@@ -41,7 +48,7 @@ diff --git a/types/seat/wlr_seat.c b/types/seat/wlr_seat.c
 diff --git a/types/seat/wlr_seat_pointer.c b/types/seat/wlr_seat_pointer.c
 --- a/types/seat/wlr_seat_pointer.c
 +++ b/types/seat/wlr_seat_pointer.c
-@@ -275,6 +275,26 @@
+@@ -275,6 +275,48 @@
  	wlr_seat->pointer_state.sy = sy;
  }
  
@@ -62,6 +69,28 @@ diff --git a/types/seat/wlr_seat_pointer.c b/types/seat/wlr_seat_pointer.c
 +			continue;
 +		}
 +		wl_pointer_send_warp(resource, sx_fixed, sy_fixed);
++	}
++}
++
++void wlr_seat_pointer_send_legacy_motion(struct wlr_seat *wlr_seat, uint32_t time,
++		double sx, double sy) {
++	struct wlr_seat_client *client = wlr_seat->pointer_state.focused_client;
++	if (client == NULL || wlr_seat->pointer_state.focused_surface == NULL) {
++		return;
++	}
++
++	struct wl_resource *resource;
++	wl_resource_for_each(resource, &client->pointers) {
++		uint32_t version = wl_resource_get_version(resource);
++		if (wlr_seat_client_from_pointer_resource(resource) == NULL ||
++				version >= WL_POINTER_WARP_SINCE_VERSION) {
++			continue;
++		}
++		wl_pointer_send_motion(resource, time, wl_fixed_from_double(sx),
++			wl_fixed_from_double(sy));
++		if (version >= WL_POINTER_FRAME_SINCE_VERSION) {
++			wl_pointer_send_frame(resource);
++		}
 +	}
 +}
 +
