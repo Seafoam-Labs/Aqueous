@@ -49,6 +49,8 @@ snap_zone_id: layout_config.SnapId = .{},
 /// compositor/keybinding-owned maximize.
 client_maximize_origin: ClientMaximizeOrigin = .none,
 floating_geometry: types.Rect = .empty,
+/// Size the client chose since the last session snapshot, which is newer than the one in it.
+client_size: ?struct { width: i32, height: i32 } = null,
 /// Set when the last output vanished without an available recovery target.
 /// The next output which admits this window clamps it back into usable space.
 needs_output_recovery: bool = false,

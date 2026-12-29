@@ -3537,6 +3537,15 @@ fn storeFreeformGeometry(aqueous: *Aqueous, key: LayoutStateKey, handle: layout_
     return true;
 }
 
+fn freeformGeometry(aqueous: *Aqueous, key: LayoutStateKey, handle: layout_types.Handle, state: *const PolicyState, layout_floating: bool) ?layout_types.Rect {
+    if (state.presentation != .floating and !layout_floating) return null;
+    const rect = if (layout_floating) blk: {
+        const layout_state = aqueous.layout_states.getPtr(key) orelse return null;
+        break :blk layout_engine.floatingGeometry(layout_state, handle) orelse return null;
+    } else state.floating_geometry;
+    return if (rect.width > 0 and rect.height > 0) rect else null;
+}
+
 fn ownsFloatingLayoutGeometry(aqueous: *Aqueous, key: LayoutStateKey, handle: layout_types.Handle) bool {
     const state = aqueous.window_states.get(handle) orelse return false;
     return state.presentation == .tiled and aqueous.windowUsesFloatingLayout(key, handle);
@@ -3695,6 +3704,24 @@ pub fn clientWindowUsesFloatingLayout(
         .output = workspace.output_id,
         .workspace = workspace.workspace_number,
     }, handle);
+}
+
+/// Returns false when policy owns the window's current size.
+pub fn adoptClientSize(aqueous: *Aqueous, handle: layout_types.Handle, sent_width: i32, sent_height: i32, width: i32, height: i32) bool {
+    if (!aqueous.mode.runsInternal() or aqueous.api.windowIsFullscreen(handle)) return false;
+    const state = aqueous.window_states.get(handle) orelse return false;
+    if (state.geometry_state != .normal or state.snap_state != .none) return false;
+    const workspace = aqueous.api.windowWorkspace(handle) orelse return false;
+    const key: LayoutStateKey = .{ .output = workspace.output_id, .workspace = workspace.workspace_number };
+    const layout_floating = aqueous.ownsFloatingLayoutGeometry(key, handle);
+    var rect = aqueous.freeformGeometry(key, handle, state, layout_floating) orelse return false;
+    // Policy has a newer size that is not sent yet.
+    if (rect.width != sent_width or rect.height != sent_height) return false;
+    rect.width = width;
+    rect.height = height;
+    if (!aqueous.storeFreeformGeometry(key, handle, state, layout_floating, rect)) return false;
+    state.client_size = .{ .width = width, .height = height };
+    return true;
 }
 
 /// Read the existing layout order; shell refresh already diffs changed entities.
@@ -4795,6 +4822,7 @@ fn buildSessionSnapshot(aqueous: *Aqueous, allocator: std.mem.Allocator, reason:
 
     var windows_it = server.wm.windows.iterator();
     while (windows_it.next()) |window| {
+        window.policy_state.client_size = null;
         if (window.state != .mapped or window.pinboard.pinned) continue;
         const workspace = window.workspace orelse continue;
         const output = workspace.output;
@@ -5066,15 +5094,19 @@ fn restoreSessionSnapshot(aqueous: *Aqueous, snapshot: *const snapshot_types.Sna
             }
             var policy = window_snapshot.policy;
             const current = sessionOutputGeometry(aqueous, output);
+            var same_area = false;
             if (findSavedOutput(snapshot, window_snapshot.output)) |saved| {
                 const old_full = saved.box.toLayout();
+                same_area = std.meta.eql(old_full, current.full) and std.meta.eql(saved.usable.toLayout(), current.usable);
                 if (!std.meta.eql(old_full, current.full)) {
                     policy.floating_geometry = sessionSnapshotRect(layout_geometry.reconfigureGeometry(window_snapshot.policy.floating_geometry.toLayout(), old_full, current.full, current.usable));
                     policy.snap_restore_geometry = sessionSnapshotRect(layout_geometry.reconfigureGeometry(window_snapshot.policy.snap_restore_geometry.toLayout(), old_full, current.full, current.usable));
                 }
             }
-            policy.floating_geometry = sessionSnapshotRect(clampSessionGeometry(policy.floating_geometry.toLayout(), current.usable));
-            policy.snap_restore_geometry = sessionSnapshotRect(clampSessionGeometry(policy.snap_restore_geometry.toLayout(), current.usable));
+            if (!same_area) {
+                policy.floating_geometry = sessionSnapshotRect(clampSessionGeometry(policy.floating_geometry.toLayout(), current.usable));
+                policy.snap_restore_geometry = sessionSnapshotRect(clampSessionGeometry(policy.snap_restore_geometry.toLayout(), current.usable));
+            }
             snapshot_types.applyPolicy(&window.policy_state, &policy);
             if (window_snapshot.fullscreen_output) |fullscreen_name| {
                 if (findLiveOutputByName(fullscreen_name)) |fullscreen_output| {
@@ -5096,7 +5128,21 @@ fn restoreSessionSnapshot(aqueous: *Aqueous, snapshot: *const snapshot_types.Sna
             window.rememberOutputHome(window_snapshot.output, window_snapshot.workspace);
             window.policyClearFullscreen();
         }
+        aqueous.restoreClientSize(window);
     }
+}
+
+fn restoreClientSize(aqueous: *Aqueous, window: *Window) void {
+    const state = &window.policy_state;
+    const size = state.client_size orelse return;
+    const handle: layout_types.Handle = @bitCast(window.ref);
+    const workspace = aqueous.api.windowWorkspace(handle) orelse return;
+    const key: LayoutStateKey = .{ .output = workspace.output_id, .workspace = workspace.workspace_number };
+    const layout_floating = aqueous.ownsFloatingLayoutGeometry(key, handle);
+    var rect = aqueous.freeformGeometry(key, handle, state, layout_floating) orelse return;
+    rect.width = size.width;
+    rect.height = size.height;
+    _ = aqueous.storeFreeformGeometry(key, handle, state, layout_floating, rect);
 }
 
 fn effectiveUsableArea(aqueous: *const Aqueous, area: layout_types.Rect, live_usable_area: layout_types.Rect) layout_types.Rect {
