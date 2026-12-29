@@ -1,0 +1,42 @@
+Allow wlr_scene_set_linux_dmabuf_v1 to replace a previously-set global.
+
+Renderer recovery (Aqueous gpuResetRecover) re-creates the linux-dmabuf global
+and re-attaches it to the persistent scene. The old assert(scene->linux_dmabuf_v1
+== NULL) fired because destroying only the old wl_global never emits the dmabuf
+events.destroy signal that clears the scene pointer, aborting the session.
+Detach the previous global's destroy listener and attach the replacement; setting
+the same global is a no-op.
+
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -2044,7 +2044,16 @@
+ 
+ void wlr_scene_set_linux_dmabuf_v1(struct wlr_scene *scene,
+ 		struct wlr_linux_dmabuf_v1 *linux_dmabuf_v1) {
+-	assert(scene->linux_dmabuf_v1 == NULL);
++	if (scene->linux_dmabuf_v1 == linux_dmabuf_v1) {
++		return;
++	}
++	if (scene->linux_dmabuf_v1 != NULL) {
++		// Renderer recovery re-creates the dmabuf global and re-attaches it.
++		// Detach the previous global's destroy listener so the scene tracks the
++		// replacement instead of asserting on re-attachment.
++		wl_list_remove(&scene->linux_dmabuf_v1_destroy.link);
++		wl_list_init(&scene->linux_dmabuf_v1_destroy.link);
++	}
+ 	scene->linux_dmabuf_v1 = linux_dmabuf_v1;
+ 	scene->linux_dmabuf_v1_destroy.notify = scene_handle_linux_dmabuf_v1_destroy;
+ 	wl_signal_add(&linux_dmabuf_v1->events.destroy, &scene->linux_dmabuf_v1_destroy);
+--- a/include/wlr/types/wlr_scene.h
++++ b/include/wlr/types/wlr_scene.h
+@@ -465,7 +465,9 @@
+ /**
+  * Handles linux_dmabuf_v1 feedback for all surfaces in the scene.
+  *
+- * Asserts that a struct wlr_linux_dmabuf_v1 hasn't already been set for the scene.
++ * If a different linux_dmabuf_v1 was already set (e.g. renderer recovery
++ * re-created the global), it is detached and replaced. Setting the same
++ * linux_dmabuf_v1 again is a no-op.
+  */
+ void wlr_scene_set_linux_dmabuf_v1(struct wlr_scene *scene,
+ 	struct wlr_linux_dmabuf_v1 *linux_dmabuf_v1);

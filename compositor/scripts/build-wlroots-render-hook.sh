@@ -74,6 +74,8 @@ patch_files=(
     "$here/patches/wlroots/0073-libinput-switch-default-case.patch"
     "$here/patches/wlroots/0074-dmabuf-v6-feedback.patch"
     "$here/patches/wlroots/0075-liftoff-register-planes-in-id-order.patch"
+    "$here/patches/wlroots/0076-page-flip-retirement.patch"
+    "$here/patches/wlroots/0077-scene-dmabuf-reattach.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
