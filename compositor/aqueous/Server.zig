@@ -443,6 +443,7 @@ pub fn init(
 pub fn startXwayland(server: *Server) !void {
     if (comptime build_options.xwayland) {
         server.xwayland = try wlr.Xwayland.create(server.wl_server, server.compositor, false);
+        server.xwayland.?.user_event_handler = @ptrCast(&XwaylandWindow.handleX11Event);
         server.xwayland.?.events.new_surface.add(&server.new_xsurface);
         const seat = server.input_manager.defaultSeat();
         server.xwayland.?.setSeat(seat.wlr_seat);

@@ -2771,6 +2771,16 @@ pub fn rootSurface(window: Window) ?*wlr.Surface {
     };
 }
 
+/// True while an Xwayland surface unmap is waiting for the X11 WM stream to
+/// settle whether it was an iconic minimize (issue #268).
+pub fn xwaylandUnmapDeferred(window: *const Window) bool {
+    if (!build_options.xwayland) return false;
+    return switch (window.impl) {
+        .xwayland => |xwindow| xwindow.unmap_deferred,
+        else => false,
+    };
+}
+
 pub fn sendFrameDone(window: Window) void {
     assert(window.state == .mapped);
     assert(window.impl != .destroying);
