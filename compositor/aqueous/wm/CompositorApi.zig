@@ -277,6 +277,7 @@ pub fn applyGlobals(
     opacity: f64,
     transition_enabled: bool,
     transition_rate: f64,
+    transition_axis: wm_config.WorkspaceTransitionAxis,
     color_filter_mode: @import("../color_filter.zig").Mode,
     color_filter_strength: f64,
 ) void {
@@ -288,6 +289,7 @@ pub fn applyGlobals(
         opacity,
         transition_enabled,
         transition_rate,
+        transition_axis,
         color_filter_mode,
         color_filter_strength,
     );

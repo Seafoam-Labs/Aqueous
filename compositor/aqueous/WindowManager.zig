@@ -21,6 +21,7 @@ const Seat = @import("Seat.zig");
 const ShellSurface = @import("ShellSurface.zig");
 const Window = @import("Window.zig");
 const WmNode = @import("WmNode.zig");
+const wm_config = @import("wm/config/wm.zig");
 
 const log = std.log.scoped(.wm);
 
@@ -99,14 +100,16 @@ color_filter: struct {
 /// instead of this default.
 default_opacity: u32 = std.math.maxInt(u32),
 
-/// Workspace-swap slide-transition state driven by
+/// Workspace-swap slide-transition state driven by config and
 /// aqueous_window_manager_v1.set_workspace_transition. `enabled` toggles whether
 /// `Output.activateWorkspace` begins a slide (vs. an instant swap); `rate` paces
-/// the slide's exponential smoothing. A non-positive `rate` means "use the
-/// compile-time default" (`fx.workspace_slide_rate`).
+/// the slide's exponential smoothing; `axis` selects the slide direction axis.
+/// A non-positive `rate` means "use the compile-time default"
+/// (`fx.workspace_slide_rate`).
 workspace_transition: struct {
     enabled: bool = true,
     rate: f64 = fx.workspace_slide_rate,
+    axis: wm_config.WorkspaceTransitionAxis = .horizontal,
 } = .{},
 
 dirty_idle: ?*wl.EventSource = null,
@@ -340,6 +343,7 @@ pub fn policyApplyGlobals(
     opacity: f64,
     transition_enabled: bool,
     transition_rate: f64,
+    transition_axis: wm_config.WorkspaceTransitionAxis,
     color_filter_mode: cf_mod.Mode,
     color_filter_strength: f64,
 ) void {
@@ -354,6 +358,7 @@ pub fn policyApplyGlobals(
     while (windows.next()) |window| window.applyOpacity();
     wm.workspace_transition.enabled = transition_enabled;
     wm.workspace_transition.rate = if (transition_rate > 0) transition_rate else fx.workspace_slide_rate;
+    wm.workspace_transition.axis = transition_axis;
     wm.color_filter.mode = color_filter_mode;
     wm.color_filter.strength = std.math.clamp(color_filter_strength, 0, 1);
     // Re-resolve the colorblind filter on every output (per-output override or

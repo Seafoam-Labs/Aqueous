@@ -244,9 +244,9 @@ Workspace and scrolling slides display original live client content while
 keeping input geometry at its settled destination. Private wlroots patch 0045
 provides presentation offsets and clips; ordinary surface callbacks,
 presentation feedback and explicit-sync ownership remain on the original nodes.
-Run `python3 scripts/test-live-slide.py`, repeat with `--child-only` and
-`--scrolling`, to verify callback-paced content through transitions and reversal
-in a private headless Vulkan session.
+Run `python3 scripts/test-live-slide.py`, repeat with `--child-only`,
+`--scrolling` and `--axis vertical`, to verify callback-paced content through
+transitions and reversal in a private headless Vulkan session.
 
 `scripts/test-workspace-transition-finalize.sh` covers issue #106. It verifies
 that the outgoing workspace's live trees are disabled before the transition
@@ -621,7 +621,9 @@ changes. Run these graphical cases serially:
 
 ```sh
 python3 scripts/test-fullscreen-workspace-transition.py --renderer vulkan
+python3 scripts/test-fullscreen-workspace-transition.py --renderer vulkan --axis vertical
 python3 scripts/test-fullscreen-workspace-transition.py --renderer vulkan --rate 3 --scale 1.25 --transform 90 --xwayland
+python3 scripts/test-fullscreen-workspace-transition.py --renderer vulkan --axis vertical --rate 3 --scale 1.25 --transform 90
 python3 scripts/test-fullscreen-workspace-transition.py --renderer vulkan --rate 200
 python3 scripts/test-fullscreen-workspace-transition.py --renderer vulkan --disabled
 ```

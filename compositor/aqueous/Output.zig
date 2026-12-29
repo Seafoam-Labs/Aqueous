@@ -42,6 +42,7 @@ const LockSurface = @import("LockSurface.zig");
 const SceneNodeData = @import("SceneNodeData.zig");
 const Window = @import("Window.zig");
 const Workspace = @import("Workspace.zig");
+const wm_config = @import("wm/config/wm.zig");
 const XdgPopup = @import("XdgPopup.zig");
 
 const log = std.log.scoped(.output);
@@ -342,8 +343,12 @@ active_workspace: ?*Workspace = null,
 /// workspace-swap slide animation is in flight on this output.
 prev_workspace: ?*Workspace = null,
 /// Sign of the slide direction during a transition: +1 means the incoming
-/// workspace enters from the right (outgoing exits left), -1 the reverse.
+/// workspace enters from the positive end of the transition axis (right for
+/// horizontal, bottom for vertical), -1 the reverse.
 transition_dir: i32 = 0,
+/// Axis captured when the current transition was armed. Keeping it stable for
+/// the in-flight slide prevents a config reload from bending the motion.
+transition_axis: wm_config.WorkspaceTransitionAxis = .horizontal,
 /// True once `renderFinish` has actually armed the current workspace-swap
 /// slide. Guards `finalizeTransition` against running before the (async)
 /// windowing transaction has seeded/armed the participating windows, which
@@ -1755,8 +1760,10 @@ pub fn activateWorkspace(output: *Output, workspace: *Workspace) void {
                 // `stepAnimations` once every participating window has settled.
                 // If a transition is already in flight, retarget it: the workspace
                 // sliding out is whichever one we are leaving now.
+                const retarget = output.prev_workspace != null;
                 output.prev_workspace = p;
                 output.transition_dir = output.slideDirection(p, workspace);
+                if (!retarget) output.transition_axis = server.wm.workspace_transition.axis;
                 output.transition_armed = false;
                 // The incoming windows must seed their presentation off-screen on the
                 // first transition frame; clear any stale seed flags so they do.
@@ -1779,7 +1786,7 @@ pub fn activateWorkspace(output: *Output, workspace: *Workspace) void {
 
 /// Return the slide direction sign for a transition from `prev` to `next`:
 /// +1 when `next` is ordered after `prev` in `output.workspaces` (new content
-/// enters from the right), -1 otherwise.
+/// enters from the positive end of the transition axis), -1 otherwise.
 fn slideDirection(output: *Output, prev: *Workspace, next: *Workspace) i32 {
     var it = output.workspaces.iterator(.forward);
     while (it.next()) |w| {
@@ -1790,7 +1797,7 @@ fn slideDirection(output: *Output, prev: *Workspace, next: *Workspace) i32 {
 }
 
 /// Hide the live scene nodes of a workspace that is sliding out. During a
-/// workspace-swap slide those trees are parked one output-width off-screen and
+/// workspace-swap slide those trees are parked one output extent off-screen and
 /// kept invisible solely because `prev_workspace` still names their workspace.
 /// Clearing that field before the next `renderFinish` disables the trees lets
 /// `applyOpacity` restore their opacity while they sit over the neighboring
@@ -1814,6 +1821,7 @@ pub fn cancelTransition(output: *Output) void {
     }
     output.prev_workspace = null;
     output.transition_dir = 0;
+    output.transition_axis = .horizontal;
     output.transition_armed = false;
 }
 
@@ -1846,6 +1854,7 @@ fn finalizeTransition(output: *Output) void {
     hideInactiveWorkspaceWindows(prev);
     output.prev_workspace = null;
     output.transition_dir = 0;
+    output.transition_axis = .horizontal;
     output.transition_armed = false;
     server.wm.dirtyWindowing();
     if (!prev.pinned and prev.empty()) output.reapEmpty();

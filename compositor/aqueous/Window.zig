@@ -34,6 +34,7 @@ const Scene = @import("Scene.zig");
 const SceneNodeData = @import("SceneNodeData.zig");
 const Seat = @import("Seat.zig");
 const WindowInfoManager = @import("WindowInfoManager.zig");
+const wm_config = @import("wm/config/wm.zig");
 const WmNode = @import("WmNode.zig");
 const Workspace = @import("Workspace.zig");
 const WorkspaceManager = @import("WorkspaceManager.zig");
@@ -2021,7 +2022,7 @@ pub fn renderFinish(window: *Window) void {
     var is_incoming = false;
     var is_outgoing = false;
     var transition_dir: i32 = 0;
-    var output_width: i32 = 0;
+    var slide: wm_config.WorkspaceTransitionAxis.SlideVector = .{ .x = 0, .y = 0 };
     // A pinned window is detached from workspace presentation: its visibility
     // is owned by the pinboard (rendering_requested.hidden) and it never slides
     // with workspace transitions, even when its home workspace is inactive.
@@ -2032,7 +2033,11 @@ pub fn renderFinish(window: *Window) void {
             is_outgoing = ws_output.prev_workspace == workspace;
             transition_dir = ws_output.transition_dir;
             const dims = ws_output.sent.dimensions();
-            output_width = @intCast(dims[0]);
+            slide = ws_output.transition_axis.slideVector(
+                transition_dir,
+                @intCast(dims[0]),
+                @intCast(dims[1]),
+            );
         }
     }
     const workspace_visible = window.pinboard.pinned or (window.workspace == null) or is_incoming or is_outgoing;
@@ -2088,7 +2093,7 @@ pub fn renderFinish(window: *Window) void {
     } else if (window.interactive != .none and fullscreen == null) {
         window.setAnimationTarget(base_x, base_y, false);
     } else if (transitioning and is_outgoing) {
-        window.setAnimationTarget(base_x - transition_dir * output_width, base_y, true);
+        window.setAnimationTarget(base_x - slide.x, base_y - slide.y, true);
         window.cur_anim_rate = server.wm.workspace_transition.rate;
     } else if (transitioning and is_incoming and !window.slide_seeded) {
         // A reversal reuses the current visual position instead of reseeding an
@@ -2097,7 +2102,7 @@ pub fn renderFinish(window: *Window) void {
             window.setAnimationTarget(base_x, base_y, true);
             window.cur_anim_rate = server.wm.workspace_transition.rate;
         } else {
-            window.beginSlideFrom(base_x + transition_dir * output_width, base_y, base_x, base_y);
+            window.beginSlideFrom(base_x + slide.x, base_y + slide.y, base_x, base_y);
         }
         window.slide_seeded = true;
     } else if (transitioning and is_incoming) {

@@ -21,6 +21,22 @@ pub const DrmColorPipeline = enum { auto, on, off };
 /// shell client (Pearl) through aqueous_shell_manager_v1.get_window_decoration.
 pub const DecorationRenderer = enum { compositor, shell };
 
+/// Axis along which a workspace-swap slide animation travels. `horizontal`
+/// slides left and right; `vertical` slides up and down.
+pub const WorkspaceTransitionAxis = enum {
+    horizontal,
+    vertical,
+
+    pub const SlideVector = struct { x: i32, y: i32 };
+
+    pub fn slideVector(axis: WorkspaceTransitionAxis, direction: i32, width: i32, height: i32) SlideVector {
+        return switch (axis) {
+            .horizontal => .{ .x = direction * width, .y = 0 },
+            .vertical => .{ .x = 0, .y = direction * height },
+        };
+    }
+};
+
 /// What directional focus does when no window neighbor exists in the given
 /// direction. `workspace` continues horizontal focus into the neighboring
 /// workspace (wrapping between the last and the first); `stop` keeps focus
@@ -219,6 +235,7 @@ pub const Snapshot = struct {
     scale_filter: scaling.ScaleFilter = .auto,
     workspace_transition_enabled: bool = true,
     workspace_transition_rate: f64 = 0,
+    workspace_transition_axis: WorkspaceTransitionAxis = .horizontal,
     /// Startup-only DRM overlay-plane optimization. Selecting wlroots'
     /// libliftoff interface must happen before backend creation.
     overlay_planes: bool = false,
@@ -349,6 +366,7 @@ pub fn apply(snapshot: *Snapshot, layout_snapshot: *layout.Snapshot, source: []c
             .workspace_transition => {
                 if (std.mem.eql(u8, key, "enabled")) snapshot.workspace_transition_enabled = parseBool(value) orelse snapshot.workspace_transition_enabled;
                 if (std.mem.eql(u8, key, "rate")) snapshot.workspace_transition_rate = parseNonNegativeFloat(value) orelse snapshot.workspace_transition_rate;
+                if (std.mem.eql(u8, key, "axis")) snapshot.workspace_transition_axis = std.meta.stringToEnum(WorkspaceTransitionAxis, value) orelse snapshot.workspace_transition_axis;
             },
             .accessibility => {
                 if (std.mem.eql(u8, key, "color_filter")) {
@@ -977,6 +995,27 @@ test "window corner radius defaults, bounds and replacement snapshots" {
 
 test "comments inside quoted values are preserved" {
     try std.testing.expectEqualStrings("key = \"a#b\"", cleanLine(" key = \"a#b\" # comment"));
+}
+
+test "workspace transition axis defaults horizontal and parses vertical" {
+    var snapshot: Snapshot = .{};
+    var layout_snapshot: layout.Snapshot = .{};
+    try std.testing.expectEqual(WorkspaceTransitionAxis.horizontal, snapshot.workspace_transition_axis);
+    apply(&snapshot, &layout_snapshot, "[workspace_transition]\naxis = \"vertical\"");
+    try std.testing.expectEqual(WorkspaceTransitionAxis.vertical, snapshot.workspace_transition_axis);
+    apply(&snapshot, &layout_snapshot, "[workspace_transition]\naxis = \"diagonal\"");
+    try std.testing.expectEqual(WorkspaceTransitionAxis.vertical, snapshot.workspace_transition_axis);
+    apply(&snapshot, &layout_snapshot, "[workspace_transition]\naxis = \"horizontal\"");
+    try std.testing.expectEqual(WorkspaceTransitionAxis.horizontal, snapshot.workspace_transition_axis);
+
+    var replacement: Snapshot = .{};
+    apply(&replacement, &layout_snapshot, "[workspace_transition]\nrate = 3.0");
+    try std.testing.expectEqual(WorkspaceTransitionAxis.horizontal, replacement.workspace_transition_axis);
+
+    try std.testing.expectEqualDeep(WorkspaceTransitionAxis.SlideVector{ .x = 1920, .y = 0 }, WorkspaceTransitionAxis.horizontal.slideVector(1, 1920, 1080));
+    try std.testing.expectEqualDeep(WorkspaceTransitionAxis.SlideVector{ .x = -1920, .y = 0 }, WorkspaceTransitionAxis.horizontal.slideVector(-1, 1920, 1080));
+    try std.testing.expectEqualDeep(WorkspaceTransitionAxis.SlideVector{ .x = 0, .y = 1080 }, WorkspaceTransitionAxis.vertical.slideVector(1, 1920, 1080));
+    try std.testing.expectEqualDeep(WorkspaceTransitionAxis.SlideVector{ .x = 0, .y = -1080 }, WorkspaceTransitionAxis.vertical.slideVector(-1, 1920, 1080));
 }
 
 test "decoration renderer defaults to compositor and parses shell selection" {

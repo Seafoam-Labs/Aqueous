@@ -300,11 +300,13 @@ color_filter_strength = 1.0   # correction strength, 0.0–1.0; 0.0 = none, 1.0 
 buffer_policy = "native" # native | integer-ceil
 scale_filter = "auto" # auto | bilinear | nearest | high-quality
 
-# Workspace slide animation. `rate = 0` selects the compiled default rate;
-# larger positive values settle more quickly. Animations can also be compiled
-# out entirely with -Danimations=false.
+# Workspace slide animation. `axis` selects the slide direction: horizontal
+# slides left and right, vertical slides up and down. `rate = 0` selects the
+# compiled default rate; larger positive values settle more quickly. Animations
+# can also be compiled out entirely with -Danimations=false.
 [workspace_transition]
 enabled = true
+axis = "horizontal" # horizontal | vertical
 rate = 0.0
 
 

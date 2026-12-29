@@ -21,6 +21,7 @@ parser.add_argument("--compositor", type=Path, default=ROOT / "zig-out/bin/aqueo
 parser.add_argument("--ctl", type=Path, default=ROOT / "zig-out/bin/aqueousctl")
 parser.add_argument("--child-only", action="store_true")
 parser.add_argument("--scrolling", action="store_true")
+parser.add_argument("--axis", choices=("horizontal", "vertical"), default="horizontal")
 parser.add_argument("--renderer", choices=("vulkan", "pixman"), default="vulkan")
 args = parser.parse_args()
 work = Path(tempfile.mkdtemp(prefix="live-slide-", dir="/tmp/opencode"))
@@ -47,6 +48,7 @@ follow_new_windows = true
 focus_follows_mouse = false
 [workspace_transition]
 enabled = true
+axis = "{args.axis}"
 rate = 1.5
 [keybinds]
 focus_workspace_1 = "Super+1"
@@ -125,10 +127,13 @@ def sample(phase, seconds):
                 r, g, b = ImageChops.difference(image, Image.new("RGB", image.size, color)).split()
                 mask = ImageChops.lighter(r, ImageChops.lighter(g, b)).point(lambda v: 0 if v else 255)
                 bounds = mask.getbbox()
-                positions.add((bounds[0], bounds[2] - 1))
+                positions.add(bounds)
         frames += 1
     results[phase] = dict(frames=frames, colors=sorted(colors), positions=sorted(positions))
     assert len(positions) >= 2, f"{phase}: did not observe moving content: {results[phase]}"
+    start_index, end_index = (0, 2) if args.axis == "horizontal" else (1, 3)
+    assert len({(position[start_index], position[end_index]) for position in positions}) >= 2, \
+        f"{phase}: {args.axis} movement did not change position: {results[phase]}"
     assert len(colors) >= 2, f"{phase}: content frozen during animation: {results[phase]}"
 
 try:
@@ -168,7 +173,7 @@ try:
     time.sleep(.5)
     assert all(p.poll() is None for p in processes), "compositor failed after unmap during slide"
     print(f"PASS {'child-only' if args.child_only else 'root'}: "
-          f"{'scrolling, ' if args.scrolling else ''}live outgoing/incoming/reversed slides and unmap")
+          f"{'scrolling, ' if args.scrolling else ''}{args.axis}, live outgoing/incoming/reversed slides and unmap")
 finally:
     (work / "results.json").write_text(json.dumps(results, indent=2))
     for p in reversed(processes):

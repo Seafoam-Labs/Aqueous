@@ -32,6 +32,7 @@ def main():
     parser.add_argument('--xwayland', action='store_true', help='Use the existing X11 fixture for the red fullscreen client')
     parser.add_argument('--rate', type=float, default=0, help='0 selects the default rate (7)')
     parser.add_argument('--disabled', action='store_true', help='Disable transitions in config')
+    parser.add_argument('--axis', choices=['horizontal', 'vertical'], default='horizontal')
     parser.add_argument('--no-animations', action='store_true', help='Expect a build with animations compiled out')
     parser.add_argument('--scale', type=float, default=1)
     parser.add_argument('--transform', default='normal', choices=['normal', '90', '180', '270'])
@@ -62,6 +63,7 @@ focus_follows_mouse = false
 mouse_follows_focus = false
 [workspace_transition]
 enabled = {str(not args.disabled).lower()}
+axis = "{args.axis}"
 rate = {args.rate}
 [keybinds]
 focus_workspace_1 = "Super+1"
@@ -132,9 +134,15 @@ focus_workspace_4 = "Super+4"
         with Image.open(path) as image:
             return image.convert('RGB')
 
-    def row_counts(image):
-        row = image.crop((0, image.height // 2, image.width, image.height // 2 + 1))
-        return Counter(row.get_flattened_data() if hasattr(row, 'get_flattened_data') else row.getdata())
+    def axis_counts(image):
+        if args.axis == 'horizontal':
+            strip = image.crop((0, image.height // 2, image.width, image.height // 2 + 1))
+        else:
+            strip = image.crop((image.width // 2, 0, image.width // 2 + 1, image.height))
+        return Counter(strip.get_flattened_data() if hasattr(strip, 'get_flattened_data') else strip.getdata())
+
+    def extent(image):
+        return image.width if args.axis == 'horizontal' else image.height
 
     def settled_presentation(label):
         scene = ctl('scene')
@@ -195,9 +203,9 @@ focus_workspace_4 = "Super+4"
         run(['wlrctl', 'pointer', 'move', str(owner_state['x'] + 100), str(owner_state['y'] + 100)])
         time.sleep(.3)
         reference = capture('red-reference', owner)
-        assert row_counts(reference)[(255, 0, 0)] == reference.width
-        logical_width = reference.width / args.scale
-        duration = math.log(logical_width / .5) / (args.rate or 7)
+        assert axis_counts(reference)[(255, 0, 0)] == extent(reference)
+        logical_extent = extent(reference) / args.scale
+        duration = math.log(logical_extent / .5) / (args.rate or 7)
         animated = not (args.disabled or args.no_animations)
         settle = duration + .25 if animated else .15
         key(2)
@@ -205,7 +213,7 @@ focus_workspace_4 = "Super+4"
         blue = spawn('issue53-blue', 'ff0000ff')
         time.sleep(.3)
         green_reference = capture('neighbor-reference', other)
-        assert row_counts(green_reference)[(0, 255, 0)] == green_reference.width
+        assert axis_counts(green_reference)[(0, 255, 0)] == extent(green_reference)
 
         def transition(label, number, source, target, focus=None):
             fullscreen_before = {identity(w): configure_sizes(identity(w)) for w in windows()
@@ -219,21 +227,21 @@ focus_workspace_4 = "Super+4"
             samples = []
             while time.monotonic() - start < settle:
                 image = capture(f'{label}-{len(samples):03}', owner)
-                counts = row_counts(image)
+                counts = axis_counts(image)
                 elapsed = time.monotonic() - start
                 samples.append(dict(time=elapsed, source=counts[source], target=counts[target]))
                 neighbor = capture(f'{label}-neighbor-{len(samples):03}', other)
                 assert neighbor.tobytes() == green_reference.tobytes(), f'{label}: slide leaked onto neighbor'
                 time.sleep(.02)
             settled_presentation(label)
-            final = row_counts(capture(f'{label}-settled', owner))
-            assert final[target] > reference.width * .9, (label, final)
+            final = axis_counts(capture(f'{label}-settled', owner))
+            assert final[target] > extent(reference) * .9, (label, final)
             # Require a visibly intermediate boundary early in the slide, not
             # merely a fast final switch or a change at the center pixel.
             if animated and (args.rate or 7) <= 7:
                 assert any(s['time'] < duration * .65 and
-                           reference.width * .03 < s['source'] < reference.width * .97 and
-                           s['target'] > reference.width * .03 for s in samples), (label, samples)
+                           extent(reference) * .03 < s['source'] < extent(reference) * .97 and
+                           s['target'] > extent(reference) * .03 for s in samples), (label, samples)
             for name, before_sizes in fullscreen_before.items():
                 after_sizes = configure_sizes(name)
                 assert all(size == before_sizes[-1] for size in after_sizes[len(before_sizes):]), 'Workspace switch resized fullscreen client'
@@ -267,14 +275,14 @@ focus_workspace_4 = "Super+4"
         key(3)
         time.sleep(max(settle, .6))
         settled_presentation('rapid-switch')
-        assert row_counts(capture('rapid-empty', owner))[K] == reference.width
+        assert axis_counts(capture('rapid-empty', owner))[K] == extent(reference)
         # Mode changes during a slide must settle into the new style.
         key(1)
         time.sleep(.08)
         state(red, False)
         time.sleep(max(settle, .6))
         settled_presentation('toggle-during-slide')
-        assert row_counts(capture('toggle-settled', owner))[R] > reference.width * .9
+        assert axis_counts(capture('toggle-settled', owner))[R] > extent(reference) * .9
         state(red, True)
         time.sleep(.15)
         settled_presentation('fullscreen-toggle-snaps')
@@ -290,7 +298,7 @@ focus_workspace_4 = "Super+4"
         time.sleep(max(settle, .6))
         settled_presentation('move-during-slide')
         assert window('issue53-red')['workspace'] == 3
-        assert row_counts(capture('move-settled', owner))[B] > reference.width * .9
+        assert axis_counts(capture('move-settled', owner))[B] > extent(reference) * .9
         activate(red)
         time.sleep(max(settle, .6))
         key(2)
@@ -308,7 +316,7 @@ focus_workspace_4 = "Super+4"
         assert response.get('ok'), response
         time.sleep(max(settle, .6))
         settled_presentation('output-moved-during-slide')
-        assert row_counts(capture('output-moved-settled', owner))[B] > reference.width * .9
+        assert axis_counts(capture('output-moved-settled', owner))[B] > extent(reference) * .9
         activate(red)
         time.sleep(max(settle, .6))
         key(2)
@@ -316,7 +324,7 @@ focus_workspace_4 = "Super+4"
         ctl('window', 'close', '--id', red['id'], '--json')
         time.sleep(max(settle, .6))
         settled_presentation('close-during-slide')
-        assert row_counts(capture('close-settled', owner))[B] > reference.width * .9
+        assert axis_counts(capture('close-settled', owner))[B] > extent(reference) * .9
         activate(black)
         state(black, True)
         time.sleep(max(settle, .6))
@@ -341,7 +349,7 @@ focus_workspace_4 = "Super+4"
             log.close()
         (work / 'results.json').write_text(json.dumps(dict(passed=success, renderer=args.renderer,
             rate=args.rate, disabled=args.disabled, no_animations=args.no_animations, xwayland=args.xwayland,
-            scale=args.scale, transform=args.transform, results=results), indent=2))
+            scale=args.scale, transform=args.transform, axis=args.axis, results=results), indent=2))
         print(f'Results: {work / "results.json"}', flush=True)
 
 

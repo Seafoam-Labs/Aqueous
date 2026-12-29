@@ -4561,6 +4561,7 @@ fn applyGlobalConfig(aqueous: *Aqueous) void {
         opacity,
         config.workspace_transition_enabled,
         config.workspace_transition_rate,
+        config.workspace_transition_axis,
         config.color_filter,
         config.color_filter_strength,
     );

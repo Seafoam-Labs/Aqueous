@@ -128,6 +128,7 @@ pub const fields = [_]Field{
     f("opacity.focused", .appearance, "Focused opacity", "Opacity of focused windows.", .wm, "opacity", "focused", .double, "1.0", 0, 1),
     f("opacity.unfocused", .appearance, "Unfocused opacity", "Opacity of unfocused windows.", .wm, "opacity", "unfocused", .double, "0.9", 0, 1),
     b("workspace_transition.enabled", .appearance, "Workspace animation", "Animate workspace changes.", .wm, "workspace_transition", "enabled", true),
+    s("workspace_transition.axis", .appearance, "Workspace animation axis", "Axis workspace-switch animations slide along: horizontal moves left and right, vertical moves up and down.", .wm, "workspace_transition", "axis", "horizontal", &.{ "horizontal", "vertical" }),
     f("workspace_transition.rate", .appearance, "Animation rate", "Zero selects the compiled default.", .wm, "workspace_transition", "rate", .double, "0.0", 0, 100),
 
     s("accessibility.color_filter", .appearance, "Colorblind filter", "Daltonization remaps confused hues; monochrome desaturates to grayscale. Applied at the display output, not to screenshots.", .wm, "accessibility", "color_filter", "off", &.{ "off", "protanopia", "deuteranopia", "tritanopia", "monochrome" }),
@@ -465,6 +466,22 @@ fn singleWindowField(value: Field) Field {
     var result = value;
     result.section_aliases = &.{"layout.options.reverse_dwindle"};
     return result;
+}
+
+test "workspace transition axis schema defaults horizontal and offers both axes" {
+    const spec = find("workspace_transition.axis").?;
+    try std.testing.expectEqual(Category.appearance, spec.category);
+    try std.testing.expectEqual(FileId.wm, spec.file);
+    try std.testing.expectEqual(Kind.select, spec.kind);
+    try std.testing.expectEqualStrings("workspace_transition", spec.section);
+    try std.testing.expectEqualStrings("axis", spec.key);
+    try std.testing.expectEqualStrings("horizontal", spec.default_raw);
+
+    const expected_options = [_][]const u8{ "horizontal", "vertical" };
+    try std.testing.expectEqual(expected_options.len, spec.options.len);
+    for (expected_options, spec.options) |expected, actual| {
+        try std.testing.expectEqualStrings(expected, actual);
+    }
 }
 
 test "accessibility screen reader schema declares a valid default" {

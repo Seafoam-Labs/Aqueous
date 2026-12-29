@@ -65,6 +65,7 @@ jq -e '
   .helper_version == "1.7.0" and
   (.fields | length) >= 145 and
   (.fields[] | select(.id == "decoration.corner_radius") | .value == 15 and .type == "integer" and .file == "wm") and
+  (.fields[] | select(.id == "workspace_transition.axis") | .value == "horizontal" and .default == "horizontal" and .type == "select" and .options == ["horizontal", "vertical"] and .file == "wm") and
   (.fields[] | select(.id == "layout.default") | .options | index("composable") != null and index("stacking") != null and index("float") == null) and
   (.fields[] | select(.id == "layout.options.float.placement") | .value == "minimal-overlap" and .configured_section == "layout.options.stacking") and
   (.fields[] | select(.id == "layout.options.scrolling.prefer_vertical_on_portrait") | .value == true and .file == "layout") and
@@ -141,6 +142,7 @@ jq -n \
         {id: "bell.mode", value: "both"},
         {id: "bell.sound_file", value: "sounds/a $bell.wav"},
         {id: "bell.volume", value: 0.25},
+        {id: "workspace_transition.axis", value: "vertical"},
         {id: "blur.enabled", value: false},
         {id: "decoration.corner_radius", value: 0},
         {id: "display.apply_on_reload", value: false},
@@ -163,7 +165,8 @@ run_helper apply --request "$request" >"$applied"
 jq -e '
   .ok == true and
   .generation != "'"$generation"'" and
-  (.fields[] | select(.id == "layout.border_focused") | .value == "0x4088C0D0")
+  (.fields[] | select(.id == "layout.border_focused") | .value == "0x4088C0D0") and
+  (.fields[] | select(.id == "workspace_transition.axis") | .value == "vertical")
 ' "$applied" >/dev/null
 
 rg -q '^# fixture comment must survive$' "$config_root/wm.toml"
@@ -183,12 +186,28 @@ rg -Fq 'spawn_terminal = ["Super+Return", "Super+Enter"]' "$config_root/wm.toml"
 rg -Fq 'mode = "both"' "$config_root/wm.toml"
 rg -Fq 'sound_file = "sounds/a $bell.wav"' "$config_root/wm.toml"
 rg -Fq 'volume = 0.25' "$config_root/wm.toml"
+rg -Fq 'axis = "vertical"' "$config_root/wm.toml"
 run_helper snapshot --json | jq -e '
   (.fields[] | select(.id == "decoration.corner_radius") | .value == 0) and
   (.fields[] | select(.id == "bell.mode") | .value == "both") and
   (.fields[] | select(.id == "bell.sound_file") | .value == "sounds/a $bell.wav") and
-  (.fields[] | select(.id == "bell.volume") | .value == 0.25)
+  (.fields[] | select(.id == "bell.volume") | .value == 0.25) and
+  (.fields[] | select(.id == "workspace_transition.axis") | .value == "vertical" and .configured == true)
 ' >/dev/null
+
+invalid_axis_request="$test_root/invalid-axis-request.json"
+jq -n \
+    --arg generation "$(run_helper snapshot --json | jq -r .generation)" \
+    '{
+      protocol: 1,
+      expected_generation: $generation,
+      changes: [{id: "workspace_transition.axis", value: "diagonal"}]
+    }' >"$invalid_axis_request"
+if run_helper validate --request "$invalid_axis_request" >"$test_root/invalid-axis-response.json"; then
+    echo "invalid workspace transition axis unexpectedly validated" >&2
+    exit 1
+fi
+jq -e '.ok == false and .code == "invalid_value"' "$test_root/invalid-axis-response.json" >/dev/null
 test -f "$test_root/backups/$generation/wm.toml"
 test -f "$test_root/backups/$generation/layout.toml"
 test -f "$test_root/backups/$generation/input.toml"
