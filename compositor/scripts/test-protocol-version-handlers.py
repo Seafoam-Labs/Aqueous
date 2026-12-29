@@ -8,8 +8,13 @@ import sys
 import tempfile
 
 source, prefix = (Path(p).resolve() for p in sys.argv[1:])
-env = dict(os.environ, PKG_CONFIG_PATH=str(prefix / 'lib/pkgconfig'),
-           LD_LIBRARY_PATH=str(prefix / 'lib'))
+env = dict(os.environ)
+pkgconfig = str(prefix / 'lib/pkgconfig')
+existing_pkg_config_path = env.get('PKG_CONFIG_PATH')
+env['PKG_CONFIG_PATH'] = f'{pkgconfig}:{existing_pkg_config_path}' if existing_pkg_config_path else pkgconfig
+libdir = str(prefix / 'lib')
+existing_library_path = env.get('LD_LIBRARY_PATH')
+env['LD_LIBRARY_PATH'] = f'{libdir}:{existing_library_path}' if existing_library_path else libdir
 flags = shlex.split(subprocess.check_output(
     ['pkg-config', '--cflags', '--libs', 'wlroots-0.20', 'wayland-server', 'libdrm'],
     env=env, text=True))
