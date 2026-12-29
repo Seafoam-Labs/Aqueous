@@ -36,7 +36,7 @@ const XwaylandOverrideRedirect = @import("XwaylandOverrideRedirect.zig");
 
 const log = std.log.scoped(.input);
 
-extern fn wlr_seat_pointer_send_warp(seat: *wlr.Seat, sx: f64, sy: f64) void;
+extern fn wlr_seat_pointer_send_warp(seat: *wlr.Seat, time_msec: u32, sx: f64, sy: f64) bool;
 
 const Mode = union(enum) {
     passthrough,
@@ -555,11 +555,22 @@ pub fn notifyFrame(cursor: *Cursor) void {
     cursor.pointer_motion_pending = false;
 }
 
-/// Send a compositor-induced coordinate update. Older wl_pointer resources
-/// intentionally receive no synthetic motion fallback: it would look like mouse look.
-pub fn sendWarp(cursor: *Cursor, lx: f64, ly: f64, sx: f64, sy: f64) void {
+/// Send a compositor-induced coordinate update. Version 11+ pointers receive a
+/// protocol warp; older pointers receive motion plus a zero-delta relative
+/// update so games do not interpret the position change as mouse movement.
+pub fn sendWarp(cursor: *Cursor, time_msec: u32, lx: f64, ly: f64, sx: f64, sy: f64) void {
     if (cursor.pointer_motion_pending) cursor.notifyFrame();
-    wlr_seat_pointer_send_warp(cursor.seat.wlr_seat, sx, sy);
+    const legacy_sent = wlr_seat_pointer_send_warp(cursor.seat.wlr_seat, time_msec, sx, sy);
+    if (legacy_sent) {
+        server.input_manager.relative_pointer_manager.sendRelativeMotion(
+            cursor.seat.wlr_seat,
+            @as(u64, time_msec) * 1000,
+            0,
+            0,
+            0,
+            0,
+        );
+    }
     cursor.last_sent_lx = lx;
     cursor.last_sent_ly = ly;
     cursor.last_sent_sx = sx;
@@ -579,7 +590,7 @@ pub fn warpForPolicy(cursor: *Cursor, x: i32, y: i32) void {
     // Refresh pointer enter/leave and constraints at the destination without
     // treating the warp as physical motion that can replace keyboard focus.
     cursor.updateState();
-    cursor.syncPointerCoordinates();
+    cursor.syncPointerCoordinates(util.msecTimestamp());
 }
 
 /// Apply an application request only after validating its complete destination.
@@ -657,7 +668,7 @@ pub fn warpForClient(cursor: *Cursor, surface: *wlr.Surface, sx: f64, sy: f64) v
     } else {
         cursor.updateHovered(false);
     }
-    cursor.sendWarp(lx, ly, sx, sy);
+    cursor.sendWarp(util.msecTimestamp(), lx, ly, sx, sy);
     if (cursor.constraint) |constraint| constraint.maybeActivate();
     cursor.notifyFrame();
 }
@@ -769,7 +780,7 @@ pub fn restorePointerLock(cursor: *Cursor, node: *wlr.SceneNode, sx: f64, sy: f6
         cursor.wlr_cursor.warpClosest(null, layout_x, layout_y);
         if (old_x != cursor.wlr_cursor.x or old_y != cursor.wlr_cursor.y) server.a11y.pointerMoved();
         if (send_warp) {
-            cursor.sendWarp(layout_x, layout_y, point.sx, point.sy);
+            cursor.sendWarp(time_msec, layout_x, layout_y, point.sx, point.sy);
             cursor.notifyFrame();
         } else {
             cursor.invalidateLastSent();
@@ -984,7 +995,8 @@ pub fn processMotionAbsolute(cursor: *Cursor, event: *const Seat.Event.PointerMo
     }, !cursor.hasActivePointerConstraint());
 }
 
-fn syncPointerCoordinates(cursor: *Cursor) void {
+fn syncPointerCoordinates(cursor: *Cursor, time_msec: u32) void {
+    if (cursor.hasActiveLockedPointerConstraint()) return;
     if (cursor.mode == .drag or cursor.seat.wlr_seat.drag != null) return;
     const focused = cursor.seat.wlr_seat.pointer_state.focused_surface orelse return;
     const at = server.scene.atDrag(cursor.wlr_cursor.x, cursor.wlr_cursor.y, cursor.seat.toplevel_drag.window()) orelse return;
@@ -998,12 +1010,12 @@ fn syncPointerCoordinates(cursor: *Cursor) void {
         at.sx == cursor.last_sent_sx and at.sy == cursor.last_sent_sy;
     if (unchanged) return;
 
-    cursor.sendWarp(lx, ly, at.sx, at.sy);
+    cursor.sendWarp(time_msec, lx, ly, at.sx, at.sy);
     cursor.notifyFrame();
 }
 
 fn notifyButton(cursor: *Cursor, event: *const Seat.Event.PointerButton) void {
-    cursor.syncPointerCoordinates();
+    cursor.syncPointerCoordinates(event.time_msec);
     _ = cursor.seat.wlr_seat.pointerNotifyButton(event.time_msec, event.button, event.state);
 }
 
@@ -1019,7 +1031,7 @@ pub fn processButton(cursor: *Cursor, event: *const Seat.Event.PointerButton) vo
     }
     // Physical input supersedes any cursor move deferred by keyboard focus.
     cursor.seat.cancelFocusWarp();
-    cursor.syncPointerCoordinates();
+    cursor.syncPointerCoordinates(event.time_msec);
     if (event.state == .pressed) {
         const result = cursor.pressed.getOrPut(util.gpa, event.button) catch {
             log.err("out of memory", .{});
@@ -1448,7 +1460,7 @@ fn passthrough(cursor: *Cursor, time: u32, physical_motion: bool) void {
             }
 
             if (use_warp) {
-                cursor.sendWarp(lx, ly, result.sx, result.sy);
+                cursor.sendWarp(time, lx, ly, result.sx, result.sy);
                 cursor.notifyFrame();
             } else if (cursor_moved or focus_changed) {
                 cursor.notifyMotion(time, sx, sy);

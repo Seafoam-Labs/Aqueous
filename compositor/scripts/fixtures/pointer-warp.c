@@ -157,7 +157,9 @@ static void p_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t a) { (voi
 static void p_discrete(void *d, struct wl_pointer *p, uint32_t a, int32_t v) { (void)d;(void)p;(void)a;(void)v; }
 static const struct wl_pointer_listener pointer_listener = { .enter=p_enter,.leave=p_leave,.motion=p_motion,.button=p_button,.axis=p_axis,.frame=p_frame,.axis_source=p_source,.axis_stop=p_stop,.axis_discrete=p_discrete,.warp=p_warp };
 static void relative(void *d, struct zwp_relative_pointer_v1 *p, uint32_t hi, uint32_t lo, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t ux, wl_fixed_t uy) {
-    (void)d;(void)p;(void)hi;(void)lo;(void)dx;(void)dy;(void)ux;(void)uy; puts("{\"event\":\"relative\"}");
+    (void)p;(void)hi;(void)lo;
+    printf("{\"event\":\"relative\",\"pointer\":%ld,\"dx\":%f,\"dy\":%f,\"ux\":%f,\"uy\":%f}\n",
+           (long)d, wl_fixed_to_double(dx), wl_fixed_to_double(dy), wl_fixed_to_double(ux), wl_fixed_to_double(uy));
 }
 static const struct zwp_relative_pointer_v1_listener relative_listener = {.relative_motion=relative};
 static void add_pointer(void) {
@@ -165,7 +167,7 @@ static void add_pointer(void) {
     pointers[id]=wl_seat_get_pointer(seat); wl_pointer_add_listener(pointers[id],&pointer_listener,(void*)(long)id);
     if (!id) {
         struct zwp_relative_pointer_v1 *rp=zwp_relative_pointer_manager_v1_get_relative_pointer(relative_manager,pointers[id]);
-        zwp_relative_pointer_v1_add_listener(rp,&relative_listener,NULL);
+        zwp_relative_pointer_v1_add_listener(rp,&relative_listener,(void*)(long)id);
     }
 }
 static void caps(void *d, struct wl_seat *s, uint32_t caps) {

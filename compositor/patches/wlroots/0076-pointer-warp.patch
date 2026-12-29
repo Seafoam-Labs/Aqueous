@@ -12,15 +12,19 @@ diff --git a/include/wlr/types/wlr_seat.h b/include/wlr/types/wlr_seat.h
  struct wlr_surface;
  
  #define WLR_SERIAL_RINGSET_SIZE 128
-@@ -407,6 +411,13 @@
+@@ -407,6 +411,17 @@
  		double sx, double sy);
  
  /**
-+ * Send a warp event to the surface with pointer focus. Coordinates are
-+ * surface-local. This function does not respect pointer grabs: the caller must
-+ * send a frame separately and must not batch warp with enter or motion.
++ * Send a pointer position update to the surface with pointer focus. Version 11+
++ * pointers receive warp events; older pointers receive motion events so their
++ * cached click position stays current. Coordinates are surface-local. This
++ * function does not respect pointer grabs: the caller must send a frame
++ * separately and must not batch warp with enter or motion. Returns true if any
++ * legacy pointer received a motion event.
 + */
-+void wlr_seat_pointer_send_warp(struct wlr_seat *wlr_seat, double sx, double sy);
++bool wlr_seat_pointer_send_warp(struct wlr_seat *wlr_seat, uint32_t time_msec,
++		double sx, double sy);
 +
 +/**
   * Send a button event to the surface with pointer focus. Coordinates for the
@@ -41,28 +45,35 @@ diff --git a/types/seat/wlr_seat.c b/types/seat/wlr_seat.c
 diff --git a/types/seat/wlr_seat_pointer.c b/types/seat/wlr_seat_pointer.c
 --- a/types/seat/wlr_seat_pointer.c
 +++ b/types/seat/wlr_seat_pointer.c
-@@ -275,6 +275,26 @@
+@@ -275,6 +275,33 @@
  	wlr_seat->pointer_state.sy = sy;
  }
  
-+void wlr_seat_pointer_send_warp(struct wlr_seat *wlr_seat, double sx, double sy) {
++bool wlr_seat_pointer_send_warp(struct wlr_seat *wlr_seat, uint32_t time,
++		double sx, double sy) {
 +	wlr_seat_pointer_warp(wlr_seat, sx, sy);
 +
 +	struct wlr_seat_client *client = wlr_seat->pointer_state.focused_client;
 +	if (client == NULL || wlr_seat->pointer_state.focused_surface == NULL) {
-+		return;
++		return false;
 +	}
 +
 +	wl_fixed_t sx_fixed = wl_fixed_from_double(sx);
 +	wl_fixed_t sy_fixed = wl_fixed_from_double(sy);
++	bool legacy_sent = false;
 +	struct wl_resource *resource;
 +	wl_resource_for_each(resource, &client->pointers) {
-+		if (wlr_seat_client_from_pointer_resource(resource) == NULL ||
-+				wl_resource_get_version(resource) < WL_POINTER_WARP_SINCE_VERSION) {
++		if (wlr_seat_client_from_pointer_resource(resource) == NULL) {
 +			continue;
 +		}
-+		wl_pointer_send_warp(resource, sx_fixed, sy_fixed);
++		if (wl_resource_get_version(resource) >= WL_POINTER_WARP_SINCE_VERSION) {
++			wl_pointer_send_warp(resource, sx_fixed, sy_fixed);
++		} else {
++			wl_pointer_send_motion(resource, time, sx_fixed, sy_fixed);
++			legacy_sent = true;
++		}
 +	}
++	return legacy_sent;
 +}
 +
  void wlr_seat_pointer_send_motion(struct wlr_seat *wlr_seat, uint32_t time,

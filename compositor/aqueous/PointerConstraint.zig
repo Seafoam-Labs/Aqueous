@@ -316,7 +316,7 @@ fn warpToHintIfSet(constraint: *PointerConstraint) void {
         const layout_x = @as(f64, @floatFromInt(lx)) + destination.x;
         const layout_y = @as(f64, @floatFromInt(ly)) + destination.y;
         _ = seat.cursor.wlr_cursor.warp(null, layout_x, layout_y);
-        seat.cursor.sendWarp(layout_x, layout_y, sx, sy);
+        seat.cursor.sendWarp(util.msecTimestamp(), layout_x, layout_y, sx, sy);
         seat.cursor.notifyFrame();
     }
 }
