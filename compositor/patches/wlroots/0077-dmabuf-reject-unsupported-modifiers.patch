@@ -1,0 +1,93 @@
+--- a/types/wlr_linux_dmabuf_v1.c
++++ b/types/wlr_linux_dmabuf_v1.c
+@@ -65,6 +65,8 @@
+ 
+ 	struct wlr_addon addon;
+ 	struct wlr_linux_dmabuf_feedback_v1_compiled *feedback;
++	/* Union of custom feedback tranches; empty when using default feedback. */
++	struct wlr_drm_format_set formats;
+ 
+ 	struct wl_list feedback_resources; // wl_resource_get_link
+ };
+@@ -190,6 +192,35 @@
+ 			params->sampling_device);
+ }
+ 
++static bool feedback_formats_union(struct wlr_drm_format_set *formats,
++		const struct wlr_linux_dmabuf_feedback_v1 *feedback) {
++	const struct wlr_linux_dmabuf_feedback_v1_tranche *tranches = feedback->tranches.data;
++	size_t tranches_len = feedback->tranches.size / sizeof(*tranches);
++	for (size_t i = 0; i < tranches_len; i++) {
++		if (!wlr_drm_format_set_union(formats, formats, &tranches[i].formats)) {
++			return false;
++		}
++	}
++	return true;
++}
++
++/* Params are not tied to a surface until attach, so accept any format
++ * advertised by the default feedback or an active per-surface feedback. */
++static bool dmabuf_format_advertised(struct wlr_linux_dmabuf_v1 *linux_dmabuf,
++		uint32_t format, uint64_t modifier) {
++	if (wlr_drm_format_set_has(&linux_dmabuf->default_formats, format, modifier)) {
++		return true;
++	}
++	struct wlr_linux_dmabuf_v1_surface *surface;
++	wl_list_for_each(surface, &linux_dmabuf->surfaces, link) {
++		if (surface->feedback != NULL &&
++				wlr_drm_format_set_has(&surface->formats, format, modifier)) {
++			return true;
++		}
++	}
++	return false;
++}
++
+ static void params_add(struct wl_client *client,
+ 		struct wl_resource *params_resource, int32_t fd,
+ 		uint32_t plane_idx, uint32_t offset, uint32_t stride,
+@@ -387,6 +418,12 @@
+ 		}
+ 	}
+ 
++	if (!dmabuf_format_advertised(linux_dmabuf, attribs.format, attribs.modifier)) {
++		wlr_log(WLR_DEBUG, "DMA-BUF import rejected: unsupported format 0x%08" PRIx32
++			" with modifier 0x%016" PRIx64, attribs.format, attribs.modifier);
++		goto err_failed;
++	}
++
+ 	/* Check if dmabuf is usable */
+ 	if (!sampling_supported || !linux_dmabuf->check_dmabuf_callback(&attribs,
+ 				linux_dmabuf->check_dmabuf_callback_data)) {
+@@ -758,6 +795,7 @@
+ 	}
+ 
+ 	compiled_feedback_destroy(surface->feedback);
++	wlr_drm_format_set_finish(&surface->formats);
+ 
+ 	wlr_addon_finish(&surface->addon);
+ 	wl_list_remove(&surface->link);
+@@ -1088,16 +1126,24 @@
+ 		return false;
+ 	}
+ 
++	struct wlr_drm_format_set formats = {0};
+ 	struct wlr_linux_dmabuf_feedback_v1_compiled *compiled = NULL;
+ 	if (feedback != NULL) {
++		if (!feedback_formats_union(&formats, feedback)) {
++			wlr_drm_format_set_finish(&formats);
++			return false;
++		}
+ 		compiled = feedback_compile(feedback);
+ 		if (compiled == NULL) {
++			wlr_drm_format_set_finish(&formats);
+ 			return false;
+ 		}
+ 	}
+ 
+ 	compiled_feedback_destroy(surface->feedback);
++	wlr_drm_format_set_finish(&surface->formats);
+ 	surface->feedback = compiled;
++	surface->formats = formats;
+ 
+ 	struct wl_resource *resource;
+ 	wl_resource_for_each(resource, &surface->feedback_resources) {

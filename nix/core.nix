@@ -96,88 +96,98 @@ let
       ;
   };
 
-  aqueousWlroots = wlroots_0_20.overrideAttrs (old: {
-    pname = "aqueous-wlroots";
-    version = "0.20.3";
-    patchFlags = (old.patchFlags or [ "-p1" ]) ++ [
+  wlrootsSrc = fetchurl {
+    url = "https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/0.20.3/downloads/wlroots-0.20.3.tar.gz";
+    hash = "sha256-RhERsWQjksJ00JtmEUftU+ceVXwJb/Y8n/HuGDG5+2I=";
+  };
+
+  wlrootsBasePatches = wlroots_0_20.patches or [ ];
+  wlrootsBasePatchFlags = wlroots_0_20.patchFlags or [ "-p1" ];
+  wlrootsPatchFlags =
+    wlrootsBasePatchFlags ++ [
       "--batch"
       "--forward"
       "--fuzz=0"
     ];
-    buildInputs = (old.buildInputs or [ ]) ++ [ libliftoff ];
-    src = fetchurl {
-      url = "https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/0.20.3/downloads/wlroots-0.20.3.tar.gz";
-      hash = "sha256-RhERsWQjksJ00JtmEUftU+ceVXwJb/Y8n/HuGDG5+2I=";
-    };
 
-    patches = (old.patches or [ ]) ++ [
-      "${src}/compositor/patches/wlroots/0001-aqueous-vulkan-render-hook.patch"
-      "${src}/compositor/patches/wlroots/0003-color-management-v1-srgb-compat.patch"
-      "${src}/compositor/patches/wlroots/0004-scene-sdr-white-level.patch"
-      "${src}/compositor/patches/wlroots/0005-drm-expose-edid-hdr-static-metadata.patch"
-      "${src}/compositor/patches/wlroots/0006-color-management-v1-windows-hdr.patch"
-      "${src}/compositor/patches/wlroots/0007-scene-precise-position.patch"
-      "${src}/compositor/patches/wlroots/0008-xwayland-native-scaling.patch"
-      "${src}/compositor/patches/wlroots/0009-surface-preferred-scale-override.patch"
-      "${src}/compositor/patches/wlroots/0010-output-layer-sync-and-test.patch"
-      "${src}/compositor/patches/wlroots/0011-scene-output-layer-promotion.patch"
-      "${src}/compositor/patches/wlroots/0013-fifo-v1.patch"
-      "${src}/compositor/patches/wlroots/0014-screencopy-10bit-sdr-shm.patch"
-      "${src}/compositor/patches/wlroots/0015-ext-capture-formats-and-color.patch"
-      "${src}/compositor/patches/wlroots/0016-toplevel-icon-lifetime.patch"
-      "${src}/compositor/patches/wlroots/0017-xdg-toplevel-drag-v1.patch"
-      "${src}/compositor/patches/wlroots/0019-overlay-backend-recovery.patch"
-      # 0020a before 0020b: submit-dependencies depends on sync-failure-handling's
-      # stage-wait restructuring; the a/b suffixes preserve that under any order.
-      "${src}/compositor/patches/wlroots/0020a-vulkan-sync-failure-handling.patch"
-      "${src}/compositor/patches/wlroots/0020b-vulkan-submit-dependencies.patch"
-      "${src}/compositor/patches/wlroots/0021-drm-lease-lifetime.patch"
-      "${src}/compositor/patches/wlroots/0022-pointer-enter-serial-validation.patch"
-      "${src}/compositor/patches/wlroots/0023-commit-timing-v1.patch"
-      "${src}/compositor/patches/wlroots/0024-protocol-versions.patch"
-      "${src}/compositor/patches/wlroots/0025-drm-color-pipeline.patch"
-      "${src}/compositor/patches/wlroots/0026-scene-color-pipeline.patch"
-      "${src}/compositor/patches/wlroots/0027-xwayland-size-hints.patch"
-      "${src}/compositor/patches/wlroots/0028-output-color-guard.patch"
-      "${src}/compositor/patches/wlroots/0029-screencopy-sdr-gamma-lookup.patch"
-      "${src}/compositor/patches/wlroots/0030-vulkan-presentation-copy.patch"
-      "${src}/compositor/patches/wlroots/0031-vulkan-device-selection.patch"
-      "${src}/compositor/patches/wlroots/0032-scene-empty-buffer-damage.patch"
-      "${src}/compositor/patches/wlroots/0033-scene-effect-single-pixel.patch"
-      "${src}/compositor/patches/wlroots/0034-dmabuf-import-diagnostics.patch"
-      "${src}/compositor/patches/wlroots/0035-drm-prepare-resource-ownership.patch"
-      "${src}/compositor/patches/wlroots/0036-syncobj-waiter-allocation-cleanup.patch"
-      "${src}/compositor/patches/wlroots/0037-syncobj-merger-error-handling.patch"
-      "${src}/compositor/patches/wlroots/0038-vulkan-device-loss-recovery.patch"
-      "${src}/compositor/patches/wlroots/0039-output-copy-fallback-policy.patch"
-      "${src}/compositor/patches/wlroots/0040-hidden-fifo-pacing.patch"
-      "${src}/compositor/patches/wlroots/0041-vulkan-semaphore-import-lifecycle.patch"
-      "${src}/compositor/patches/wlroots/0042-vulkan-pass-requirements.patch"
-      "${src}/compositor/patches/wlroots/0043-scene-buffer-windows-scrgb.patch"
-      "${src}/compositor/patches/wlroots/0044-color-management-extended-target-volume.patch"
-      "${src}/compositor/patches/wlroots/0045-scene-presentation.patch"
-      "${src}/compositor/patches/wlroots/0046-color-pipeline-stable-blobs.patch"
-      "${src}/compositor/patches/wlroots/0047-xwayland-incoming-selection-focus.patch"
-      "${src}/compositor/patches/wlroots/0048-xwayland-outgoing-selection-focus.patch"
-      "${src}/compositor/patches/wlroots/0049-cursor-linear-gpu-copy.patch"
-      "${src}/compositor/patches/wlroots/0050-drm-color-pipeline-enable.patch"
-      "${src}/compositor/patches/wlroots/0051-drm-amd-matrix-clamp.patch"
-      "${src}/compositor/patches/wlroots/0052-scene-frame-pacing-fallback.patch"
-      "${src}/compositor/patches/wlroots/0054-fifo-barrier-output-fallback.patch"
-      "${src}/compositor/patches/wlroots/0056-flip-fence-color-trace.patch"
-      "${src}/compositor/patches/wlroots/0057-cursor-sprite-scale.patch"
-      "${src}/compositor/patches/wlroots/0058-cursor-plane-only-commit.patch"
-      "${src}/compositor/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
-      "${src}/compositor/patches/wlroots/0060-presentation-feedback.patch"
-      "${src}/compositor/patches/wlroots/0061-presentation-time-v3.patch"
-      "${src}/compositor/patches/wlroots/0062-scene-color-filter.patch"
-      "${src}/compositor/patches/wlroots/0069-commit-timing-next-refresh.patch"
-      "${src}/compositor/patches/wlroots/0070-vrr-repaint-driver.patch"
-      "${src}/compositor/patches/wlroots/0073-libinput-switch-default-case.patch"
-      "${src}/compositor/patches/wlroots/0074-dmabuf-v6-feedback.patch"
-      "${src}/compositor/patches/wlroots/0075-liftoff-register-planes-in-id-order.patch"
-      "${src}/compositor/patches/wlroots/0076-pointer-warp.patch"
-    ];
+  wlrootsPatches = [
+    "${src}/compositor/patches/wlroots/0001-aqueous-vulkan-render-hook.patch"
+    "${src}/compositor/patches/wlroots/0003-color-management-v1-srgb-compat.patch"
+    "${src}/compositor/patches/wlroots/0004-scene-sdr-white-level.patch"
+    "${src}/compositor/patches/wlroots/0005-drm-expose-edid-hdr-static-metadata.patch"
+    "${src}/compositor/patches/wlroots/0006-color-management-v1-windows-hdr.patch"
+    "${src}/compositor/patches/wlroots/0007-scene-precise-position.patch"
+    "${src}/compositor/patches/wlroots/0008-xwayland-native-scaling.patch"
+    "${src}/compositor/patches/wlroots/0009-surface-preferred-scale-override.patch"
+    "${src}/compositor/patches/wlroots/0010-output-layer-sync-and-test.patch"
+    "${src}/compositor/patches/wlroots/0011-scene-output-layer-promotion.patch"
+    "${src}/compositor/patches/wlroots/0013-fifo-v1.patch"
+    "${src}/compositor/patches/wlroots/0014-screencopy-10bit-sdr-shm.patch"
+    "${src}/compositor/patches/wlroots/0015-ext-capture-formats-and-color.patch"
+    "${src}/compositor/patches/wlroots/0016-toplevel-icon-lifetime.patch"
+    "${src}/compositor/patches/wlroots/0017-xdg-toplevel-drag-v1.patch"
+    "${src}/compositor/patches/wlroots/0019-overlay-backend-recovery.patch"
+    # 0020a before 0020b: submit-dependencies depends on sync-failure-handling's
+    # stage-wait restructuring; the a/b suffixes preserve that under any order.
+    "${src}/compositor/patches/wlroots/0020a-vulkan-sync-failure-handling.patch"
+    "${src}/compositor/patches/wlroots/0020b-vulkan-submit-dependencies.patch"
+    "${src}/compositor/patches/wlroots/0021-drm-lease-lifetime.patch"
+    "${src}/compositor/patches/wlroots/0022-pointer-enter-serial-validation.patch"
+    "${src}/compositor/patches/wlroots/0023-commit-timing-v1.patch"
+    "${src}/compositor/patches/wlroots/0024-protocol-versions.patch"
+    "${src}/compositor/patches/wlroots/0025-drm-color-pipeline.patch"
+    "${src}/compositor/patches/wlroots/0026-scene-color-pipeline.patch"
+    "${src}/compositor/patches/wlroots/0027-xwayland-size-hints.patch"
+    "${src}/compositor/patches/wlroots/0028-output-color-guard.patch"
+    "${src}/compositor/patches/wlroots/0029-screencopy-sdr-gamma-lookup.patch"
+    "${src}/compositor/patches/wlroots/0030-vulkan-presentation-copy.patch"
+    "${src}/compositor/patches/wlroots/0031-vulkan-device-selection.patch"
+    "${src}/compositor/patches/wlroots/0032-scene-empty-buffer-damage.patch"
+    "${src}/compositor/patches/wlroots/0033-scene-effect-single-pixel.patch"
+    "${src}/compositor/patches/wlroots/0034-dmabuf-import-diagnostics.patch"
+    "${src}/compositor/patches/wlroots/0035-drm-prepare-resource-ownership.patch"
+    "${src}/compositor/patches/wlroots/0036-syncobj-waiter-allocation-cleanup.patch"
+    "${src}/compositor/patches/wlroots/0037-syncobj-merger-error-handling.patch"
+    "${src}/compositor/patches/wlroots/0038-vulkan-device-loss-recovery.patch"
+    "${src}/compositor/patches/wlroots/0039-output-copy-fallback-policy.patch"
+    "${src}/compositor/patches/wlroots/0040-hidden-fifo-pacing.patch"
+    "${src}/compositor/patches/wlroots/0041-vulkan-semaphore-import-lifecycle.patch"
+    "${src}/compositor/patches/wlroots/0042-vulkan-pass-requirements.patch"
+    "${src}/compositor/patches/wlroots/0043-scene-buffer-windows-scrgb.patch"
+    "${src}/compositor/patches/wlroots/0044-color-management-extended-target-volume.patch"
+    "${src}/compositor/patches/wlroots/0045-scene-presentation.patch"
+    "${src}/compositor/patches/wlroots/0046-color-pipeline-stable-blobs.patch"
+    "${src}/compositor/patches/wlroots/0047-xwayland-incoming-selection-focus.patch"
+    "${src}/compositor/patches/wlroots/0048-xwayland-outgoing-selection-focus.patch"
+    "${src}/compositor/patches/wlroots/0049-cursor-linear-gpu-copy.patch"
+    "${src}/compositor/patches/wlroots/0050-drm-color-pipeline-enable.patch"
+    "${src}/compositor/patches/wlroots/0051-drm-amd-matrix-clamp.patch"
+    "${src}/compositor/patches/wlroots/0052-scene-frame-pacing-fallback.patch"
+    "${src}/compositor/patches/wlroots/0054-fifo-barrier-output-fallback.patch"
+    "${src}/compositor/patches/wlroots/0056-flip-fence-color-trace.patch"
+    "${src}/compositor/patches/wlroots/0057-cursor-sprite-scale.patch"
+    "${src}/compositor/patches/wlroots/0058-cursor-plane-only-commit.patch"
+    "${src}/compositor/patches/wlroots/0059-liftoff-modeset-alloc-timeout.patch"
+    "${src}/compositor/patches/wlroots/0060-presentation-feedback.patch"
+    "${src}/compositor/patches/wlroots/0061-presentation-time-v3.patch"
+    "${src}/compositor/patches/wlroots/0062-scene-color-filter.patch"
+    "${src}/compositor/patches/wlroots/0069-commit-timing-next-refresh.patch"
+    "${src}/compositor/patches/wlroots/0070-vrr-repaint-driver.patch"
+    "${src}/compositor/patches/wlroots/0073-libinput-switch-default-case.patch"
+    "${src}/compositor/patches/wlroots/0074-dmabuf-v6-feedback.patch"
+    "${src}/compositor/patches/wlroots/0075-liftoff-register-planes-in-id-order.patch"
+    "${src}/compositor/patches/wlroots/0076-pointer-warp.patch"
+    "${src}/compositor/patches/wlroots/0077-dmabuf-reject-unsupported-modifiers.patch"
+  ];
+
+  aqueousWlroots = wlroots_0_20.overrideAttrs (old: {
+    pname = "aqueous-wlroots";
+    version = "0.20.3";
+    patchFlags = wlrootsPatchFlags;
+    buildInputs = (old.buildInputs or [ ]) ++ [ libliftoff ];
+    src = wlrootsSrc;
+
+    patches = wlrootsBasePatches ++ wlrootsPatches;
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending
     # makes these values win if the Nixpkgs derivation supplies broader defaults.
@@ -201,6 +211,25 @@ let
       platforms = lib.platforms.linux;
     };
   });
+
+  # Source-level wlroots protocol fixtures include private headers directly,
+  # so they need the patched source tree in addition to the installed library.
+  aqueousWlrootsSource = stdenv.mkDerivation {
+    pname = "aqueous-wlroots-source";
+    version = "0.20.3";
+    src = wlrootsSrc;
+    patches = wlrootsBasePatches ++ wlrootsPatches;
+    patchFlags = wlrootsPatchFlags;
+    dontConfigure = true;
+    dontBuild = true;
+    dontFixup = true;
+    installPhase = ''
+      runHook preInstall
+      mkdir -p "$out"
+      cp -a . "$out"/
+      runHook postInstall
+    '';
+  };
 
   wlrootsLibrary = "${lib.getLib aqueousWlroots}/lib/libwlroots-0.20.so";
 in
@@ -308,6 +337,11 @@ stdenv.mkDerivation (finalAttrs: {
       LD_LIBRARY_PATH="${lib.getLib aqueousWlroots}/lib" \
       bash compositor/scripts/test-ext-capture-formats.sh
 
+    LD_LIBRARY_PATH="${lib.getLib aqueousWlroots}/lib" \
+      python3 compositor/scripts/test-protocol-version-handlers.py \
+      "${aqueousWlrootsSource}" \
+      "${lib.getDev aqueousWlroots}"
+
     required=(
       bin/aqueous
       bin/aqueousctl
@@ -359,7 +393,7 @@ stdenv.mkDerivation (finalAttrs: {
   '';
 
   passthru = {
-    inherit aqueousWlroots zigDeps;
+    inherit aqueousWlroots aqueousWlrootsSource zigDeps;
     inherit src;
   };
 
