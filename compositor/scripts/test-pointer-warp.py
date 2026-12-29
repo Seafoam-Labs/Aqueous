@@ -27,6 +27,7 @@ def main():
         env.pop(key, None)
     children, logs = [], []
     clients = {}
+    legacy_bound = False
     compositor = None
 
     def run(command):
@@ -140,12 +141,17 @@ def main():
         def requested_warps():
             return [e for e in events(label, 'warp') if e.get('pointer')==pointer]
 
+        def legacy_motions():
+            return [e for e in events(label, 'motion') if e.get('pointer')==8]
+
         before = position()
         motion = len(events(label, 'motion'))
+        legacy_motion = len(legacy_motions())
         all_warps = len(events(label, 'warp'))
         warp_event = len(requested_warps())
         frame = len(events(label, 'frame'))
         relative = len(events(label, 'relative'))
+        expect_legacy = legacy_bound and label == 'source'
         snapshot = ctl('shell', 'snapshot')
         focus_before = [(r['id'], r.get('window')) for r in snapshot['upsert'] if r['kind']=='seat']
         command(f'warp {id} {x} {y} {serial} {pointer}', label)
@@ -153,13 +159,24 @@ def main():
             wait(lambda: len(requested_warps())>warp_event and
                  abs(requested_warps()[-1]['x']-x)<.005 and
                  abs(requested_warps()[-1]['y']-y)<.005, 'core warp event')
-            assert len(events(label, 'motion'))==motion, 'explicit warp synthesized motion'
+            if expect_legacy:
+                wait(lambda: len(legacy_motions())>legacy_motion, 'legacy pointer motion')
+                m = legacy_motions()[-1]
+                assert abs(m['x']-x)<.005 and abs(m['y']-y)<.005, (m, x, y)
+                assert len(events(label, 'motion'))==motion+1, 'explicit warp sent unexpected motion'
+                wait(lambda: len(events(label, 'relative'))>relative, 'legacy pointer relative signal')
+                r = events(label, 'relative')[-1]
+                assert r.get('dx') == 0 and r.get('dy') == 0 and r.get('ux') == 0 and r.get('uy') == 0, r
+                assert len(events(label, 'relative'))==relative+1, 'warp sent extra relative motion'
+            else:
+                assert len(events(label, 'motion'))==motion, 'explicit warp synthesized motion'
+                assert len(events(label, 'relative'))==relative, 'warp synthesized relative motion'
             assert len(events(label, 'frame'))>frame, 'missing protocol-only frame'
         else:
             assert position()==before, (before, position())
             assert len(events(label, 'motion'))==motion, 'rejected warp sent motion'
             assert len(events(label, 'warp'))==all_warps, 'rejected warp sent core warp'
-        assert len(events(label, 'relative'))==relative, 'warp synthesized relative motion'
+            assert len(events(label, 'relative'))==relative, 'rejected warp sent relative motion'
         after = ctl('shell', 'snapshot')
         assert [(r['id'], r.get('window')) for r in after['upsert'] if r['kind']=='seat']==focus_before
 
@@ -316,6 +333,7 @@ height = 300
             warp(0,50,50,serial,accept=False)
         command('save')
         command('legacy-pointer')
+        legacy_bound = True
         wait(lambda: any(e.get('pointer')==8 for e in events('source', 'enter')), 'legacy pointer binding')
         command('pointer')
         warp(0,52,53,'saved',0)
@@ -323,6 +341,56 @@ height = 300
                    for e in events('source', 'warp')), 'second version-11 pointer missed warp'
         warp(0,54,55,'enter',1)
         assert not [e for e in events('source', 'warp') if e.get('pointer')==8], 'version-7 pointer received warp'
+
+        # Legacy pointers get the new position immediately on geometry-only
+        # changes, with a zero-delta relative update, instead of waiting for a
+        # click or pointer motion.
+        legacy_motion = len([e for e in events('source', 'motion') if e.get('pointer')==8])
+        legacy_warp = len([e for e in events('source', 'warp') if e.get('pointer')==8])
+        v11_motion = len([e for e in events('source', 'motion') if e.get('pointer')==0])
+        relative = len(events('source', 'relative'))
+        layout = position()
+        ctl('window', 'state', '--id', str(window()['id']), '--fullscreen', 'true')
+        wait(lambda: 'fullscreen' in window()['states'] and
+             len([e for e in events('source', 'motion') if e.get('pointer')==8])>legacy_motion,
+             'legacy pointer fullscreen motion')
+        g = window()['geometry']
+        expected = (layout[0]-g['x'], layout[1]-g['y'])
+        lm = [e for e in events('source', 'motion') if e.get('pointer')==8][-1]
+        assert abs(lm['x']-expected[0])<.01 and abs(lm['y']-expected[1])<.01, (lm, expected, g)
+        assert len([e for e in events('source', 'motion') if e.get('pointer')==8])>legacy_motion
+        assert len([e for e in events('source', 'motion') if e.get('pointer')==0])==v11_motion
+        assert len([e for e in events('source', 'warp') if e.get('pointer')==8])==legacy_warp
+        wait(lambda: len(events('source', 'relative'))>relative, 'legacy pointer relative signal')
+        rel = events('source', 'relative')[-1]
+        assert rel.get('dx') == 0 and rel.get('dy') == 0 and rel.get('ux') == 0 and rel.get('uy') == 0, rel
+        buttons = len([e for e in events('source', 'button') if e.get('pointer')==8])
+        command('press')
+        command('release')
+        wait(lambda: len([e for e in events('source', 'button') if e.get('pointer')==8])>=buttons+2, 'legacy pointer click events')
+        b = [e for e in events('source', 'button') if e.get('pointer')==8][-1]
+        assert abs(b['x']-expected[0])<.01 and abs(b['y']-expected[1])<.01, (b, expected)
+
+        legacy_motion = len([e for e in events('source', 'motion') if e.get('pointer')==8])
+        legacy_warp = len([e for e in events('source', 'warp') if e.get('pointer')==8])
+        v11_motion = len([e for e in events('source', 'motion') if e.get('pointer')==0])
+        relative = len(events('source', 'relative'))
+        layout = position()
+        ctl('window', 'state', '--id', str(window()['id']), '--fullscreen', 'false')
+        wait(lambda: 'fullscreen' not in window()['states'] and
+             len([e for e in events('source', 'motion') if e.get('pointer')==8])>legacy_motion,
+             'legacy pointer floating motion')
+        g = window()['geometry']
+        expected = (layout[0]-g['x'], layout[1]-g['y'])
+        lm = [e for e in events('source', 'motion') if e.get('pointer')==8][-1]
+        assert abs(lm['x']-expected[0])<.01 and abs(lm['y']-expected[1])<.01, (lm, expected, g)
+        assert len([e for e in events('source', 'motion') if e.get('pointer')==8])>legacy_motion
+        assert len([e for e in events('source', 'motion') if e.get('pointer')==0])==v11_motion
+        assert len([e for e in events('source', 'warp') if e.get('pointer')==8])==legacy_warp
+        wait(lambda: len(events('source', 'relative'))>relative, 'legacy pointer floating relative signal')
+        rel = events('source', 'relative')[-1]
+        assert rel.get('dx') == 0 and rel.get('dy') == 0 and rel.get('ux') == 0 and rel.get('uy') == 0, rel
+        print('PASS legacy pointer geometry updates use immediate motion and zero relative signal', flush=True)
         command('create-seat')
         wait(lambda: events('source','second-seat'), 'second seat pointer capability')
         warp(0,70,80,'saved',7,accept=False)
