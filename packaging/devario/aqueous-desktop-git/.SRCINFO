@@ -31,7 +31,7 @@ pkgbase = aqueous-desktop-git
 	makedepends = zig=0.17.1
 	makedepends = libinih
 	makedepends = freetype2
-	makedepends = wayland
+	makedepends = wayland>=1.26
 	makedepends = libxkbcommon
 	makedepends = libinput
 	makedepends = pixman
@@ -74,7 +74,7 @@ pkgname = aqueous-core-git
 	license = 0BSD
 	license = CC-BY-SA-4.0
 	depends = freetype2
-	depends = wayland
+	depends = wayland>=1.26
 	depends = libxkbcommon
 	depends = libinput
 	depends = pixman
@@ -146,7 +146,7 @@ pkgname = xdg-desktop-portal-aqueous-git
 	depends = gtk4
 	depends = libinih
 	depends = pipewire
-	depends = wayland
+	depends = wayland>=1.26
 	depends = systemd-libs
 	depends = xdg-desktop-portal
 	provides = xdg-desktop-portal-aqueous=1.7.0-1

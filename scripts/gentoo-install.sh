@@ -50,7 +50,7 @@ zig_ok() {
 # PKGBUILD depends+makedepends+checkdepends, mapped to Gentoo atoms.
 emerge_atoms=(
     # runtime
-    dev-libs/wayland
+    '>=dev-libs/wayland-1.26'
     dev-libs/wayland-protocols
     x11-libs/libxkbcommon
     x11-libs/libinput
@@ -169,6 +169,8 @@ cmd_build() {
     done
     pkg-config --atleast-version=1.50 wayland-protocols ||
         die "wayland-protocols >= 1.50 not found"
+    pkg-config --atleast-version=1.26 wayland-server ||
+        die "Wayland >= 1.26 (wayland-server) not found"
     zig_ok || die "zig >= $zig_required not found (on Gentoo: sudo $0 deps)"
     say "using zig $(zig version)"
 

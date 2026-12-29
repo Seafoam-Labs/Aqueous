@@ -36,6 +36,8 @@ const XwaylandOverrideRedirect = @import("XwaylandOverrideRedirect.zig");
 
 const log = std.log.scoped(.input);
 
+extern fn wlr_seat_pointer_send_warp(seat: *wlr.Seat, sx: f64, sy: f64) void;
+
 const Mode = union(enum) {
     passthrough,
     /// This mode is entered when a binding is triggered and exited when there
@@ -136,17 +138,22 @@ shake_scale: f64 = 1,
 shake_applied: f64 = 1,
 shake_last_ns: i64 = 0,
 
-/// Layout coordinates of the last pointer motion we actually forwarded to a
-/// client. Used to suppress spurious motion events that would otherwise be
+/// Layout and surface-local coordinates of the last pointer position forwarded
+/// to a client. Used to suppress spurious motion events that would otherwise be
 /// re-emitted on every transaction (e.g. when a window's surface origin shifts
 /// under a perfectly stationary cursor), which games misread as mouse-look.
-/// These are plain floats, so they are always safe to compare; focus changes are
-/// detected via the seat's own (lifecycle-managed) `focused_surface` instead of a
-/// cached surface pointer to avoid use-after-free on surface destroy.
+/// `last_sent_valid` prevents invalidated coordinates from being used for delta
+/// calculations. Focus changes are detected via the seat's own
+/// (lifecycle-managed) `focused_surface` instead of a cached surface pointer to
+/// avoid use-after-free on surface destroy.
 last_sent_lx: f64 = -1,
 last_sent_ly: f64 = -1,
 last_sent_sx: f64 = 0,
 last_sent_sy: f64 = 0,
+last_sent_valid: bool = false,
+/// A motion may still be waiting for its queued wl_pointer.frame. Warp must be
+/// emitted in a later frame so it cannot be interpreted as part of that motion.
+pointer_motion_pending: bool = false,
 
 /// Keeps track of the last known location of all touch points in layout coordinates.
 /// This information is necessary for proper touch dnd support if there are multiple touch points.
@@ -535,6 +542,29 @@ pub fn invalidateLastSent(cursor: *Cursor) void {
     cursor.last_sent_ly = -1;
     cursor.last_sent_sx = 0;
     cursor.last_sent_sy = 0;
+    cursor.last_sent_valid = false;
+}
+
+fn notifyMotion(cursor: *Cursor, time: u32, sx: f64, sy: f64) void {
+    cursor.seat.wlr_seat.pointerNotifyMotion(time, sx, sy);
+    cursor.pointer_motion_pending = true;
+}
+
+pub fn notifyFrame(cursor: *Cursor) void {
+    cursor.seat.wlr_seat.pointerNotifyFrame();
+    cursor.pointer_motion_pending = false;
+}
+
+/// Send a compositor-induced coordinate update. Older wl_pointer resources
+/// intentionally receive no synthetic motion fallback: it would look like mouse look.
+pub fn sendWarp(cursor: *Cursor, lx: f64, ly: f64, sx: f64, sy: f64) void {
+    if (cursor.pointer_motion_pending) cursor.notifyFrame();
+    wlr_seat_pointer_send_warp(cursor.seat.wlr_seat, sx, sy);
+    cursor.last_sent_lx = lx;
+    cursor.last_sent_ly = ly;
+    cursor.last_sent_sx = sx;
+    cursor.last_sent_sy = sy;
+    cursor.last_sent_valid = true;
 }
 
 /// An explicit WM warp leaves any old constraint before moving. Deactivation
@@ -549,6 +579,7 @@ pub fn warpForPolicy(cursor: *Cursor, x: i32, y: i32) void {
     // Refresh pointer enter/leave and constraints at the destination without
     // treating the warp as physical motion that can replace keyboard focus.
     cursor.updateState();
+    cursor.syncPointerCoordinates();
 }
 
 /// Apply an application request only after validating its complete destination.
@@ -626,13 +657,9 @@ pub fn warpForClient(cursor: *Cursor, surface: *wlr.Surface, sx: f64, sy: f64) v
     } else {
         cursor.updateHovered(false);
     }
-    cursor.seat.wlr_seat.pointerNotifyMotion(util.msecTimestamp(), sx, sy);
-    cursor.last_sent_lx = lx;
-    cursor.last_sent_ly = ly;
-    cursor.last_sent_sx = sx;
-    cursor.last_sent_sy = sy;
+    cursor.sendWarp(lx, ly, sx, sy);
     if (cursor.constraint) |constraint| constraint.maybeActivate();
-    cursor.seat.wlr_seat.pointerNotifyFrame();
+    cursor.notifyFrame();
 }
 
 /// Prefer the visible center, retaining the user's position when already over
@@ -729,7 +756,7 @@ pub fn beginPointerLock(cursor: *Cursor, node: *wlr.SceneNode, sx: f64, sy: f64,
     cursor.seat.wm_scheduled.hovered = null;
 }
 
-pub fn restorePointerLock(cursor: *Cursor, node: *wlr.SceneNode, sx: f64, sy: f64, time_msec: u32) void {
+pub fn restorePointerLock(cursor: *Cursor, node: *wlr.SceneNode, sx: f64, sy: f64, time_msec: u32, send_warp: bool) void {
     const point = cursor.clampSurfacePoint(node, sx, sy);
     const destination = scene_surface_projection.surfaceToDestination(node, point.sx, point.sy);
     var lx: c_int = undefined;
@@ -741,10 +768,12 @@ pub fn restorePointerLock(cursor: *Cursor, node: *wlr.SceneNode, sx: f64, sy: f6
         const old_y = cursor.wlr_cursor.y;
         cursor.wlr_cursor.warpClosest(null, layout_x, layout_y);
         if (old_x != cursor.wlr_cursor.x or old_y != cursor.wlr_cursor.y) server.a11y.pointerMoved();
-        cursor.last_sent_lx = layout_x;
-        cursor.last_sent_ly = layout_y;
-        cursor.last_sent_sx = point.sx;
-        cursor.last_sent_sy = point.sy;
+        if (send_warp) {
+            cursor.sendWarp(layout_x, layout_y, point.sx, point.sy);
+            cursor.notifyFrame();
+        } else {
+            cursor.invalidateLastSent();
+        }
     }
     cursor.pointer_lock_restore = null;
     cursor.transitionPointerMode(time_msec);
@@ -828,15 +857,18 @@ fn processMotionRelativeInternal(
             switch (cursor.mode) {
                 .passthrough, .drag => {
                     cursor.updateHovered(true);
-                    cursor.passthrough(event.time_msec);
+                    cursor.passthrough(event.time_msec, true);
                 },
                 .ignore => {},
                 .down => |data| {
-                    cursor.seat.wlr_seat.pointerNotifyMotion(
-                        event.time_msec,
-                        data.sx + (cursor.wlr_cursor.x - data.lx) * data.surface_scale,
-                        data.sy + (cursor.wlr_cursor.y - data.ly) * data.surface_scale,
-                    );
+                    const sx = data.sx + (cursor.wlr_cursor.x - data.lx) * data.surface_scale;
+                    const sy = data.sy + (cursor.wlr_cursor.y - data.ly) * data.surface_scale;
+                    cursor.notifyMotion(event.time_msec, sx, sy);
+                    cursor.last_sent_lx = cursor.wlr_cursor.x;
+                    cursor.last_sent_ly = cursor.wlr_cursor.y;
+                    cursor.last_sent_sx = sx;
+                    cursor.last_sent_sy = sy;
+                    cursor.last_sent_valid = true;
                 },
                 else => unreachable,
             }
@@ -952,6 +984,29 @@ pub fn processMotionAbsolute(cursor: *Cursor, event: *const Seat.Event.PointerMo
     }, !cursor.hasActivePointerConstraint());
 }
 
+fn syncPointerCoordinates(cursor: *Cursor) void {
+    if (cursor.mode == .drag or cursor.seat.wlr_seat.drag != null) return;
+    const focused = cursor.seat.wlr_seat.pointer_state.focused_surface orelse return;
+    const at = server.scene.atDrag(cursor.wlr_cursor.x, cursor.wlr_cursor.y, cursor.seat.toplevel_drag.window()) orelse return;
+    const surface = at.surface orelse return;
+    if (surface != focused) return;
+
+    const lx = cursor.wlr_cursor.x;
+    const ly = cursor.wlr_cursor.y;
+    const unchanged = cursor.last_sent_valid and
+        lx == cursor.last_sent_lx and ly == cursor.last_sent_ly and
+        at.sx == cursor.last_sent_sx and at.sy == cursor.last_sent_sy;
+    if (unchanged) return;
+
+    cursor.sendWarp(lx, ly, at.sx, at.sy);
+    cursor.notifyFrame();
+}
+
+fn notifyButton(cursor: *Cursor, event: *const Seat.Event.PointerButton) void {
+    cursor.syncPointerCoordinates();
+    _ = cursor.seat.wlr_seat.pointerNotifyButton(event.time_msec, event.button, event.state);
+}
+
 pub fn processButton(cursor: *Cursor, event: *const Seat.Event.PointerButton) void {
     if (event.state == .pressed) server.window_switcher.pointerIntent(cursor.seat);
     if (event.state == .pressed and server.window_switcher.output != null) {
@@ -964,6 +1019,7 @@ pub fn processButton(cursor: *Cursor, event: *const Seat.Event.PointerButton) vo
     }
     // Physical input supersedes any cursor move deferred by keyboard focus.
     cursor.seat.cancelFocusWarp();
+    cursor.syncPointerCoordinates();
     if (event.state == .pressed) {
         const result = cursor.pressed.getOrPut(util.gpa, event.button) catch {
             log.err("out of memory", .{});
@@ -976,7 +1032,7 @@ pub fn processButton(cursor: *Cursor, event: *const Seat.Event.PointerButton) vo
 
         if (cursor.seat.drag == .pointer) {
             result.value_ptr.* = null;
-            _ = cursor.seat.wlr_seat.pointerNotifyButton(event.time_msec, event.button, event.state);
+            cursor.notifyButton(event);
             return;
         }
         const modifiers: u32 = if (cursor.seat.wlr_seat.getKeyboard()) |keyboard| @bitCast(keyboard.getModifiers()) else 0;
@@ -1035,7 +1091,7 @@ pub fn processButton(cursor: *Cursor, event: *const Seat.Event.PointerButton) vo
                 if (server.scene.atDrag(cursor.wlr_cursor.x, cursor.wlr_cursor.y, cursor.seat.toplevel_drag.window())) |at| {
                     cursor.interact(at);
                     if (at.surface != null) {
-                        _ = cursor.seat.wlr_seat.pointerNotifyButton(event.time_msec, event.button, event.state);
+                        cursor.notifyButton(event);
                         return;
                     }
                 }
@@ -1043,7 +1099,7 @@ pub fn processButton(cursor: *Cursor, event: *const Seat.Event.PointerButton) vo
             },
             // Pointer focus does not change while in down mode.
             .down => {
-                _ = cursor.seat.wlr_seat.pointerNotifyButton(event.time_msec, event.button, event.state);
+                cursor.notifyButton(event);
             },
             // No client has pointer focus while in ignore/op mode.
             .ignore, .op => {},
@@ -1062,12 +1118,12 @@ pub fn processButton(cursor: *Cursor, event: *const Seat.Event.PointerButton) vo
                 .passthrough => unreachable,
                 .drag, .down, .ignore => {
                     if (cursor.mode != .ignore) {
-                        _ = cursor.seat.wlr_seat.pointerNotifyButton(event.time_msec, event.button, event.state);
+                        cursor.notifyButton(event);
                     }
                     if (cursor.pressed.count() == 0) {
                         log.debug("exiting cursor mode {s}", .{@tagName(cursor.mode)});
                         cursor.mode = .passthrough;
-                        cursor.passthrough(event.time_msec);
+                        cursor.passthrough(event.time_msec, false);
                     }
                 },
                 .op => {
@@ -1096,7 +1152,7 @@ fn sendButtonAfterFocus(cursor: *Cursor, event: *const Seat.Event.PointerButton)
             return;
         }
     }
-    _ = cursor.seat.wlr_seat.pointerNotifyButton(event.time_msec, event.button, event.state);
+    cursor.notifyButton(event);
 }
 
 /// Run after policy has applied focus, including modal/layer/grab restrictions.
@@ -1114,7 +1170,7 @@ pub fn finishPendingButton(cursor: *Cursor) void {
     cursor.pending_button_unmap.link.remove();
     cursor.pending_button_destroy.link.remove();
     const event = pending.event;
-    _ = cursor.seat.wlr_seat.pointerNotifyButton(event.time_msec, event.button, event.state);
+    cursor.notifyButton(&event);
 }
 
 fn cancelPendingButton(cursor: *Cursor) void {
@@ -1343,14 +1399,14 @@ pub fn updateState(cursor: *Cursor) void {
     switch (cursor.mode) {
         .passthrough, .drag => {
             cursor.updateHovered(false);
-            cursor.passthrough(util.msecTimestamp());
+            cursor.passthrough(util.msecTimestamp(), false);
         },
         .ignore, .down, .op => {},
     }
 }
 
 /// Pass an event on to the surface under the cursor, if any.
-fn passthrough(cursor: *Cursor, time: u32) void {
+fn passthrough(cursor: *Cursor, time: u32, physical_motion: bool) void {
     assert(cursor.mode == .passthrough or cursor.mode == .drag);
     if (cursor.mode == .drag) cursor.seat.toplevel_drag.motion();
 
@@ -1370,21 +1426,32 @@ fn passthrough(cursor: *Cursor, time: u32) void {
             // motion so pointer-constraint / relative-pointer setup keyed off the
             // first motion still works.
             const focus_changed = (cursor.seat.wlr_seat.pointer_state.focused_surface != surface);
-            const cursor_moved = (lx != cursor.last_sent_lx or ly != cursor.last_sent_ly);
 
             cursor.seat.wlr_seat.pointerNotifyEnter(surface, result.sx, result.sy);
             cursor.seat.updatePointerConstraint(surface);
 
+            const have_last_sent = cursor.last_sent_valid;
+            const cursor_moved = !have_last_sent or lx != cursor.last_sent_lx or ly != cursor.last_sent_ly;
+            const surface_changed = !have_last_sent or result.sx != cursor.last_sent_sx or result.sy != cursor.last_sent_sy;
+            const motion = physical_motion and cursor_moved;
+            const use_warp = cursor.mode != .drag and !focus_changed and !motion and
+                (cursor_moved or surface_changed);
+
             var sx = result.sx;
             var sy = result.sy;
-            if (cursor.mode != .drag and !cursor.hasActivePointerConstraint() and !focus_changed and cursor_moved) {
+            if (physical_motion and have_last_sent and cursor.mode != .drag and
+                !cursor.hasActivePointerConstraint() and !focus_changed and cursor_moved)
+            {
                 const scale = scene_surface_projection.scale(result.node);
                 sx = cursor.last_sent_sx + (lx - cursor.last_sent_lx) * scale;
                 sy = cursor.last_sent_sy + (ly - cursor.last_sent_ly) * scale;
             }
 
-            if (cursor_moved or focus_changed) {
-                cursor.seat.wlr_seat.pointerNotifyMotion(time, sx, sy);
+            if (use_warp) {
+                cursor.sendWarp(lx, ly, result.sx, result.sy);
+                cursor.notifyFrame();
+            } else if (cursor_moved or focus_changed) {
+                cursor.notifyMotion(time, sx, sy);
                 cursor.last_sent_sx = sx;
                 cursor.last_sent_sy = sy;
             } else {
@@ -1393,6 +1460,7 @@ fn passthrough(cursor: *Cursor, time: u32) void {
             }
             cursor.last_sent_lx = lx;
             cursor.last_sent_ly = ly;
+            cursor.last_sent_valid = true;
             return;
         }
     }
@@ -1404,7 +1472,7 @@ pub fn refreshDragTarget(cursor: *Cursor) void {
     const drag = cursor.seat.wlr_seat.drag orelse return;
     const time = util.msecTimestamp();
     switch (drag.grab_type) {
-        .keyboard_pointer => if (cursor.mode == .drag) cursor.passthrough(time),
+        .keyboard_pointer => if (cursor.mode == .drag) cursor.passthrough(time, false),
         .keyboard_touch => {
             const point = cursor.touch_points.get(drag.grab_touch_id) orelse return;
             if (server.scene.atDrag(point.lx, point.ly, cursor.seat.toplevel_drag.window())) |hit| {

@@ -7,7 +7,7 @@ pkgdesc='Aqueous Wayland compositor (stable, compositor only for Devario)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Seafoam-Labs/Aqueous'
 license=('GPL-3.0-only' 'MIT' '0BSD' 'CC-BY-SA-4.0')
-depends=('wayland' 'libxkbcommon' 'libinput' 'pixman' 'libdrm' 'libevdev'
+depends=('wayland>=1.26' 'libxkbcommon' 'libinput' 'pixman' 'libdrm' 'libevdev'
          'libdecor' 'xorg-xwayland' 'pipewire' 'mesa' 'systemd-libs' 'seatd'
          'libdisplay-info' 'libliftoff' 'lcms2' 'vulkan-icd-loader' 'vulkan-mesa-layers'
          'libxcb' 'xcb-util-errors' 'xcb-util-wm' 'xcb-util-renderutil'

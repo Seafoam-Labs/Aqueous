@@ -38,11 +38,14 @@ static struct zwp_relative_pointer_manager_v1 *relative_manager;
 static struct zwp_locked_pointer_v1 *locked;
 static struct zwp_confined_pointer_v1 *confined;
 static struct wl_pointer *pointers[8];
+static struct wl_pointer *legacy_pointer;
+static double pointer_x[16], pointer_y[16];
 static uint32_t enter_serial, saved_serial;
 static int pointer_count;
 static struct zwlr_virtual_pointer_v1 *pointer;
 static struct wp_security_context_manager_v1 *security;
-static struct wl_seat *seat, *second_seat;
+static struct wl_seat *seat, *second_seat, *legacy_seat;
+static uint32_t seat_global_name;
 static struct aqueous_input_manager_v1 *input_manager;
 static struct zwp_virtual_keyboard_manager_v1 *keyboard_manager;
 static struct zwp_virtual_keyboard_v1 *second_keyboard;
@@ -122,24 +125,37 @@ static int surface_id(struct wl_surface *surface) {
 }
 static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
     (void)p; enter_serial=serial;
+    long id=(long)d;
+    if (id>=0 && id<16) { pointer_x[id]=wl_fixed_to_double(x); pointer_y[id]=wl_fixed_to_double(y); }
     printf("{\"event\":\"enter\",\"pointer\":%ld,\"id\":%d,\"serial\":%u,\"x\":%f,\"y\":%f}\n",(long)d,surface_id(surface),serial,wl_fixed_to_double(x),wl_fixed_to_double(y));
 }
 static void p_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *surface) {
     (void)p;(void)serial; printf("{\"event\":\"leave\",\"pointer\":%ld,\"id\":%d}\n",(long)d,surface_id(surface));
 }
 static void p_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
-    (void)p;(void)t; printf("{\"event\":\"motion\",\"pointer\":%ld,\"x\":%f,\"y\":%f}\n",(long)d,wl_fixed_to_double(x),wl_fixed_to_double(y));
+    (void)p;(void)t;
+    long id=(long)d;
+    if (id>=0 && id<16) { pointer_x[id]=wl_fixed_to_double(x); pointer_y[id]=wl_fixed_to_double(y); }
+    printf("{\"event\":\"motion\",\"pointer\":%ld,\"x\":%f,\"y\":%f}\n",(long)d,wl_fixed_to_double(x),wl_fixed_to_double(y));
+}
+static void p_warp(void *d, struct wl_pointer *p, wl_fixed_t x, wl_fixed_t y) {
+    (void)p;
+    long id=(long)d;
+    if (id>=0 && id<16) { pointer_x[id]=wl_fixed_to_double(x); pointer_y[id]=wl_fixed_to_double(y); }
+    printf("{\"event\":\"warp\",\"pointer\":%ld,\"x\":%f,\"y\":%f}\n",(long)d,wl_fixed_to_double(x),wl_fixed_to_double(y));
 }
 static void p_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t state) {
-    (void)d;(void)p;(void)t;(void)b; input_serial=s;
-    printf("{\"event\":\"button\",\"serial\":%u,\"state\":%u}\n",s,state);
+    (void)p;(void)t;(void)b; input_serial=s;
+    long id=(long)d;
+    double x=id>=0 && id<16?pointer_x[id]:0, y=id>=0 && id<16?pointer_y[id]:0;
+    printf("{\"event\":\"button\",\"pointer\":%ld,\"serial\":%u,\"state\":%u,\"x\":%f,\"y\":%f}\n",(long)d,s,state,x,y);
 }
 static void p_frame(void *d, struct wl_pointer *p) { (void)p; printf("{\"event\":\"frame\",\"pointer\":%ld}\n",(long)d); }
 static void p_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v) { (void)d;(void)p;(void)t;(void)a;(void)v; }
 static void p_source(void *d, struct wl_pointer *p, uint32_t s) { (void)d;(void)p;(void)s; }
 static void p_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t a) { (void)d;(void)p;(void)t;(void)a; }
 static void p_discrete(void *d, struct wl_pointer *p, uint32_t a, int32_t v) { (void)d;(void)p;(void)a;(void)v; }
-static const struct wl_pointer_listener pointer_listener = { .enter=p_enter,.leave=p_leave,.motion=p_motion,.button=p_button,.axis=p_axis,.frame=p_frame,.axis_source=p_source,.axis_stop=p_stop,.axis_discrete=p_discrete };
+static const struct wl_pointer_listener pointer_listener = { .enter=p_enter,.leave=p_leave,.motion=p_motion,.button=p_button,.axis=p_axis,.frame=p_frame,.axis_source=p_source,.axis_stop=p_stop,.axis_discrete=p_discrete,.warp=p_warp };
 static void relative(void *d, struct zwp_relative_pointer_v1 *p, uint32_t hi, uint32_t lo, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t ux, wl_fixed_t uy) {
     (void)d;(void)p;(void)hi;(void)lo;(void)dx;(void)dy;(void)ux;(void)uy; puts("{\"event\":\"relative\"}");
 }
@@ -193,7 +209,7 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *in
     else if (!strcmp(interface,"wl_shm")) shm=wl_registry_bind(r,name,&wl_shm_interface,1);
     else if (!strcmp(interface,"xdg_wm_base")) { wm=wl_registry_bind(r,name,&xdg_wm_base_interface,version<7?version:7); xdg_wm_base_add_listener(wm,&wm_listener,NULL); }
     else if (!strcmp(interface,"wp_pointer_warp_v1")) { manager_name=name; manager=wl_registry_bind(r,name,&wp_pointer_warp_v1_interface,1); printf("{\"event\":\"global\",\"version\":%u}\n",version); }
-    else if (!strcmp(interface,"wl_seat")) { struct wl_seat *s=wl_registry_bind(r,name,&wl_seat_interface,7); if (!seat) seat=s; wl_seat_add_listener(s,&seat_listener,NULL); }
+    else if (!strcmp(interface,"wl_seat")) { struct wl_seat *s=wl_registry_bind(r,name,&wl_seat_interface,version<11?version:11); if (!seat) { seat=s; seat_global_name=name; } wl_seat_add_listener(s,&seat_listener,NULL); }
     else if (!strcmp(interface,"aqueous_input_manager_v1")) input_manager=wl_registry_bind(r,name,&aqueous_input_manager_v1_interface,1);
     else if (!strcmp(interface,"zwp_virtual_keyboard_manager_v1")) keyboard_manager=wl_registry_bind(r,name,&zwp_virtual_keyboard_manager_v1_interface,1);
     else if (!strcmp(interface,"wl_data_device_manager")) data_manager=wl_registry_bind(r,name,&wl_data_device_manager_interface,3);
@@ -276,6 +292,12 @@ static bool command(char *line) {
     }
     else if (!strcmp(op,"end-drag")) { wl_data_source_destroy(data_source); data_source=NULL; }
     else if (!strcmp(op,"save")) saved_serial=enter_serial;
+    else if (!strcmp(op,"legacy-pointer")) {
+        assert(!legacy_pointer);
+        legacy_seat=wl_registry_bind(registry,seat_global_name,&wl_seat_interface,7);
+        legacy_pointer=wl_seat_get_pointer(legacy_seat);
+        wl_pointer_add_listener(legacy_pointer,&pointer_listener,(void*)8);
+    }
     else if (!strcmp(op,"pointer")) add_pointer();
     else if (!strcmp(op,"rebind")) {
         struct wp_pointer_warp_v1 *second=wl_registry_bind(registry,manager_name,&wp_pointer_warp_v1_interface,1);

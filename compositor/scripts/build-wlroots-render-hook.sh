@@ -74,6 +74,7 @@ patch_files=(
     "$here/patches/wlroots/0073-libinput-switch-default-case.patch"
     "$here/patches/wlroots/0074-dmabuf-v6-feedback.patch"
     "$here/patches/wlroots/0075-liftoff-register-planes-in-id-order.patch"
+    "$here/patches/wlroots/0076-pointer-warp.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
@@ -85,6 +86,8 @@ for tool in cc curl meson ninja patch pkg-config python3 sha256sum tar; do
 done
 pkg-config --atleast-version=1.50 wayland-protocols ||
     die "wayland-protocols 1.50 or newer is required"
+pkg-config --atleast-version=1.26 wayland-server ||
+    die "wayland-server 1.26 or newer is required for wl_pointer.warp"
 for patch_file in "${patch_files[@]}"; do
     [ -r "$patch_file" ] || die "missing wlroots patch: $patch_file"
 done
@@ -116,6 +119,11 @@ grep -Fq 'Seafoam-Labs/Aqueous#174' "$source_dir/xwayland/selection/outgoing.c" 
     die "patched wlroots does not serve the outgoing X11 selection without a focus gate"
 grep -Fq '#define WM_BASE_VERSION 7' "$source_dir/types/xdg_shell/wlr_xdg_shell.c" ||
     die "pinned wlroots does not support the required xdg-shell version 7"
+grep -Fq '#define SEAT_VERSION 11' "$source_dir/types/seat/wlr_seat.c" ||
+    die "patched wlroots does not advertise wl_pointer.warp"
+grep -Fq 'wlr_seat_pointer_send_warp' "$source_dir/types/seat/wlr_seat_pointer.c" &&
+    grep -Fq 'wlr_seat_pointer_send_warp' "$source_dir/include/wlr/types/wlr_seat.h" ||
+    die "patched wlroots does not expose the pointer warp API"
 grep -Fq '#define WLR_AQUEOUS_FIFO_VERSION 1' \
     "$source_dir/include/wlr/types/wlr_fifo_v1.h" ||
     die "patched wlroots does not expose the required FIFO API"
@@ -244,6 +252,7 @@ for symbol in \
     wlr_buffer_has_color_pipeline \
     wlr_drm_output_supports_color_pipeline \
     wlr_seat_client_validate_pointer_enter_serial \
+    wlr_seat_pointer_send_warp \
     wlr_xdg_toplevel_set_suspended \
     wlr_xdg_toplevel_set_constrained \
     wlr_aqueous_capture_color_manager_v1_create \

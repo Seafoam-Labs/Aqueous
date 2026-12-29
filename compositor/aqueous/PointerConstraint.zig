@@ -288,8 +288,7 @@ fn restoreLockedCursorOrHint(constraint: *PointerConstraint, send_warp: bool) vo
         }
 
         const point = seat.cursor.clampSurfacePoint(state.node, sx, sy);
-        seat.cursor.restorePointerLock(state.node, point.sx, point.sy, util.msecTimestamp());
-        if (send_warp) _ = seat.wlr_seat.pointerWarp(point.sx, point.sy);
+        seat.cursor.restorePointerLock(state.node, point.sx, point.sy, util.msecTimestamp(), send_warp);
         return;
     }
 
@@ -314,13 +313,11 @@ fn warpToHintIfSet(constraint: *PointerConstraint) void {
             sy,
         );
         seat.cursor.invalidateLastSent();
-        _ = seat.cursor.wlr_cursor.warp(
-            null,
-            @as(f64, @floatFromInt(lx)) + destination.x,
-            @as(f64, @floatFromInt(ly)) + destination.y,
-        );
-        _ = seat.wlr_seat.pointerWarp(sx, sy);
-        seat.cursor.invalidateLastSent();
+        const layout_x = @as(f64, @floatFromInt(lx)) + destination.x;
+        const layout_y = @as(f64, @floatFromInt(ly)) + destination.y;
+        _ = seat.cursor.wlr_cursor.warp(null, layout_x, layout_y);
+        seat.cursor.sendWarp(layout_x, layout_y, sx, sy);
+        seat.cursor.notifyFrame();
     }
 }
 

@@ -79,6 +79,8 @@
   version ? "1.7.0",
 }:
 
+assert lib.assertMsg (lib.versionAtLeast wayland.version "1.26")
+  "Aqueous requires Wayland 1.26 or newer for wl_pointer.warp";
 assert lib.assertMsg (lib.versionAtLeast wayland-protocols.version "1.50")
   "Aqueous requires wayland-protocols 1.50 or newer";
 
@@ -173,6 +175,8 @@ let
       "${src}/compositor/patches/wlroots/0070-vrr-repaint-driver.patch"
       "${src}/compositor/patches/wlroots/0073-libinput-switch-default-case.patch"
       "${src}/compositor/patches/wlroots/0074-dmabuf-v6-feedback.patch"
+      "${src}/compositor/patches/wlroots/0075-liftoff-register-planes-in-id-order.patch"
+      "${src}/compositor/patches/wlroots/0076-pointer-warp.patch"
     ];
 
     # These match compositor/scripts/build-wlroots-render-hook.sh. Appending

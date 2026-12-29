@@ -30,7 +30,7 @@ pkgbase = aqueous-git
 	makedepends = zig=0.17.1
 	makedepends = libinih
 	makedepends = freetype2
-	makedepends = wayland
+	makedepends = wayland>=1.26
 	makedepends = libxkbcommon
 	makedepends = libinput
 	makedepends = pixman
@@ -71,7 +71,7 @@ pkgname = aqueous-core-git
 	license = CC-BY-SA-4.0
 	depends = bash
 	depends = freetype2
-	depends = wayland
+	depends = wayland>=1.26
 	depends = libxkbcommon
 	depends = libinput
 	depends = pixman
@@ -131,7 +131,7 @@ pkgname = xdg-desktop-portal-aqueous-git
 	pkgdesc = Aqueous Git screen capture portal
 	depends = libinih
 	depends = pipewire
-	depends = wayland
+	depends = wayland>=1.26
 	depends = systemd-libs
 	depends = libdrm
 	depends = mesa
