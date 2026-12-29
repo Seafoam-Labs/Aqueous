@@ -27,3 +27,17 @@ app_id = "aqueous.self-resize"
 floating = true
 width = 1280
 height = 720
+
+[[window]]
+app_id = "aqueous.edge"
+floating = true
+width = 320
+height = 200
+x = 180
+y = 120
+
+[[window]]
+app_id = "aqueous.oversized"
+floating = true
+width = 1400
+height = 800

@@ -420,6 +420,18 @@ for step in "self-resize 480 300" "fullscreen 1280 720" "unfullscreen 480 300" \
     wait_geometry aqueous.self-resize $'0\t0\t'"$width"$'\t'"$height"
 done
 
+# Unlocking must not pull these onto the unchanged output.
+EDGE_SYNC="$TEST_ROOT/edge-sync"
+OVERSIZED_SYNC="$TEST_ROOT/oversized-sync"
+start_idle_fixture aqueous.oversized "$OVERSIZED_SYNC" "$TEST_ROOT/oversized.log"
+start_idle_fixture aqueous.edge "$EDGE_SYNC" "$TEST_ROOT/edge.log" move-only
+wait_geometry aqueous.edge $'180\t120\t320\t200'
+echo "220 160 1200 160" >"$EDGE_SYNC/move.tmp"
+mv "$EDGE_SYNC/move.tmp" "$EDGE_SYNC/move"
+wait_stack_marker "${STACK_PIDS[2]}" "$EDGE_SYNC" move-done "$TEST_ROOT/edge.log"
+wait_geometry aqueous.edge $'1160\t120\t320\t200'
+wait_geometry aqueous.oversized $'-60\t-40\t1400\t800'
+
 # Unlocking restores a snapshot from before the client resized itself again.
 LOCK_LOG="$TEST_ROOT/lock.log"
 mkfifo "$TEST_ROOT/lock-commands"
@@ -446,11 +458,14 @@ done
 grep -q "restored session layout snapshot" "$COMPOSITOR_LOG" || die "unlock did not restore the snapshot"
 sleep 0.2
 wait_geometry aqueous.self-resize $'0\t0\t400\t260'
+wait_geometry aqueous.edge $'1160\t120\t320\t200'
+wait_geometry aqueous.oversized $'-60\t-40\t1400\t800'
 exec 3>&-
-wait "${STACK_PIDS[1]}" || die "session lock fixture failed"
 
-touch "$SELF_RESIZE_SYNC/finish"
-wait "${STACK_PIDS[0]}" || die "self-resize fixture failed"
+touch "$SELF_RESIZE_SYNC/finish" "$OVERSIZED_SYNC/finish" "$EDGE_SYNC/finish"
+for pid in "${STACK_PIDS[@]}"; do
+    wait "$pid" || die "session lock fixture failed"
+done
 STACK_PIDS=()
 
 echo "PASS: xdg floating requests, dock restoration, overlap focus, and client-chosen sizes work"

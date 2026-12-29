@@ -5094,15 +5094,19 @@ fn restoreSessionSnapshot(aqueous: *Aqueous, snapshot: *const snapshot_types.Sna
             }
             var policy = window_snapshot.policy;
             const current = sessionOutputGeometry(aqueous, output);
+            var same_area = false;
             if (findSavedOutput(snapshot, window_snapshot.output)) |saved| {
                 const old_full = saved.box.toLayout();
+                same_area = std.meta.eql(old_full, current.full) and std.meta.eql(saved.usable.toLayout(), current.usable);
                 if (!std.meta.eql(old_full, current.full)) {
                     policy.floating_geometry = sessionSnapshotRect(layout_geometry.reconfigureGeometry(window_snapshot.policy.floating_geometry.toLayout(), old_full, current.full, current.usable));
                     policy.snap_restore_geometry = sessionSnapshotRect(layout_geometry.reconfigureGeometry(window_snapshot.policy.snap_restore_geometry.toLayout(), old_full, current.full, current.usable));
                 }
             }
-            policy.floating_geometry = sessionSnapshotRect(clampSessionGeometry(policy.floating_geometry.toLayout(), current.usable));
-            policy.snap_restore_geometry = sessionSnapshotRect(clampSessionGeometry(policy.snap_restore_geometry.toLayout(), current.usable));
+            if (!same_area) {
+                policy.floating_geometry = sessionSnapshotRect(clampSessionGeometry(policy.floating_geometry.toLayout(), current.usable));
+                policy.snap_restore_geometry = sessionSnapshotRect(clampSessionGeometry(policy.snap_restore_geometry.toLayout(), current.usable));
+            }
             snapshot_types.applyPolicy(&window.policy_state, &policy);
             if (window_snapshot.fullscreen_output) |fullscreen_name| {
                 if (findLiveOutputByName(fullscreen_name)) |fullscreen_output| {
