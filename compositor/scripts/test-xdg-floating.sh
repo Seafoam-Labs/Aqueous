@@ -11,10 +11,12 @@ AQUEOUS_COMPOSITOR_BIN=${AQUEOUS_COMPOSITOR_BIN:-"$here/zig-out/bin/aqueous"}
 AQUEOUSCTL_BIN=${AQUEOUSCTL_BIN:-"$here/zig-out/bin/aqueousctl"}
 FIXTURE_SOURCE="$here/scripts/fixtures/xdg-floating-request.c"
 ACTIVATE_SOURCE="$here/scripts/fixtures/foreign-toplevel-activate.c"
+LOCK_SOURCE="$here/scripts/fixtures/a11y-lock-client.c"
 RULES="$here/scripts/fixtures/xdg-floating-rules.toml"
 INPUT_CONFIG=${AQUEOUS_INPUT_CONFIG:-"$here/scripts/fixtures/xdg-floating-input.toml"}
 PROTOCOLS="$(pkg-config --variable=pkgdatadir wayland-protocols)"
 XDG_SHELL_PROTOCOL="$PROTOCOLS/stable/xdg-shell/xdg-shell.xml"
+SESSION_LOCK_PROTOCOL="$PROTOCOLS/staging/ext-session-lock/ext-session-lock-v1.xml"
 VIRTUAL_POINTER_PROTOCOL="$here/protocol/upstream/wlr-virtual-pointer-unstable-v1.xml"
 FOREIGN_TOPLEVEL_PROTOCOL="$here/protocol/upstream/wlr-foreign-toplevel-management-unstable-v1.xml"
 
@@ -25,6 +27,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 [ -x "$AQUEOUSCTL_BIN" ] || die "aqueousctl binary not found at $AQUEOUSCTL_BIN"
 [ -r "$FIXTURE_SOURCE" ] || die "missing xdg floating fixture"
 [ -r "$ACTIVATE_SOURCE" ] || die "missing foreign-toplevel activation fixture"
+[ -r "$LOCK_SOURCE" ] || die "missing session lock fixture"
 [ -r "$RULES" ] || die "missing xdg floating rules"
 [ -r "$INPUT_CONFIG" ] || die "missing xdg floating input config"
 [ -r "$VIRTUAL_POINTER_PROTOCOL" ] || die "wlr virtual pointer protocol XML is unavailable"
@@ -39,6 +42,7 @@ TEST_ROOT=$(mktemp -d /tmp/aqueous-xdg-floating.XXXXXX)
 RUNTIME="$TEST_ROOT/runtime"
 FIXTURE_BIN="$TEST_ROOT/xdg-floating-request"
 ACTIVATE_BIN="$TEST_ROOT/foreign-toplevel-activate"
+LOCK_BIN="$TEST_ROOT/lock-client"
 COMPOSITOR_LOG="$TEST_ROOT/compositor.log"
 CLIENT_LOG="$TEST_ROOT/client.log"
 COMPOSITOR_PID=""
@@ -81,6 +85,14 @@ cc -std=c11 -Wall -Wextra -Werror -O2 -I"$TEST_ROOT" \
     "$ACTIVATE_SOURCE" \
     "$TEST_ROOT/wlr-foreign-toplevel-management-unstable-v1-protocol.c" \
     -o "$ACTIVATE_BIN" $(pkg-config --cflags --libs wayland-client)
+wayland-scanner client-header "$SESSION_LOCK_PROTOCOL" \
+    "$TEST_ROOT/session-lock-client-protocol.h"
+wayland-scanner private-code "$SESSION_LOCK_PROTOCOL" \
+    "$TEST_ROOT/session-lock-protocol.c"
+cc -std=c11 -Wall -Wextra -Werror -O2 -I"$TEST_ROOT" \
+    "$LOCK_SOURCE" \
+    "$TEST_ROOT/session-lock-protocol.c" \
+    -o "$LOCK_BIN" $(pkg-config --cflags --libs wayland-client)
 
 mkdir -p "$RUNTIME/config/aqueous" "$RUNTIME/home"
 cp "$INPUT_CONFIG" "$RUNTIME/config/aqueous/input.toml"
@@ -407,6 +419,36 @@ for step in "self-resize 480 300" "fullscreen 1280 720" "unfullscreen 480 300" \
     wait_stack_marker "${STACK_PIDS[0]}" "$SELF_RESIZE_SYNC" "$command-done" "$TEST_ROOT/self-resize.log"
     wait_geometry aqueous.self-resize $'0\t0\t'"$width"$'\t'"$height"
 done
+
+# Unlocking restores a snapshot from before the client resized itself again.
+LOCK_LOG="$TEST_ROOT/lock.log"
+mkfifo "$TEST_ROOT/lock-commands"
+XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY="$socket" \
+    timeout 30 "$LOCK_BIN" <"$TEST_ROOT/lock-commands" >"$LOCK_LOG" 2>&1 &
+STACK_PIDS+=("$!")
+exec 3>"$TEST_ROOT/lock-commands"
+echo lock >&3
+# The client reads events only after a command.
+for _ in $(seq 1 200); do
+    grep -q '^LOCKED$' "$LOCK_LOG" && break
+    echo sync >&3
+    sleep 0.05
+done
+grep -q '^LOCKED$' "$LOCK_LOG" || die "session did not lock"
+touch "$SELF_RESIZE_SYNC/locked-resize"
+wait_stack_marker "${STACK_PIDS[0]}" "$SELF_RESIZE_SYNC" locked-resize-done "$TEST_ROOT/self-resize.log"
+wait_geometry aqueous.self-resize $'0\t0\t400\t260'
+echo unlock >&3
+for _ in $(seq 1 200); do
+    grep -q "restored session layout snapshot" "$COMPOSITOR_LOG" && break
+    sleep 0.05
+done
+grep -q "restored session layout snapshot" "$COMPOSITOR_LOG" || die "unlock did not restore the snapshot"
+sleep 0.2
+wait_geometry aqueous.self-resize $'0\t0\t400\t260'
+exec 3>&-
+wait "${STACK_PIDS[1]}" || die "session lock fixture failed"
+
 touch "$SELF_RESIZE_SYNC/finish"
 wait "${STACK_PIDS[0]}" || die "self-resize fixture failed"
 STACK_PIDS=()

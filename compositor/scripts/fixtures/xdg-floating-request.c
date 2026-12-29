@@ -602,6 +602,10 @@ int main(int argc, char **argv) {
             !publish_marker(&app, "early-fullscreen-done") ||
             !request_state(&app, "leave-fullscreen") ||
             !publish_marker(&app, "leave-fullscreen-done") ||
+            !wait_for_marker(&app, "locked-resize") ||
+            !attach_buffer(&app, 400, 260) ||
+            !roundtrip(&app) ||
+            !publish_marker(&app, "locked-resize-done") ||
             !wait_for_marker(&app, "finish")) {
             fail(&app, "self-resize command failed");
         }

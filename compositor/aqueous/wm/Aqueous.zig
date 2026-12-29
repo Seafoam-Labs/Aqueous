@@ -3537,6 +3537,15 @@ fn storeFreeformGeometry(aqueous: *Aqueous, key: LayoutStateKey, handle: layout_
     return true;
 }
 
+fn freeformGeometry(aqueous: *Aqueous, key: LayoutStateKey, handle: layout_types.Handle, state: *const PolicyState, layout_floating: bool) ?layout_types.Rect {
+    if (state.presentation != .floating and !layout_floating) return null;
+    const rect = if (layout_floating) blk: {
+        const layout_state = aqueous.layout_states.getPtr(key) orelse return null;
+        break :blk layout_engine.floatingGeometry(layout_state, handle) orelse return null;
+    } else state.floating_geometry;
+    return if (rect.width > 0 and rect.height > 0) rect else null;
+}
+
 fn ownsFloatingLayoutGeometry(aqueous: *Aqueous, key: LayoutStateKey, handle: layout_types.Handle) bool {
     const state = aqueous.window_states.get(handle) orelse return false;
     return state.presentation == .tiled and aqueous.windowUsesFloatingLayout(key, handle);
@@ -3705,17 +3714,14 @@ pub fn adoptClientSize(aqueous: *Aqueous, handle: layout_types.Handle, sent_widt
     const workspace = aqueous.api.windowWorkspace(handle) orelse return false;
     const key: LayoutStateKey = .{ .output = workspace.output_id, .workspace = workspace.workspace_number };
     const layout_floating = aqueous.ownsFloatingLayoutGeometry(key, handle);
-    if (state.presentation != .floating and !layout_floating) return false;
-    var rect = if (layout_floating) blk: {
-        const layout_state = aqueous.layout_states.getPtr(key) orelse return false;
-        break :blk layout_engine.floatingGeometry(layout_state, handle) orelse return false;
-    } else state.floating_geometry;
-    if (rect.width <= 0 or rect.height <= 0) return false;
+    var rect = aqueous.freeformGeometry(key, handle, state, layout_floating) orelse return false;
     // Policy has a newer size that is not sent yet.
     if (rect.width != sent_width or rect.height != sent_height) return false;
     rect.width = width;
     rect.height = height;
-    return aqueous.storeFreeformGeometry(key, handle, state, layout_floating, rect);
+    if (!aqueous.storeFreeformGeometry(key, handle, state, layout_floating, rect)) return false;
+    state.client_size = .{ .width = width, .height = height };
+    return true;
 }
 
 /// Read the existing layout order; shell refresh already diffs changed entities.
@@ -4816,6 +4822,7 @@ fn buildSessionSnapshot(aqueous: *Aqueous, allocator: std.mem.Allocator, reason:
 
     var windows_it = server.wm.windows.iterator();
     while (windows_it.next()) |window| {
+        window.policy_state.client_size = null;
         if (window.state != .mapped or window.pinboard.pinned) continue;
         const workspace = window.workspace orelse continue;
         const output = workspace.output;
@@ -5117,7 +5124,21 @@ fn restoreSessionSnapshot(aqueous: *Aqueous, snapshot: *const snapshot_types.Sna
             window.rememberOutputHome(window_snapshot.output, window_snapshot.workspace);
             window.policyClearFullscreen();
         }
+        aqueous.restoreClientSize(window);
     }
+}
+
+fn restoreClientSize(aqueous: *Aqueous, window: *Window) void {
+    const state = &window.policy_state;
+    const size = state.client_size orelse return;
+    const handle: layout_types.Handle = @bitCast(window.ref);
+    const workspace = aqueous.api.windowWorkspace(handle) orelse return;
+    const key: LayoutStateKey = .{ .output = workspace.output_id, .workspace = workspace.workspace_number };
+    const layout_floating = aqueous.ownsFloatingLayoutGeometry(key, handle);
+    var rect = aqueous.freeformGeometry(key, handle, state, layout_floating) orelse return;
+    rect.width = size.width;
+    rect.height = size.height;
+    _ = aqueous.storeFreeformGeometry(key, handle, state, layout_floating, rect);
 }
 
 fn effectiveUsableArea(aqueous: *const Aqueous, area: layout_types.Rect, live_usable_area: layout_types.Rect) layout_types.Rect {
