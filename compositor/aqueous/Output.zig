@@ -58,6 +58,12 @@ comptime {
     }
 }
 
+pub const InitialMode = struct {
+    width: i32,
+    height: i32,
+    refresh: i32 = 0,
+};
+
 pub const State = struct {
     pub const PositionSource = enum {
         automatic,
@@ -655,7 +661,7 @@ pub fn policyTrace(output: *const Output, hasher: *std.hash.Wyhash) void {
     hasher.update(std.mem.asBytes(&workspace_id));
 }
 
-pub fn create(wlr_output: *wlr.Output) !void {
+pub fn create(wlr_output: *wlr.Output, initial_mode: ?InitialMode) !*Output {
     const output = try util.gpa.create(Output);
     errdefer util.gpa.destroy(output);
     const retry_timer = try server.wl_server.getEventLoop().addTimer(*Output, handleRetryTimer, output);
@@ -759,7 +765,9 @@ pub fn create(wlr_output: *wlr.Output) !void {
     wlr_output.events.bind.add(&output.bind);
 
     output.scheduled.state = .enabled;
-    if (wlr_output.preferredMode()) |preferred_mode| {
+    if (initial_mode) |mode| {
+        output.scheduled.mode = .{ .custom = .{ .width = mode.width, .height = mode.height, .refresh = mode.refresh } };
+    } else if (wlr_output.preferredMode()) |preferred_mode| {
         output.scheduled.mode = .{ .standard = preferred_mode };
     } else {
         // The output does not support modes (i.e. we are not using the DRM backend)
@@ -774,6 +782,7 @@ pub fn create(wlr_output: *wlr.Output) !void {
     output.scheduled.transform = defaultTransform(wlr_output);
 
     server.wm.dirtyWindowing();
+    return output;
 }
 
 /// Rotate built-in panels that are mounted sideways in the chassis. Explicit

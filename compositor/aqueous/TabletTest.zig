@@ -49,7 +49,7 @@ pub fn request(obj: std.json.ObjectMap, writer: *std.Io.Writer) !void {
         if (mouse == null) {
             const pointer = try util.gpa.create(wlr.Pointer);
             wlr_pointer_init(pointer, &impl, "Independent test mouse");
-            server.input_manager.defaultSeat().attachNewDevice(&pointer.base, false);
+            server.input_manager.defaultSeat().attachNewDevice(&pointer.base, false, null);
             mouse = pointer;
         }
         const pointer = mouse.?;
@@ -70,7 +70,7 @@ pub fn request(obj: std.json.ObjectMap, writer: *std.Io.Writer) !void {
         s.tool.pressure = true;
         s.tool.tilt = true;
         s.tool.events.destroy.init();
-        server.input_manager.defaultSeat().attachNewDevice(&s.native.base, false);
+        server.input_manager.defaultSeat().attachNewDevice(&s.native.base, false, null);
         slots[index] = s;
         @import("TabletMapping.zig").refresh();
     }

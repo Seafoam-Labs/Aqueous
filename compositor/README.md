@@ -3,6 +3,37 @@
 This directory contains the Zig implementation of Aqueous: a wlroots-based
 Wayland compositor with integrated window-management, input, and output policy.
 
+## Virtual outputs
+
+Aqueous keeps an empty headless subbackend available for explicit virtual
+outputs, so a display can be created on demand without a real monitor. Create
+one with `aqueousctl virtual-output create [--name NAME] [--json]`. Without
+`--name`, the backend selects the next `HEADLESS-N` name. New outputs start at
+1920x1080@60Hz; human output prints the assigned name, and `--json` returns the
+outputd response including the new output metadata.
+
+```sh
+name=$(aqueousctl virtual-output create)
+aqueousctl virtual-output create --name VIRTUAL-1 --json
+aqueousctl virtual-output remove VIRTUAL-1
+```
+
+The outputd socket also accepts the corresponding `create_virtual` and
+`remove_virtual` operations. A created output is an ordinary output: configure
+it through the usual output rules (`outputs.toml` with `[[output]] name = ...`),
+`op: "set"`, workspaces, mirroring and capture. Names must be nonempty (at most
+64 bytes), contain no whitespace, control characters, `*` or `?`, and be unique
+among live outputs. `remove_virtual` matches an exact live headless output name
+and leaves normal hotplug cleanup to migrate workspaces; virtual outputs are not
+owned by the client connection that created them and remain until removed or
+the compositor exits. Zero-output startup is supported: the first runtime
+virtual output uses the ordinary hotplug transaction rather than the fatal
+startup modeset probe.
+
+Virtual pointer clients that suggest an output are mapped to that output when
+it is live and policy-exposed; unavailable or destroyed suggestions leave the
+pointer unrestricted.
+
 Adaptive sync is off by default; unconfigured outputs do not inherit the
 hardware VRR state. Enable it per output with `adaptive_sync = true`. To
 enable VRR only for fullscreen applications, configure a monitor in

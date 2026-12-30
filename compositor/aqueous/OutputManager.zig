@@ -3,9 +3,6 @@
 
 const OutputManager = @This();
 
-/// Scoped by the private headless hotplug fixture; unused in production builds.
-pub var test_output_name: ?[:0]const u8 = null;
-
 const build_options = @import("build_options");
 const c = @import("c");
 const std = @import("std");
@@ -32,6 +29,40 @@ const output_search = @import("output_search.zig");
 const xwayland_projection = @import("xwayland_projection.zig");
 
 const log = std.log.scoped(.output);
+
+pub const VirtualOutputCreateOptions = struct {
+    name: ?[]const u8 = null,
+    width: i32 = 1920,
+    height: i32 = 1080,
+    refresh_mhz: i32 = 60_000,
+};
+
+pub const VirtualOutputError = error{
+    InvalidName,
+    InvalidMode,
+    OutputAlreadyExists,
+    TooManyOutputs,
+    HeadlessBackendUnavailable,
+    OutputCreationFailed,
+    OutOfMemory,
+};
+
+pub const RemoveVirtualOutputError = error{
+    OutputNotFound,
+    NotVirtualOutput,
+};
+
+/// Synchronous context for a headless output requested through
+/// `createHeadlessOutput`. `wlr_headless_add_output` emits new_output on the
+/// calling stack, so the request is only alive for that call.
+const PendingVirtualCreate = struct {
+    name: ?[:0]const u8 = null,
+    initial_mode: ?Output.InitialMode = null,
+    failure: ?VirtualOutputError = null,
+    output: ?*Output = null,
+};
+
+var pending_virtual_create: ?PendingVirtualCreate = null;
 
 /// The very first modeset is different in that if it fails we exit river.
 first_modeset: bool = true,
@@ -138,18 +169,124 @@ fn handleSessionDestroy(listener: *wl.Listener(*wlr.Session), _: *wlr.Session) v
     om.session = null;
 }
 
+/// Find the headless subbackend used for explicit virtual outputs. Autocreated
+/// backends are always multi backends, but also accept a top-level headless
+/// backend for callers that construct one directly.
+pub fn findHeadlessBackend(backend: *wlr.Backend) ?*wlr.Backend {
+    if (backend.isHeadless()) return backend;
+    if (!backend.isMulti()) return null;
+    const Search = struct {
+        found: ?*wlr.Backend = null,
+        fn visit(candidate: *wlr.Backend, result: *@This()) void {
+            if (result.found == null and candidate.isHeadless()) result.found = candidate;
+        }
+    };
+    var search: Search = .{};
+    backend.multiForEachBackend(*Search, Search.visit, &search);
+    return search.found;
+}
+
+fn validVirtualOutputName(name: []const u8) bool {
+    if (name.len == 0 or name.len > 64) return false;
+    for (name) |char| {
+        if (char <= 0x20 or char == 0x7f or char == '*' or char == '?') return false;
+    }
+    return true;
+}
+
+fn hasLiveOutputName(name: []const u8) bool {
+    var it = server.om.outputs.iterator(.forward);
+    while (it.next()) |output| {
+        if (output.wlr_output == null) continue;
+        if (std.mem.eql(u8, output.policyName(), name)) return true;
+    }
+    return false;
+}
+
+pub fn createHeadlessOutput(options: VirtualOutputCreateOptions) VirtualOutputError!*Output {
+    if (pending_virtual_create != null) return error.OutputCreationFailed;
+    if (options.width <= 0 or options.height <= 0) return error.InvalidMode;
+
+    const owned_name: ?[:0]const u8 = if (options.name) |name| blk: {
+        if (!validVirtualOutputName(name)) return error.InvalidName;
+        if (hasLiveOutputName(name)) return error.OutputAlreadyExists;
+        break :blk util.gpa.dupeSentinel(u8, name, 0) catch return error.OutOfMemory;
+    } else null;
+    defer if (owned_name) |name| util.gpa.free(name);
+
+    var live_outputs: usize = 0;
+    var outputs = server.om.outputs.iterator(.forward);
+    while (outputs.next()) |output| {
+        if (output.wlr_output != null) live_outputs += 1;
+    }
+    if (live_outputs >= OutputConfig.max_outputs) return error.TooManyOutputs;
+
+    const backend = findHeadlessBackend(server.backend) orelse return error.HeadlessBackendUnavailable;
+    pending_virtual_create = .{
+        .name = owned_name,
+        .initial_mode = .{ .width = options.width, .height = options.height, .refresh = options.refresh_mhz },
+    };
+    defer pending_virtual_create = null;
+
+    var attempts: usize = 0;
+    while (true) : (attempts += 1) {
+        const request = &pending_virtual_create.?;
+        request.failure = null;
+        request.output = null;
+        const wlr_output = backend.headlessAddOutput(@intCast(options.width), @intCast(options.height)) catch return error.OutOfMemory;
+        if (request.failure) |failure| {
+            // A user-selected name may reserve a future backend-generated name;
+            // advance the backend counter instead of failing the default name.
+            if (failure == error.OutputAlreadyExists and owned_name == null and attempts < OutputConfig.max_outputs) continue;
+            return failure;
+        }
+        if (request.output) |output| return output;
+        // The backend was not started and did not emit new_output. Roll back the
+        // unreferenced output instead of leaving it for a later startup signal.
+        wlr_output.destroy();
+        return error.OutputCreationFailed;
+    }
+}
+
+pub fn removeHeadlessOutput(name: []const u8) RemoveVirtualOutputError!void {
+    var it = server.om.outputs.iterator(.forward);
+    while (it.next()) |output| {
+        const wlr_output = output.wlr_output orelse continue;
+        if (!std.mem.eql(u8, name, std.mem.span(wlr_output.name))) continue;
+        if (!wlr_output.isHeadless()) return error.NotVirtualOutput;
+        wlr_output.destroy();
+        return;
+    }
+    return error.OutputNotFound;
+}
+
 fn handleNewOutput(_: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) void {
-    if (comptime build_options.output_retry_testing) {
-        if (test_output_name) |name| {
-            assert(wlr_output.isHeadless());
-            wlr_output.setName(name);
+    const pending = if (pending_virtual_create != null) &pending_virtual_create.? else null;
+    if (pending) |request| {
+        if (wlr_output.isHeadless()) {
+            if (request.name) |name| wlr_output.setName(name);
+            if (hasLiveOutputName(std.mem.span(wlr_output.name))) {
+                log.warn("output name '{s}' already exists", .{wlr_output.name});
+                request.failure = error.OutputAlreadyExists;
+                wlr_output.destroy();
+                return;
+            }
         }
     }
     log.debug("new output {s}", .{wlr_output.name});
 
-    if (server.drm_lease.reserve(wlr_output)) return;
+    if (server.drm_lease.reserve(wlr_output)) {
+        if (pending) |request| request.failure = error.OutputCreationFailed;
+        return;
+    }
 
-    Output.create(wlr_output) catch |err| {
+    const output = Output.create(wlr_output, if (pending) |request| if (wlr_output.isHeadless()) request.initial_mode else null else null) catch |err| {
+        if (pending) |request| {
+            if (wlr_output.isHeadless()) request.failure = switch (@as(anyerror, err)) {
+                error.OutOfMemory => error.OutOfMemory,
+                else => error.OutputCreationFailed,
+            };
+        }
         switch (@as(anyerror, err)) {
             error.OutOfMemory => log.err("out of memory", .{}),
             error.InitRenderFailed => log.err("failed to initialize renderer for output {s}", .{wlr_output.name}),
@@ -163,6 +300,9 @@ fn handleNewOutput(_: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) void {
         wlr_output.destroy();
         return;
     };
+    if (pending) |request| {
+        if (wlr_output.isHeadless()) request.output = output;
+    }
     server.aqueous.output_service.outputsChanged(true);
 }
 

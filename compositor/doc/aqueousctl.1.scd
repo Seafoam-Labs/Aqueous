@@ -17,6 +17,10 @@ aqueousctl - inspect and control Aqueous compositor state
 
 *aqueousctl outputs* [*--json*]
 
+*aqueousctl virtual-output create* [*--name* _NAME_] [*--json*]
+
+*aqueousctl virtual-output remove* _NAME_ [*--json*]
+
 *aqueousctl input devices --json*
 
 *aqueousctl input generate-config --device* _ID_ *--id* _RULE_ [*--output* _NAME_ | *--mapping desktop* | *--disabled*] [*--write* _PATH_]
@@ -99,6 +103,22 @@ aqueous_shell_manager_v1 protocol for live state and typed policy actions.
 *scene*
 	Print a tree representation of the compositor scene graph. With *--dot*,
 	print Graphviz DOT instead.
+
+*virtual-output create [--name NAME] [--json]*
+	Create a headless virtual output through the owner-only output service.
+	Without *--name*, the backend selects the next HEADLESS-N name. New
+	outputs start at 1920x1080@60Hz. Human output prints the assigned name;
+	*--json* prints the outputd response including the created output
+	metadata. Names must be nonempty, at most 64 bytes, contain no
+	whitespace, control characters, '*' or '?', and be unique among live
+	outputs.
+
+*virtual-output remove NAME [--json]*
+	Remove the live headless output with the exact name NAME. Workspaces
+	migrate through normal hotplug cleanup. Physical outputs are never
+	removed. Virtual outputs belong to the compositor, not to the client
+	connection that created them, and remain until removed or the
+	compositor exits.
 
 *outputs*
 	Print every output head and all information exposed to wlr-randr: connector

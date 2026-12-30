@@ -251,6 +251,11 @@ pub fn init(
     selecting = false;
     const renderer = resources.renderer;
 
+    ensureHeadlessBackend(backend, loop) catch |err| {
+        backend.destroy();
+        return err;
+    };
+
     const compositor = try wlr.Compositor.create(wl_server, 6, renderer);
 
     const xdg_foreign_registry = try wlr.XdgForeignRegistry.create(wl_server);
@@ -459,6 +464,17 @@ pub fn startXwayland(server: *Server) !void {
     }
 }
 
+/// An empty headless subbackend stays available for explicit virtual outputs.
+/// Reuse an existing headless backend (including WLR_BACKENDS=headless) so
+/// backend-generated HEADLESS-N names keep their existing sequence.
+fn ensureHeadlessBackend(backend: *wlr.Backend, loop: *wl.EventLoop) !void {
+    if (OutputManager.findHeadlessBackend(backend) != null) return;
+    if (!backend.isMulti()) return error.HeadlessBackendAttachFailed;
+    const headless = try wlr.Backend.createHeadless(loop);
+    errdefer headless.destroy();
+    if (!backend.multiAdd(headless)) return error.HeadlessBackendAttachFailed;
+}
+
 /// Exercise the ordinary output transaction before publishing a client socket.
 /// A disconnected system has nothing to probe; hotplug uses per-output fallback.
 pub fn startBackend(server: *Server) !void {
@@ -467,7 +483,15 @@ pub fn startBackend(server: *Server) !void {
     while (true) {
         if (termination_requested) return error.StartupCancelled;
         if (server.fatal_error) |err| return err;
-        if (!server.om.first_modeset or server.om.outputs.length() == 0) {
+        if (!server.om.first_modeset) {
+            server.selection_pending = false;
+            return;
+        }
+        if (server.om.outputs.length() == 0) {
+            // Nothing was committed during startup, so a runtime-created
+            // headless output must use ordinary hotplug failure handling
+            // instead of the fatal initial-modeset path.
+            server.om.first_modeset = false;
             server.selection_pending = false;
             return;
         }

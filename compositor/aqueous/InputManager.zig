@@ -280,7 +280,21 @@ pub fn processEvents(input_manager: *InputManager) void {
 fn handleNewInput(listener: *wl.Listener(*wlr.InputDevice), wlr_device: *wlr.InputDevice) void {
     const input_manager: *InputManager = @fieldParentPtr("new_input", listener);
 
-    input_manager.defaultSeat().attachNewDevice(wlr_device, false);
+    input_manager.defaultSeat().attachNewDevice(wlr_device, false, null);
+}
+
+/// Resolve a backend-provided output suggestion to a live, policy-exposed
+/// Aqueous output. Destroyed, mirrored, and unmanaged outputs are ignored.
+fn resolveSuggestedOutput(suggested: ?*wlr.Output) ?*wlr.Output {
+    const target = suggested orelse return null;
+    var outputs = server.om.outputs.iterator(.forward);
+    while (outputs.next()) |output| {
+        const live = output.wlr_output orelse continue;
+        if (live != target) continue;
+        if (!output.policyExposed()) return null;
+        return live;
+    }
+    return null;
 }
 
 fn handleNewVirtualPointer(
@@ -293,12 +307,12 @@ fn handleNewVirtualPointer(
     if (event.suggested_seat != null) {
         log.debug("Ignoring seat suggestion from virtual pointer", .{});
     }
-    // TODO dont ignore output suggestion
-    if (event.suggested_output != null) {
-        log.debug("Ignoring output suggestion from virtual pointer", .{});
+    const suggested_output = resolveSuggestedOutput(event.suggested_output);
+    if (event.suggested_output != null and suggested_output == null) {
+        log.debug("Ignoring unavailable output suggestion from virtual pointer", .{});
     }
 
-    input_manager.defaultSeat().attachNewDevice(&event.new_pointer.pointer.base, true);
+    input_manager.defaultSeat().attachNewDevice(&event.new_pointer.pointer.base, true, suggested_output);
 }
 
 fn handleNewVirtualKeyboard(
@@ -341,7 +355,7 @@ const NoKeymapVirtKeyboard = struct {
         handleVirtKeyboardDestroy(&no_keymap.destroy, &virtual_keyboard.keyboard.base);
 
         const seat: *Seat = @ptrCast(@alignCast(virtual_keyboard.seat.data));
-        seat.attachNewDevice(&virtual_keyboard.keyboard.base, true);
+        seat.attachNewDevice(&virtual_keyboard.keyboard.base, true, null);
     }
 };
 

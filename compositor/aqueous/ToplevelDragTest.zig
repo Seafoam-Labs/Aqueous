@@ -64,7 +64,7 @@ pub fn request(obj: std.json.ObjectMap, writer: *std.Io.Writer) !void {
     if (touches[index] == null) {
         const device = try util.gpa.create(wlr.Touch);
         wlr_touch_init(device, &impl, "Toplevel drag test touch");
-        seat.attachNewDevice(&device.base, false);
+        seat.attachNewDevice(&device.base, false, null);
         touches[index] = device;
     }
     const device = touches[index].?;
