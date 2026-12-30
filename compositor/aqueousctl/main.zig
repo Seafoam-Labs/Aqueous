@@ -23,6 +23,8 @@ const usage =
     \\       aqueousctl inspect --rule
     \\       aqueousctl scene [--dot]
     \\       aqueousctl outputs [--json]
+    \\       aqueousctl virtual-output create [--name NAME] [--json]
+    \\       aqueousctl virtual-output remove NAME [--json]
     \\       aqueousctl overlay-planes [--json]
     \\       aqueousctl layout --output NAME [--set LAYOUT] --json
     \\       aqueousctl shell capabilities|snapshot|watch --json
@@ -289,6 +291,15 @@ pub fn main(init: std.process.Init) !void {
     if (args.len >= 2 and mem.eql(u8, args[1], "input")) {
         @import("Input.zig").run(args, stdout, stderr) catch |err| {
             try stderr.print("aqueousctl: input: {s}\n", .{@errorName(err)});
+            try stderr.flush();
+            std.process.exit(if (err == error.InvalidArguments) 2 else 1);
+        };
+        return;
+    }
+
+    if (@import("VirtualOutput.zig").handles(args)) {
+        @import("VirtualOutput.zig").run(args, stdout, stderr) catch |err| {
+            if (err != error.Reported) try stderr.print("aqueousctl: virtual-output: {s}\n", .{@errorName(err)});
             try stderr.flush();
             std.process.exit(if (err == error.InvalidArguments) 2 else 1);
         };

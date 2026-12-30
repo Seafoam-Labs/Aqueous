@@ -1284,7 +1284,7 @@ pub fn opEnd(seat: *Seat) void {
     }
 }
 
-pub fn attachNewDevice(seat: *Seat, wlr_device: *wlr.InputDevice, virtual: bool) void {
+pub fn attachNewDevice(seat: *Seat, wlr_device: *wlr.InputDevice, virtual: bool, map_to_output: ?*wlr.Output) void {
     const device = seat.createDevice(wlr_device, virtual) catch |err| switch (err) {
         error.OutOfMemory => {
             log.err("out of memory", .{});
@@ -1292,6 +1292,7 @@ pub fn attachNewDevice(seat: *Seat, wlr_device: *wlr.InputDevice, virtual: bool)
         },
     };
     if (device) |d| {
+        if (map_to_output) |output| d.config.map_to_output = output;
         seat.attachDevice(d);
         d.tablet_mapping = @import("TabletMapping.zig").resolve(d);
         seat.updateCapabilities();

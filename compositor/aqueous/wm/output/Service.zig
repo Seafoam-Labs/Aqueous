@@ -418,6 +418,8 @@ fn handleRequest(service: *Service, client: *Client, line: []const u8) void {
     const op_value = parsed.value.object.get("op") orelse return service.sendError(client, "unknown op ''");
     if (op_value != .string) return service.sendError(client, "op must be a string");
     const op = op_value.string;
+    if (std.mem.eql(u8, op, "create_virtual")) return service.handleCreateVirtual(client, parsed.value.object);
+    if (std.mem.eql(u8, op, "remove_virtual")) return service.handleRemoveVirtual(client, parsed.value.object);
     if (comptime build_options.toplevel_drag_testing) {
         if (std.mem.eql(u8, op, "test_toplevel_drag_touch")) {
             var buffer: [256]u8 = undefined;
@@ -480,28 +482,29 @@ fn handleRetryTest(service: *Service, client: *Client, request: std.json.ObjectM
     if (comptime !build_options.output_retry_testing) unreachable;
     const action = jsonString(request.get("action")) orelse "status";
     if (std.mem.eql(u8, action, "create")) {
-        const requested_name = jsonString(request.get("name"));
-        const owned_name = if (requested_name) |name| blk: {
-            if (name.len == 0 or std.mem.indexOfScalar(u8, name, 0) != null) return service.sendError(client, "invalid name");
-            var outputs = server.om.outputs.iterator(.forward);
-            while (outputs.next()) |output| {
-                if (std.mem.eql(u8, output.policyName(), name)) return service.sendError(client, "output already exists");
-            }
-            break :blk util.gpa.dupeSentinel(u8, name, 0) catch return service.sendError(client, "out of memory");
-        } else null;
-        defer if (owned_name) |name| util.gpa.free(name);
-        OutputManager.test_output_name = owned_name;
-        defer OutputManager.test_output_name = null;
-        const Search = struct {
-            headless: ?*wlr.Backend = null,
-            fn find(backend: *wlr.Backend, result: *@This()) void {
-                if (backend.isHeadless()) result.headless = backend;
-            }
-        };
-        var search: Search = .{};
-        server.backend.multiForEachBackend(*Search, Search.find, &search);
-        const backend = search.headless orelse return service.sendError(client, "headless backend required");
-        _ = backend.headlessAddOutput(1280, 720) catch return service.sendError(client, "output allocation failed");
+        _ = OutputManager.createHeadlessOutputForTest(.{
+            .name = jsonString(request.get("name")),
+            // Preserve the fixture's original 1280x720 refresh-less output.
+            .width = 1280,
+            .height = 720,
+            .refresh_mhz = 0,
+        }) catch |err| return service.sendError(client, switch (err) {
+            error.InvalidName => "invalid name",
+            error.OutputAlreadyExists => "output already exists",
+            error.HeadlessBackendUnavailable => "headless backend required",
+            error.TooManyOutputs => "too many outputs",
+            error.DisplayPreviewBusy => "display preview busy",
+            else => "output allocation failed",
+        });
+        return service.sendStatic(client, "{\"ok\":true}\n");
+    }
+    if (std.mem.eql(u8, action, "destroy")) {
+        const name = jsonString(request.get("name")) orelse return service.sendError(client, "missing name");
+        OutputManager.removeHeadlessOutputForTest(name) catch |err| return service.sendError(client, switch (err) {
+            error.OutputNotFound => "output not found",
+            error.NotVirtualOutput => "headless output required",
+            error.DisplayPreviewBusy => "display preview busy",
+        });
         return service.sendStatic(client, "{\"ok\":true}\n");
     }
     const name = jsonString(request.get("name")) orelse return service.sendError(client, "missing name");
@@ -549,10 +552,6 @@ fn handleRetryTest(service: *Service, client: *Client, request: std.json.ObjectM
         } else if (std.mem.eql(u8, action, "damage")) {
             if (output.scene_output) |scene_output| scene_output.damage_ring.addWhole();
             wlr_output.scheduleFrame();
-        } else if (std.mem.eql(u8, action, "destroy")) {
-            if (!wlr_output.isHeadless()) return service.sendError(client, "headless output required");
-            wlr_output.destroy();
-            return service.sendStatic(client, "{\"ok\":true}\n");
         } else if (!std.mem.eql(u8, action, "status") and !std.mem.eql(u8, action, "mirror_pixels")) return service.sendError(client, "invalid action");
         var pixels: [5]?u32 = @splat(null);
         if (std.mem.eql(u8, action, "mirror_pixels")) {
@@ -600,6 +599,57 @@ fn handleRetryTest(service: *Service, client: *Client, request: std.json.ObjectM
         return service.sendStatic(client, writer.buffered());
     }
     service.sendError(client, "output not found");
+}
+
+fn handleCreateVirtual(service: *Service, client: *Client, request: std.json.ObjectMap) void {
+    const name_value = request.get("name");
+    const requested_name: ?[]const u8 = if (name_value) |value| switch (value) {
+        .string => |name| name,
+        else => return service.sendError(client, "invalid name"),
+    } else null;
+    if (request.count() != 1 + @as(usize, @intFromBool(name_value != null))) {
+        return service.sendError(client, "unexpected create_virtual parameters");
+    }
+    const output = OutputManager.createHeadlessOutput(.{ .name = requested_name }) catch |err| return service.sendError(client, switch (err) {
+        error.InvalidName => "invalid name",
+        error.InvalidMode => "invalid mode",
+        error.OutputAlreadyExists => "output already exists",
+        error.TooManyOutputs => "too many outputs",
+        error.HeadlessBackendUnavailable => "headless backend unavailable",
+        error.OutputCreationFailed => "output creation failed",
+        error.DisplayPreviewBusy => "display preview busy",
+        error.OutOfMemory => "out of memory",
+    });
+    var buffer: [max_response]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buffer);
+    var json: std.json.Stringify = .{ .writer = &writer };
+    json.beginObject() catch return;
+    field(&json, "ok", true) catch return;
+    field(&json, "name", output.policyName()) catch return;
+    json.objectField("output") catch return;
+    writeOutput(&json, output) catch return;
+    json.endObject() catch return;
+    writer.writeByte('\n') catch return;
+    service.sendStatic(client, writer.buffered());
+}
+
+fn handleRemoveVirtual(service: *Service, client: *Client, request: std.json.ObjectMap) void {
+    const name = jsonString(request.get("name")) orelse return service.sendError(client, "missing 'name'");
+    if (request.count() != 2) return service.sendError(client, "unexpected remove_virtual parameters");
+    OutputManager.removeHeadlessOutput(name) catch |err| return service.sendError(client, switch (err) {
+        error.OutputNotFound => "output not found",
+        error.NotVirtualOutput => "output is not a virtual output",
+        error.DisplayPreviewBusy => "display preview busy",
+    });
+    var buffer: [512]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buffer);
+    var json: std.json.Stringify = .{ .writer = &writer };
+    json.beginObject() catch return;
+    field(&json, "ok", true) catch return;
+    field(&json, "name", name) catch return;
+    json.endObject() catch return;
+    writer.writeByte('\n') catch return;
+    service.sendStatic(client, writer.buffered());
 }
 
 fn handleSet(service: *Service, client: *Client, changes_value: ?std.json.Value) void {
@@ -979,82 +1029,88 @@ fn writeOutputs(_: *Service, json: *std.json.Stringify) !void {
     try json.beginArray();
     var it = server.om.outputs.iterator(.forward);
     while (it.next()) |output| {
-        const wlr_output = output.wlr_output orelse continue;
-        const state = output.scheduled;
+        if (output.wlr_output == null) continue;
+        try writeOutput(json, output);
+    }
+    try json.endArray();
+}
+
+fn writeOutput(json: *std.json.Stringify, output: *Output) !void {
+    const wlr_output = output.wlr_output orelse return error.OutputDestroyed;
+    const state = output.scheduled;
+    try json.beginObject();
+    try field(json, "name", std.mem.span(wlr_output.name));
+    try field(json, "virtual", output.virtual);
+    try optionalField(json, "make", wlr_output.make);
+    try optionalField(json, "model", wlr_output.model);
+    try optionalField(json, "serial", wlr_output.serial);
+    var hash_buffer: [71]u8 = undefined;
+    try json.objectField("edid_sha256");
+    if (identityHash(wlr_output, &hash_buffer)) |hash| try json.write(hash) else try json.write(null);
+    try field(json, "enabled", state.state == .enabled);
+    try field(json, "x", state.x);
+    try field(json, "y", state.y);
+    try field(json, "scale", state.scale);
+    try field(json, "transform", OutputManager.transformName(state.transform));
+    try field(json, "mirror_of", state.mirror_of.slice());
+    try field(json, "mirror_status", output.mirror.status(output));
+    try field(json, "mirror_error", output.mirror.failure);
+    try field(json, "presentation_path", @import("../../render/Presentation.zig").name(wlr_output));
+    try field(json, "adaptive_sync", state.adaptive_sync);
+    try field(json, "fullscreen_only_adaptive_sync", state.fullscreen_only_adaptive_sync);
+    try field(json, "tearing", @tagName(state.tearing));
+    try field(json, "vrr_cursor_hz", state.vrr_cursor_hz);
+    try field(json, "effective_adaptive_sync", output.adaptiveSyncTarget(state));
+    try field(json, "effective_tearing", output.tearingTarget(state));
+    try field(json, "tearing_active", output.tearing_active);
+    try field(json, "actual_vrr", output.actualAdaptiveSync());
+    try field(json, "pacing_max_gap_ms", output.pacing_max_gap_ms);
+    try field(json, "retry_episodes", output.retry_episodes);
+    const refresh_now = util.timestamp();
+    const refresh_now_ns: i64 = @as(i64, @intCast(refresh_now.sec)) * std.time.ns_per_s + @as(i64, @intCast(refresh_now.nsec));
+    try field(json, "live_refresh_mhz", output.refresh_tracker.liveMhz());
+    try field(json, "refresh_age_ms", output.refresh_tracker.ageMs(refresh_now_ns));
+    try field(json, "refresh_source", @tagName(output.refresh_tracker.source));
+    try field(json, "adaptive_sync_error", output.adaptiveSyncError());
+    try field(json, "modeset_error", output.modeset_failure);
+    try field(json, "hdr", state.hdr_enabled);
+    try field(json, "hdr_level", @as(u16, @backingInt(state.hdr_level)));
+    try field(json, "sdr_white_level", state.sdr_white_level);
+    try field(json, "auto_hdr", state.auto_hdr);
+    try field(json, "auto_hdr_boost", state.auto_hdr_boost);
+    try field(json, "color_filter", @tagName(state.color_filter));
+    try field(json, "color_filter_strength", state.color_filter_strength);
+    try field(json, "color_filter_hw_capable", Output.colorFilterHwCapable(wlr_output));
+    try field(json, "auto_hdr_capable", Output.hdr.capable(wlr_output) and build_options.vulkan_effects);
+    try field(json, "hdr_capable", Output.hdr.capable(wlr_output));
+    try field(json, "hdr_active", Output.hdr.active(wlr_output));
+    try json.objectField("hdr_edid_max_luminance");
+    if (Output.hdr.edidDesiredMaxLuminance(wlr_output)) |luminance| try json.write(luminance) else try json.write(null);
+    var format_buffer: [4]u8 = undefined;
+    try field(json, "render_format", Output.hdr.formatName(wlr_output.render_format, &format_buffer));
+    try json.objectField("supported_primaries");
+    try writeSupportedPrimaries(json, wlr_output.supported_primaries);
+    try json.objectField("supported_transfer_functions");
+    try writeSupportedTransferFunctions(json, wlr_output.supported_transfer_functions);
+    try json.objectField("current_mode");
+    try writeModeState(json, state);
+    try json.objectField("modes");
+    try json.beginArray();
+    var modes = wlr_output.modes.iterator(.forward);
+    while (modes.next()) |mode| {
         try json.beginObject();
-        try field(json, "name", std.mem.span(wlr_output.name));
-        try optionalField(json, "make", wlr_output.make);
-        try optionalField(json, "model", wlr_output.model);
-        try optionalField(json, "serial", wlr_output.serial);
-        var hash_buffer: [71]u8 = undefined;
-        try json.objectField("edid_sha256");
-        if (identityHash(wlr_output, &hash_buffer)) |hash| try json.write(hash) else try json.write(null);
-        try field(json, "enabled", state.state == .enabled);
-        try field(json, "x", state.x);
-        try field(json, "y", state.y);
-        try field(json, "scale", state.scale);
-        try field(json, "transform", OutputManager.transformName(state.transform));
-        try field(json, "mirror_of", state.mirror_of.slice());
-        try field(json, "mirror_status", output.mirror.status(output));
-        try field(json, "mirror_error", output.mirror.failure);
-        try field(json, "presentation_path", @import("../../render/Presentation.zig").name(wlr_output));
-        try field(json, "adaptive_sync", state.adaptive_sync);
-        try field(json, "fullscreen_only_adaptive_sync", state.fullscreen_only_adaptive_sync);
-        try field(json, "tearing", @tagName(state.tearing));
-        try field(json, "vrr_cursor_hz", state.vrr_cursor_hz);
-        try field(json, "effective_adaptive_sync", output.adaptiveSyncTarget(state));
-        try field(json, "effective_tearing", output.tearingTarget(state));
-        try field(json, "tearing_active", output.tearing_active);
-        try field(json, "actual_vrr", output.actualAdaptiveSync());
-        try field(json, "pacing_max_gap_ms", output.pacing_max_gap_ms);
-        try field(json, "retry_episodes", output.retry_episodes);
-        const refresh_now = util.timestamp();
-        const refresh_now_ns: i64 = @as(i64, @intCast(refresh_now.sec)) * std.time.ns_per_s + @as(i64, @intCast(refresh_now.nsec));
-        try field(json, "live_refresh_mhz", output.refresh_tracker.liveMhz());
-        try field(json, "refresh_age_ms", output.refresh_tracker.ageMs(refresh_now_ns));
-        try field(json, "refresh_source", @tagName(output.refresh_tracker.source));
-        try field(json, "adaptive_sync_error", output.adaptiveSyncError());
-        try field(json, "modeset_error", output.modeset_failure);
-        try field(json, "hdr", state.hdr_enabled);
-        try field(json, "hdr_level", @as(u16, @backingInt(state.hdr_level)));
-        try field(json, "sdr_white_level", state.sdr_white_level);
-        try field(json, "auto_hdr", state.auto_hdr);
-        try field(json, "auto_hdr_boost", state.auto_hdr_boost);
-        try field(json, "color_filter", @tagName(state.color_filter));
-        try field(json, "color_filter_strength", state.color_filter_strength);
-        try field(json, "color_filter_hw_capable", Output.colorFilterHwCapable(wlr_output));
-        try field(json, "auto_hdr_capable", Output.hdr.capable(wlr_output) and build_options.vulkan_effects);
-        try field(json, "hdr_capable", Output.hdr.capable(wlr_output));
-        try field(json, "hdr_active", Output.hdr.active(wlr_output));
-        try json.objectField("hdr_edid_max_luminance");
-        if (Output.hdr.edidDesiredMaxLuminance(wlr_output)) |luminance| try json.write(luminance) else try json.write(null);
-        var format_buffer: [4]u8 = undefined;
-        try field(json, "render_format", Output.hdr.formatName(wlr_output.render_format, &format_buffer));
-        try json.objectField("supported_primaries");
-        try writeSupportedPrimaries(json, wlr_output.supported_primaries);
-        try json.objectField("supported_transfer_functions");
-        try writeSupportedTransferFunctions(json, wlr_output.supported_transfer_functions);
-        try json.objectField("current_mode");
-        try writeModeState(json, state);
-        try json.objectField("modes");
-        try json.beginArray();
-        var modes = wlr_output.modes.iterator(.forward);
-        while (modes.next()) |mode| {
-            try json.beginObject();
-            try field(json, "width", mode.width);
-            try field(json, "height", mode.height);
-            try field(json, "refresh", @as(f64, @floatFromInt(mode.refresh)) / 1000.0);
-            try field(json, "preferred", mode.preferred);
-            try field(json, "current", switch (state.mode) {
-                .standard => |current| current == mode,
-                else => false,
-            });
-            try json.endObject();
-        }
-        try json.endArray();
+        try field(json, "width", mode.width);
+        try field(json, "height", mode.height);
+        try field(json, "refresh", @as(f64, @floatFromInt(mode.refresh)) / 1000.0);
+        try field(json, "preferred", mode.preferred);
+        try field(json, "current", switch (state.mode) {
+            .standard => |current| current == mode,
+            else => false,
+        });
         try json.endObject();
     }
     try json.endArray();
+    try json.endObject();
 }
 
 fn writeModeState(json: *std.json.Stringify, state: Output.State) !void {

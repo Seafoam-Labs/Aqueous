@@ -20,6 +20,7 @@ pub fn write(json: *std.json.Stringify) !void {
     try field(json, "observation", if (server.wm.state == .idle and !server.wm.scheduled.dirty) "current" else "transitioning");
     try field(json, "active_profile", server.aqueous.output_service.active_profile.slice());
     try field(json, "preview_active", @import("DisplayPreview.zig").active());
+    try field(json, "virtual_outputs_v1", true);
     const service = &server.aqueous.output_service;
     try json.objectField("effective_profile");
     if (Config.effectiveProfile(&service.config, &service.persisted, service.active_profile.slice())) |profile| {
@@ -49,6 +50,7 @@ pub fn write(json: *std.json.Stringify) !void {
         try json.beginObject();
         try field(json, "instance", try std.fmt.bufPrint(&buffer, "{d}", .{o.display_instance}));
         try field(json, "connector", std.mem.span(w.name));
+        try field(json, "virtual", o.virtual);
         try field(json, "connected", true);
         try field(json, "enabled", w.enabled);
         try field(json, "make", if (w.make) |s| @as(?[]const u8, std.mem.span(s)) else null);

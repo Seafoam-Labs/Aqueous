@@ -169,7 +169,7 @@ fn command(line: []const u8) !void {
             const device = try util.gpa.create(wlr.Keyboard);
             device.init(&.{ .name = "aqueous-activity-test-second-seat", .led_update = null }, "activity test second seat keyboard");
             _ = device.setKeymap(server.xkb_config.default_keymap);
-            second_seat.?.attachNewDevice(&device.base, false);
+            second_seat.?.attachNewDevice(&device.base, false, null);
             second_keyboard = device;
         }
         var event: wlr.Keyboard.event.Key = .{ .time_msec = util.msecTimestamp(), .keycode = code, .state = if (pressed == 1) .pressed else .released, .update_state = true };
@@ -207,7 +207,7 @@ fn command(line: []const u8) !void {
             const device = try util.gpa.create(wlr.Keyboard);
             device.init(&.{ .name = "aqueous-activity-test", .led_update = null }, "activity test keyboard");
             _ = device.setKeymap(server.xkb_config.default_keymap);
-            server.input_manager.defaultSeat().attachNewDevice(&device.base, index == 1);
+            server.input_manager.defaultSeat().attachNewDevice(&device.base, index == 1, null);
             keyboards[index] = device;
         }
         var event: wlr.Keyboard.event.Key = .{ .time_msec = util.msecTimestamp(), .keycode = code, .state = if (pressed == 1) .pressed else .released, .update_state = true };
@@ -216,7 +216,7 @@ fn command(line: []const u8) !void {
         if (pointers[index] == null) {
             const device = try util.gpa.create(wlr.Pointer);
             wlr_pointer_init(device, &.{ .name = "aqueous-activity-test" }, "activity test pointer");
-            server.input_manager.defaultSeat().attachNewDevice(&device.base, index == 1);
+            server.input_manager.defaultSeat().attachNewDevice(&device.base, index == 1, null);
             pointers[index] = device;
         }
         var event: wlr.Pointer.event.Button = .{ .device = &pointers[index].?.base, .time_msec = util.msecTimestamp(), .button = code, .state = if (pressed == 1) .pressed else .released };

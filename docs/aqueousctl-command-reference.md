@@ -15,6 +15,8 @@ aqueousctl windows [--json]
 aqueousctl inspect --rule
 aqueousctl scene [--dot]
 aqueousctl outputs [--json]
+aqueousctl virtual-output create [--name NAME] [--json]
+aqueousctl virtual-output remove NAME [--json]
 aqueousctl input devices --json
 aqueousctl input generate-config --device DEVICE_ID --id RULE_ID (--output OUTPUT|--mapping desktop|--disabled) [--write PATH]
 aqueousctl overlay-planes [--json]
@@ -106,6 +108,34 @@ rejected for that connector (`prepare`, `commit`, ...); it is `null` after a
 successful commit. Because reload responses report staged changes while the
 backend commit happens afterwards, a rejected mode/HDR combination is visible
 here and in the compositor log even though the reload itself reported success.
+
+## Create and remove virtual outputs
+
+```sh
+aqueousctl virtual-output create
+aqueousctl virtual-output create --name VIRTUAL-1 --json
+aqueousctl virtual-output remove VIRTUAL-1 --json
+```
+
+`virtual-output create` asks the owner-only output service to allocate a
+headless output. Without `--name`, the backend selects the next `HEADLESS-N`
+name; otherwise the exact requested name is used. New outputs start at
+1920x1080@60Hz. Human output prints the assigned name, while `--json` prints
+the outputd response including the created output metadata.
+
+Names must be nonempty, at most 64 bytes, contain no whitespace, control
+characters, `*` or `?`, and be unique among live outputs. Created outputs are
+ordinary outputs for `outputs.toml`, `op: "set"`, workspaces, mirroring and
+capture. `virtual-output remove NAME` removes only a runtime-created virtual
+output by exact name and lets normal hotplug handling migrate workspaces;
+physical outputs and backend-native headless outputs (such as startup
+`WLR_HEADLESS_OUTPUTS`) cannot be removed this way. Virtual outputs are owned by
+the compositor and remain until removed or the compositor exits.
+
+Native IPC clients negotiate the `virtual_outputs_v1` hello capability and use
+`display.virtual_output.create` and `display.virtual_output.remove`;
+`display.snapshot` marks runtime-created outputs with `"virtual": true`. Both
+operations are rejected while a display preview is active.
 
 `overlay-planes` reports DRM overlay promotion capability, phase, rejection
 reason, candidate details, retry backoff, and promotion/fallback counters.

@@ -12,6 +12,7 @@ const Icon = @import("ToplevelIcon.zig");
 const Codec = @import("IpcProtocol.zig");
 const Shell = @import("ShellManager.zig");
 const Types = @import("ShellCommand.zig");
+const OutputManager = @import("OutputManager.zig");
 const server = &@import("main.zig").server;
 const log = std.log.scoped(.ipc);
 extern fn getenv([*:0]const u8) ?[*:0]const u8;
@@ -329,10 +330,10 @@ pub const Client = struct {
                     .max_clients = 16,
                     .max_state_bytes = Codec.max_batch / 2,
                     .max_depth = Codec.max_depth,
-                    .capabilities = .{ .state = true, .commands = commands, .keyboard = commands, .overview = commands, .semantic_state_v1 = true, .workspace_switcher_v1 = commands, .global_window_switcher_v1 = commands, .config_reload = commands, .shortcut_inhibition = true, .unmanaged_windows = true, .icon_metadata = true, .window_order = true, .window_decorations = commands, .icon_fetch = true, .display_observation_v1 = true, .candidate_impact_v1 = true, .display_preview_v1 = true, .display_preview_commit_v1 = true, .display_preview_hardware = !@import("build_options").display_preview_acceptance, .display_preview_completion_v1 = true, .display_preview_feature_policy_v1 = true, .display_preview_acceptance_build = @import("build_options").display_preview_acceptance },
+                    .capabilities = .{ .state = true, .commands = commands, .keyboard = commands, .overview = commands, .semantic_state_v1 = true, .workspace_switcher_v1 = commands, .global_window_switcher_v1 = commands, .config_reload = commands, .shortcut_inhibition = true, .unmanaged_windows = true, .icon_metadata = true, .window_order = true, .window_decorations = commands, .icon_fetch = true, .display_observation_v1 = true, .candidate_impact_v1 = true, .display_preview_v1 = true, .display_preview_commit_v1 = true, .display_preview_hardware = !@import("build_options").display_preview_acceptance, .display_preview_completion_v1 = true, .display_preview_feature_policy_v1 = true, .display_preview_acceptance_build = @import("build_options").display_preview_acceptance, .virtual_outputs_v1 = commands },
                 });
             },
-            .@"display.candidate", .@"display.snapshot", .@"display.preview.features", .@"display.preview.evidence", .@"display.preview.begin", .@"display.preview.status", .@"display.preview.revert", .@"display.preview.authorize", .@"display.preview.finalize" => {
+            .@"display.candidate", .@"display.snapshot", .@"display.preview.features", .@"display.preview.evidence", .@"display.preview.begin", .@"display.preview.status", .@"display.preview.revert", .@"display.preview.authorize", .@"display.preview.finalize", .@"display.virtual_output.create", .@"display.virtual_output.remove" => {
                 if (server.lock_manager.state != .unlocked) return client.reject(req.id, "locked");
                 if (server.aqueous.mode != .internal) return client.reject(req.id, "unsupported");
                 const keys: []const []const u8 = switch (op) {
@@ -341,6 +342,7 @@ pub const Client = struct {
                     .@"display.preview.begin" => &.{ "expected_generation", "candidate_digest", "display_revision", "wm_source", "outputs_source" },
                     .@"display.preview.authorize" => &.{ "token", "operation_id", "candidate_digest", "expected_generation", "wm_source", "outputs_source" },
                     .@"display.preview.finalize" => &.{ "token", "operation_id" },
+                    .@"display.virtual_output.create", .@"display.virtual_output.remove" => &.{"name"},
                     else => &.{"token"},
                 };
                 Codec.only(req.params, keys) catch return client.reject(req.id, "invalid");
@@ -364,6 +366,33 @@ pub const Client = struct {
                         const token = Codec.string(req.params, "token") catch return client.reject(req.id, "invalid");
                         if (op == .@"display.preview.revert") Preview.requestRevert(token) catch |err| return client.reject(req.id, @errorName(err));
                         Preview.writeStatus(&json, token) catch |err| return client.reject(req.id, @errorName(err));
+                    },
+                    .@"display.virtual_output.create" => {
+                        const name: ?[]const u8 = if (req.params.get("name")) |value| blk: {
+                            if (value != .string or value.string.len > 1024 or std.mem.indexOfScalar(u8, value.string, 0) != null) return client.reject(req.id, "invalid");
+                            break :blk value.string;
+                        } else null;
+                        const created = OutputManager.createHeadlessOutput(.{ .name = name }) catch |err| return client.reject(req.id, switch (err) {
+                            error.InvalidName => "invalid_name",
+                            error.InvalidMode => "invalid_mode",
+                            error.OutputAlreadyExists => "output_already_exists",
+                            error.TooManyOutputs => "too_many_outputs",
+                            error.HeadlessBackendUnavailable => "headless_backend_unavailable",
+                            error.OutputCreationFailed => "output_creation_failed",
+                            error.DisplayPreviewBusy => "display_preview_busy",
+                            error.OutOfMemory => "out_of_memory",
+                        });
+                        json.write(.{ .name = created.policyName() }) catch return client.reject(req.id, "encoding_failed");
+                    },
+                    .@"display.virtual_output.remove" => {
+                        const name = Codec.string(req.params, "name") catch return client.reject(req.id, "invalid");
+                        if (!OutputManager.validVirtualOutputName(name)) return client.reject(req.id, "invalid_name");
+                        OutputManager.removeHeadlessOutput(name) catch |err| return client.reject(req.id, switch (err) {
+                            error.OutputNotFound => "output_not_found",
+                            error.NotVirtualOutput => "not_virtual_output",
+                            error.DisplayPreviewBusy => "display_preview_busy",
+                        });
+                        json.write(.{ .name = name }) catch return client.reject(req.id, "encoding_failed");
                     },
                     else => unreachable,
                 }

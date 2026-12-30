@@ -1087,6 +1087,9 @@
         "preview_active": {
           "type": "boolean"
         },
+        "virtual_outputs_v1": {
+          "type": "boolean"
+        },
         "effective_profile": {
           "type": [
             "object",
@@ -1131,6 +1134,9 @@
         },
         "connector": {
           "type": "string"
+        },
+        "virtual": {
+          "type": "boolean"
         },
         "connected": {
           "type": "boolean"

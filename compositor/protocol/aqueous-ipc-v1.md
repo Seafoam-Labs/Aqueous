@@ -76,6 +76,8 @@ connection; emit a bounded error first only when safely possible.
 | `ack` | `{"delivery":"N"}` | `{"acked":"N"}` |
 | `display.preview.features` | Empty object; negotiate `display_preview_feature_policy_v1` | Versioned per-output capability, selection, preservation/transition support |
 | `display.preview.evidence` | `{"token":"LEASE"}`; same capability | Versioned baseline/target, observed color/VRR state, presentation progress |
+| `display.virtual_output.create` | Optional `{"name":"NAME"}`; negotiate `virtual_outputs_v1` | `{"name":"ASSIGNED"}` |
+| `display.virtual_output.remove` | `{"name":"NAME"}`; same capability | `{"name":"NAME"}` |
 | `command` | `{"action":"NAME","fields":{...}}` | `{"status":"applied","sequence":"N"}` or `accepted` |
 
 All post-hello requests additionally contain top-level `"session":"TOKEN"`.
@@ -304,6 +306,44 @@ restrict connectors and feature selections. Use per-output/per-feature results
 and candidate admission to determine whether a particular operation is supported. A successful presentation proves completion, not HDR appearance or
 variable panel refresh.
 
+
+### Explicit virtual outputs
+
+Optional hello capability `virtual_outputs_v1` advertises immediate runtime
+virtual-output management on the request connection. It is advertised only
+when commands are permitted; clients must tolerate its absence on older
+compositors. These operations change live runtime outputs, not staged
+configuration or `outputs.toml`.
+
+`display.virtual_output.create` accepts an optional `name` and allocates one
+headless output immediately. Without a name the compositor selects the next
+`HEADLESS-N` name. Names are 1–64 bytes, contain no whitespace or control
+characters, `*` or `?`, and must be unique among live outputs. The result
+contains only the assigned `name`; read full metadata and placement from a
+following `display.snapshot`. New outputs start enabled at 1920x1080@60Hz and
+are ordinary outputs for configuration, workspaces, mirroring and capture.
+
+`display.virtual_output.remove` requires an exact `name` for a runtime-created
+virtual output and destroys it through normal output removal. Backend-native
+headless outputs (for example `WLR_HEADLESS_OUTPUTS` at startup) and physical
+outputs are not virtual and return `not_virtual_output`. Removal migrates
+workspaces through ordinary hotplug cleanup. Virtual outputs are not persisted
+and are not owned by the connection that created them; they remain until
+removed or the compositor exits.
+
+Both operations require an unlocked session in internal mode and are rejected
+with `display_preview_busy` while a display preview lease is active. They share
+`locked`, `unsupported`, `stale_session`, `busy`, `invalid` and framing handling
+with other display operations. Create errors also include `invalid_name`,
+`output_already_exists`, `too_many_outputs`, `headless_backend_unavailable`,
+`output_creation_failed` and `out_of_memory`; remove errors include
+`invalid_name`, `output_not_found` and `not_virtual_output`.
+
+`display.snapshot` includes `"virtual_outputs_v1": true` and marks every output
+with `"virtual": true|false`; older compositors omit both additive fields. The
+result shape is defined in [aqueous-display-v1.schema.json](aqueous-display-v1.schema.json).
+The output service's `create_virtual`, `remove_virtual` and `list` compatibility
+interface exposes the same lifecycle and includes `virtual` in output entries.
 
 ### Optional unmanaged surface observation
 

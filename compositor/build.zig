@@ -332,6 +332,14 @@ pub fn build(b: *Build) !void {
     }
 
     {
+        const step = b.step("test-virtual-outputs", "Headless explicit virtual output lifecycle, configuration and pointer suggestions");
+        const command = b.addSystemCommand(&.{"python3"});
+        command.addFileArg(b.path("scripts/test-virtual-outputs.py"));
+        command.step.dependOn(b.getInstallStep());
+        step.dependOn(&command.step);
+    }
+
+    {
         const river = b.addExecutable(.{
             .name = "aqueous",
             .root_module = b.createModule(.{

@@ -74,8 +74,11 @@ desktop. Hardware feature acceptance is separate from headless testing.
 
 The additive observation and result contracts are defined in the
 [helper schema](aqueous-config-additions-v1.schema.json); protected collection
-requests are documented in [PROTECTED_COLLECTIONS.md](PROTECTED_COLLECTIONS.md). For recoverable
-results use `apply --result v1 --operation-id ID`; query lost replies with
+requests are documented in [PROTECTED_COLLECTIONS.md](PROTECTED_COLLECTIONS.md).
+The native observation pass-through may also include the additive
+`virtual_outputs_v1` marker and per-output `virtual` boolean when the running
+compositor advertises explicit virtual outputs; older compositors omit them.
+For recoverable results use `apply --result v1 --operation-id ID`; query lost replies with
 `operation-status --operation-id ID`. The shared document and journal sources
 now live at `compositor/aqueous/ConfigDocument.zig` and `ConfigTransaction.zig`;
 backend imports retain their compatibility wrapper.
