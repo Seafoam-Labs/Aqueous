@@ -1058,6 +1058,7 @@ pub fn destroy(window: *Window) void {
 
 /// Assign this window to the given workspace, removing it from any previous one.
 pub fn setWorkspace(window: *Window, workspace: *Workspace) void {
+    server.aqueous.cancelSessionWindowRestore(@bitCast(window.ref));
     window.forgetOutputHome();
     window.assignWorkspace(workspace);
 }
@@ -1093,6 +1094,7 @@ fn assignWorkspace(window: *Window, workspace: *Workspace) void {
 
 /// Remove this window from its workspace, if any.
 pub fn clearWorkspace(window: *Window) void {
+    server.aqueous.cancelSessionWindowRestore(@bitCast(window.ref));
     window.forgetOutputHome();
     window.output_recovery = null;
     if (window.workspace == null) return;
