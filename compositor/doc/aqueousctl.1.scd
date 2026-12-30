@@ -110,7 +110,7 @@ aqueous_shell_manager_v1 protocol for live state and typed policy actions.
 	outputs start at 1920x1080@60Hz. Human output prints the assigned name;
 	*--json* prints the outputd response including the created output
 	metadata. Names must be nonempty, at most 64 bytes, contain no
-	whitespace, control characters, '*' or '?', and be unique among live
+	whitespace, control characters, '\*' or '?', and be unique among live
 	outputs.
 
 *virtual-output remove NAME [--json]*
