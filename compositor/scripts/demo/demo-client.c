@@ -4,9 +4,12 @@
 // and animated media player window. Rendered with Cairo into shared memory.
 //
 // Usage:
-//   demo-client background
+//   demo-client background [wallpaper.png]
 //   demo-client game
 //   demo-client media
+//
+// The optional background image (or AQUEOUS_DEMO_WALLPAPER) replaces the
+// animated gradient with a cover-fitted PNG.
 
 #define _POSIX_C_SOURCE 200809L
 #define _GNU_SOURCE
@@ -299,6 +302,30 @@ static void draw_wallpaper(cairo_t *cr, int width, int height) {
     cairo_pattern_destroy(vignette);
 }
 
+/* Cover-fit a wallpaper image into the background surface, preserving aspect. */
+static void draw_wallpaper_image(cairo_t *cr, int width, int height, cairo_surface_t *image) {
+    int iw = cairo_image_surface_get_width(image);
+    int ih = cairo_image_surface_get_height(image);
+    if (iw <= 0 || ih <= 0) {
+        draw_wallpaper(cr, width, height);
+        return;
+    }
+    double scale = fmax((double)width / iw, (double)height / ih);
+    double dw = iw * scale;
+    double dh = ih * scale;
+    double ox = ((double)width - dw) / 2.0;
+    double oy = ((double)height - dh) / 2.0;
+    cairo_save(cr);
+    cairo_rectangle(cr, 0, 0, width, height);
+    cairo_clip(cr);
+    cairo_translate(cr, ox, oy);
+    cairo_scale(cr, scale, scale);
+    cairo_set_source_surface(cr, image, 0, 0);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+    cairo_paint(cr);
+    cairo_restore(cr);
+}
+
 /* ------------------------------------------------------------------------- */
 /* Layer-shell background                                                    */
 /* ------------------------------------------------------------------------- */
@@ -307,6 +334,7 @@ struct background_state {
     struct wl_surface *surface;
     struct zwlr_layer_surface_v1 *layer_surface;
     struct shm_buffer *buffer;
+    cairo_surface_t *image;
     int width;
     int height;
     bool configured;
@@ -325,7 +353,8 @@ static void background_configure(void *data, struct zwlr_layer_surface_v1 *layer
         bg->height = new_height;
         cairo_surface_t *surface = shm_buffer_surface(bg->buffer);
         cairo_t *cr = cairo_create(surface);
-        draw_wallpaper(cr, new_width, new_height);
+        if (bg->image) draw_wallpaper_image(cr, new_width, new_height, bg->image);
+        else draw_wallpaper(cr, new_width, new_height);
         cairo_destroy(cr);
         cairo_surface_destroy(surface);
     }
@@ -346,8 +375,17 @@ static const struct zwlr_layer_surface_v1_listener background_listener = {
     .closed = background_closed,
 };
 
-static int run_background(void) {
+static int run_background(const char *image_path) {
     struct background_state bg = {0};
+    if (image_path && image_path[0]) {
+        bg.image = cairo_image_surface_create_from_png(image_path);
+        if (cairo_surface_status(bg.image) != CAIRO_STATUS_SUCCESS) {
+            fprintf(stderr, "demo-client: cannot load wallpaper %s: %s\n", image_path,
+                    cairo_status_to_string(cairo_surface_status(bg.image)));
+            cairo_surface_destroy(bg.image);
+            bg.image = NULL;
+        }
+    }
     bg.surface = wl_compositor_create_surface(compositor);
     bg.layer_surface = zwlr_layer_shell_v1_get_layer_surface(
         layer_shell, bg.surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, "aqueous-demo-wallpaper");
@@ -366,6 +404,7 @@ static int run_background(void) {
     shm_buffer_destroy(bg.buffer);
     zwlr_layer_surface_v1_destroy(bg.layer_surface);
     wl_surface_destroy(bg.surface);
+    if (bg.image) cairo_surface_destroy(bg.image);
     return 0;
 }
 
@@ -1110,7 +1149,7 @@ done:
 /* ------------------------------------------------------------------------- */
 
 static void print_usage(const char *program) {
-    fprintf(stderr, "usage: %s background | game | media\n", program);
+    fprintf(stderr, "usage: %s background [wallpaper.png] | game | media\n", program);
 }
 
 int main(int argc, char **argv) {
@@ -1139,7 +1178,8 @@ int main(int argc, char **argv) {
             fprintf(stderr, "demo-client: layer shell unavailable\n");
             return 1;
         }
-        result = run_background();
+        const char *wallpaper = argc >= 3 ? argv[2] : getenv("AQUEOUS_DEMO_WALLPAPER");
+        result = run_background(wallpaper);
     } else if (strcmp(argv[1], "game") == 0) {
         result = run_xdg_window(SCENE_GAME, "aqueous.demo.game", "Stardrift");
     } else if (strcmp(argv[1], "media") == 0) {

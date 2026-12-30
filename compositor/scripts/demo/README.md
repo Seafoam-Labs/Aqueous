@@ -1,7 +1,9 @@
 # Aqueous demo recording
 
 `record-demo.py` produces the feature-tour GIF embedded at the top of the
-top-level README (`docs/aqueous-demo.gif`).
+top-level README (`docs/aqueous-demo-seafoam.gif`, recorded with `--wallpaper
+/usr/share/backgrounds/devario-backgrounds/chel_scuba.png --max-colors 192
+--lossy 110`). The gradient-wallpaper variant remains at `docs/aqueous-demo.gif`.
 
 The script starts a private headless Vulkan Aqueous session (no host Wayland
 display, XWayland disabled, its own runtime/config/home under a work
@@ -62,4 +64,16 @@ python3 compositor/scripts/demo/record-demo.py --output docs/aqueous-demo.gif \
 Useful options: `--mp4 PATH` writes an H.264 companion; `--frames-only` stops
 after processed frames; `--work-dir DIR --keep-work` preserves raw frames,
 processed frames, and per-process logs for inspection; `--compositor PATH` and
-`--ctl PATH` select alternate binaries.
+`--ctl PATH` select alternate binaries; `--wallpaper PATH` paints a cover-fitted
+PNG on the background layer instead of the built-in animated gradient, for
+example:
+
+```sh
+python3 compositor/scripts/demo/record-demo.py \
+    --wallpaper /usr/share/backgrounds/devario-backgrounds/chel_scuba.png \
+    --max-colors 192 --lossy 110 \
+    --output docs/aqueous-demo-seafoam.gif
+```
+
+`docs/aqueous-demo-seafoam.gif` is that variant (1024×576, 38.7 s, 9.38 MiB);
+the default `docs/aqueous-demo.gif` keeps the built-in animated gradient.

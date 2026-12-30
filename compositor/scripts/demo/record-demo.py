@@ -717,7 +717,7 @@ def compile_demo_client(work: Path, scene_env: dict) -> Path:
     return target
 
 
-def launch_scene(scene: Scene, demo_client: Path) -> None:
+def launch_scene(scene: Scene, demo_client: Path, wallpaper: Path | None = None) -> None:
     scene.launch("compositor", [
         scene.compositor, "-no-xwayland", "-log-level", "info", "-c", "true",
     ])
@@ -737,7 +737,10 @@ def launch_scene(scene: Scene, demo_client: Path) -> None:
         raise RuntimeError("compositor did not create a Wayland socket")
     scene.env["WAYLAND_DISPLAY"] = socket.name
 
-    scene.launch("background", [demo_client, "background"])
+    background = [demo_client, "background"]
+    if wallpaper is not None:
+        background.append(str(wallpaper))
+    scene.launch("background", background)
     time.sleep(0.25)
 
     conf = DEMO_DIR / "ghostty-demo.conf"
@@ -1003,6 +1006,9 @@ def main() -> int:
                         help="optional gifsicle path for -O3 --lossy optimization")
     parser.add_argument("--no-gifsicle", action="store_true")
     parser.add_argument("--lossy", type=int, default=100)
+    parser.add_argument("--wallpaper", type=Path, default=None,
+                        help="optional PNG wallpaper for the background layer "
+                             "(default: the built-in animated gradient)")
     parser.add_argument("--compositor", type=Path, default=None)
     parser.add_argument("--ctl", type=Path, default=None)
     parser.add_argument("--work-dir", type=Path, default=None)
@@ -1054,13 +1060,17 @@ def main() -> int:
     if height % 2:
         height += 1
 
+    wallpaper = args.wallpaper.resolve() if args.wallpaper else None
+    if wallpaper is not None and not wallpaper.is_file():
+        raise SystemExit(f"record-demo: wallpaper not found: {wallpaper}")
+
     scene = Scene(work, compositor, ctl)
     recorder: FrameRecorder | None = None
     try:
         print("[demo] building visual clients...", flush=True)
         demo_client = compile_demo_client(work, scene.env)
         print("[demo] launching nested headless session...", flush=True)
-        launch_scene(scene, demo_client)
+        launch_scene(scene, demo_client, wallpaper)
         print("[demo] recording...", flush=True)
         recorder = FrameRecorder(scene, frames_dir, args.capture_fps)
         recorder.start()

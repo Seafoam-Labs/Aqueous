@@ -2,7 +2,7 @@
 
 **A visually expressive Wayland compositor that keeps the fast path fast.**
 
-![Aqueous feature demo: ten layouts, compositor-owned motion, blur and opacity, workspace overview, Game Mode, pinboard, and live colorblind filters](docs/aqueous-demo.gif)
+![Aqueous feature demo on the Seafoam Labs wallpaper: ten layouts, compositor-owned motion, blur and opacity, workspace overview, Game Mode, pinboard, and live colorblind filters](docs/aqueous-demo-seafoam.gif)
 
 Aqueous combines a native tiling window manager, fluid compositor-side motion,
 and Aqueous-owned Vulkan effects in one Zig process. It is designed for desktops
