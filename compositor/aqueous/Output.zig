@@ -252,6 +252,9 @@ adaptive_sync_test: if (build_options.output_retry_testing) struct {
 
 /// Session-scoped identity, never reused after disconnect.
 display_instance: u64 = 0,
+/// Created through the explicit runtime virtual-output path. Backend-native
+/// headless outputs (for example WLR_BACKENDS=headless) remain false.
+virtual: bool = false,
 
 /// Set to null when the wlr_output is destroyed.
 shell_id: u64 = 0,

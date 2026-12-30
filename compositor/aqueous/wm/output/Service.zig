@@ -482,7 +482,7 @@ fn handleRetryTest(service: *Service, client: *Client, request: std.json.ObjectM
     if (comptime !build_options.output_retry_testing) unreachable;
     const action = jsonString(request.get("action")) orelse "status";
     if (std.mem.eql(u8, action, "create")) {
-        _ = OutputManager.createHeadlessOutput(.{
+        _ = OutputManager.createHeadlessOutputForTest(.{
             .name = jsonString(request.get("name")),
             // Preserve the fixture's original 1280x720 refresh-less output.
             .width = 1280,
@@ -493,15 +493,17 @@ fn handleRetryTest(service: *Service, client: *Client, request: std.json.ObjectM
             error.OutputAlreadyExists => "output already exists",
             error.HeadlessBackendUnavailable => "headless backend required",
             error.TooManyOutputs => "too many outputs",
+            error.DisplayPreviewBusy => "display preview busy",
             else => "output allocation failed",
         });
         return service.sendStatic(client, "{\"ok\":true}\n");
     }
     if (std.mem.eql(u8, action, "destroy")) {
         const name = jsonString(request.get("name")) orelse return service.sendError(client, "missing name");
-        OutputManager.removeHeadlessOutput(name) catch |err| return service.sendError(client, switch (err) {
+        OutputManager.removeHeadlessOutputForTest(name) catch |err| return service.sendError(client, switch (err) {
             error.OutputNotFound => "output not found",
             error.NotVirtualOutput => "headless output required",
+            error.DisplayPreviewBusy => "display preview busy",
         });
         return service.sendStatic(client, "{\"ok\":true}\n");
     }
@@ -615,6 +617,7 @@ fn handleCreateVirtual(service: *Service, client: *Client, request: std.json.Obj
         error.TooManyOutputs => "too many outputs",
         error.HeadlessBackendUnavailable => "headless backend unavailable",
         error.OutputCreationFailed => "output creation failed",
+        error.DisplayPreviewBusy => "display preview busy",
         error.OutOfMemory => "out of memory",
     });
     var buffer: [max_response]u8 = undefined;
@@ -636,6 +639,7 @@ fn handleRemoveVirtual(service: *Service, client: *Client, request: std.json.Obj
     OutputManager.removeHeadlessOutput(name) catch |err| return service.sendError(client, switch (err) {
         error.OutputNotFound => "output not found",
         error.NotVirtualOutput => "output is not a virtual output",
+        error.DisplayPreviewBusy => "display preview busy",
     });
     var buffer: [512]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buffer);
@@ -1036,6 +1040,7 @@ fn writeOutput(json: *std.json.Stringify, output: *Output) !void {
     const state = output.scheduled;
     try json.beginObject();
     try field(json, "name", std.mem.span(wlr_output.name));
+    try field(json, "virtual", output.virtual);
     try optionalField(json, "make", wlr_output.make);
     try optionalField(json, "model", wlr_output.model);
     try optionalField(json, "serial", wlr_output.serial);

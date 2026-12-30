@@ -18,17 +18,26 @@ aqueousctl virtual-output create --name VIRTUAL-1 --json
 aqueousctl virtual-output remove VIRTUAL-1
 ```
 
-The outputd socket also accepts the corresponding `create_virtual` and
-`remove_virtual` operations. A created output is an ordinary output: configure
-it through the usual output rules (`outputs.toml` with `[[output]] name = ...`),
-`op: "set"`, workspaces, mirroring and capture. Names must be nonempty (at most
-64 bytes), contain no whitespace, control characters, `*` or `?`, and be unique
-among live outputs. `remove_virtual` matches an exact live headless output name
-and leaves normal hotplug cleanup to migrate workspaces; virtual outputs are not
-owned by the client connection that created them and remain until removed or
-the compositor exits. Zero-output startup is supported: the first runtime
-virtual output uses the ordinary hotplug transaction rather than the fatal
-startup modeset probe.
+Native IPC clients negotiate the `virtual_outputs_v1` hello capability and use
+the typed `display.virtual_output.create` (optional `name`) and
+`display.virtual_output.remove` (`name`) operations. `display.snapshot` includes
+`"virtual_outputs_v1": true` and marks runtime-created outputs with
+`"virtual": true`. The outputd socket also accepts the corresponding
+`create_virtual` and `remove_virtual` operations and reports `virtual` in output
+entries.
+
+A created output is an ordinary output: configure it through the usual output
+rules (`outputs.toml` with `[[output]] name = ...`), `op: "set"`, workspaces,
+mirroring and capture. Names must be nonempty (at most 64 bytes), contain no
+whitespace, control characters, `*` or `?`, and be unique among live outputs.
+Removal matches an exact runtime-created virtual output; backend-native headless
+outputs (such as startup `WLR_HEADLESS_OUTPUTS`) and physical outputs are not
+virtual and cannot be removed this way. Removal leaves normal hotplug cleanup to
+migrate workspaces, and virtual outputs are not owned by the client connection
+that created them and remain until removed or the compositor exits. Creation and
+removal are rejected while a display preview is active. Zero-output startup is
+supported: the first runtime virtual output uses the ordinary hotplug transaction
+rather than the fatal startup modeset probe.
 
 Virtual pointer clients that suggest an output are mapped to that output when
 it is live and policy-exposed; unavailable or destroyed suggestions leave the

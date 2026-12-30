@@ -126,10 +126,16 @@ the outputd response including the created output metadata.
 Names must be nonempty, at most 64 bytes, contain no whitespace, control
 characters, `*` or `?`, and be unique among live outputs. Created outputs are
 ordinary outputs for `outputs.toml`, `op: "set"`, workspaces, mirroring and
-capture. `virtual-output remove NAME` removes only a live headless output by
-exact name and lets normal hotplug handling migrate workspaces; physical
-outputs cannot be removed this way. Virtual outputs are owned by the
-compositor and remain until removed or the compositor exits.
+capture. `virtual-output remove NAME` removes only a runtime-created virtual
+output by exact name and lets normal hotplug handling migrate workspaces;
+physical outputs and backend-native headless outputs (such as startup
+`WLR_HEADLESS_OUTPUTS`) cannot be removed this way. Virtual outputs are owned by
+the compositor and remain until removed or the compositor exits.
+
+Native IPC clients negotiate the `virtual_outputs_v1` hello capability and use
+`display.virtual_output.create` and `display.virtual_output.remove`;
+`display.snapshot` marks runtime-created outputs with `"virtual": true`. Both
+operations are rejected while a display preview is active.
 
 `overlay-planes` reports DRM overlay promotion capability, phase, rejection
 reason, candidate details, retry backoff, and promotion/fallback counters.

@@ -97,6 +97,27 @@ def main():
         assert value.get('ok'), value
         return value
 
+    def native(op, *, expect_ok=True, **params):
+        path = next((active['runtime'] / 'aqueous').glob('*/ipc.sock'))
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(5)
+            client.connect(str(path))
+            with client.makefile('r') as response:
+                def send(serial, name, values, session=None, ok=True):
+                    message = dict(ipc=1, id=str(serial), op=name, params=values)
+                    if session is not None:
+                        message['session'] = session
+                    client.sendall(json.dumps(message).encode() + b'\n')
+                    reply = json.loads(response.readline())
+                    if ok:
+                        assert reply.get('ok'), reply
+                        return reply['result']
+                    assert not reply.get('ok'), reply
+                    return reply['error']['code']
+                hello = send(1, 'hello', {})
+                assert hello['capabilities']['virtual_outputs_v1'] is True, hello
+                return send(2, op, params, hello['session'], expect_ok)
+
     def virtual_outputs():
         return [o for o in request(op='list')['outputs'] if o['name'].startswith(('VIRTUAL-', 'HEADLESS-'))]
 
@@ -137,6 +158,18 @@ def main():
         compositor = start('zero-output', work / 'runtime', headless_outputs=0)
         assert request(op='list')['outputs'] == []
         assert ctl('outputs', '--json') == []
+        observation = native('display.snapshot')
+        assert observation['virtual_outputs_v1'] is True and observation['outputs'] == [], observation
+        assert native('display.virtual_output.create', name='bad*name', expect_ok=False) == 'invalid_name'
+        assert native('display.virtual_output.remove', name='MISSING', expect_ok=False) == 'output_not_found'
+        assert native('display.virtual_output.create', name='IPC-VIRTUAL') == {'name': 'IPC-VIRTUAL'}
+        assert native('display.virtual_output.create', name='IPC-VIRTUAL', expect_ok=False) == 'output_already_exists'
+        wait(lambda: output_named('IPC-VIRTUAL') is not None, 'IPC virtual output missing')
+        observation = native('display.snapshot')
+        ipc_output = next(o for o in observation['outputs'] if o['connector'] == 'IPC-VIRTUAL')
+        assert ipc_output['virtual'] is True, ipc_output
+        assert native('display.virtual_output.remove', name='IPC-VIRTUAL') == {'name': 'IPC-VIRTUAL'}
+        wait(lambda: output_named('IPC-VIRTUAL') is None, 'IPC virtual output not removed')
 
         created = run([args.ctl.resolve(), 'virtual-output', 'create', '--name', 'VIRTUAL-1'])
         assert created.stdout.strip() == 'VIRTUAL-1', created.stdout
@@ -207,6 +240,8 @@ def main():
         compositor = start('reuse-headless', work / 'runtime', headless_outputs=1)
         initial = [o['name'] for o in request(op='list')['outputs']]
         assert len(initial) == 1, initial
+        assert native('display.virtual_output.remove', name=initial[0], expect_ok=False) == 'not_virtual_output'
+        assert output_named(initial[0]) is not None, 'startup headless output was removed'
         added = request(op='create_virtual')
         assert added['name'] not in initial, added
         wait(lambda: sorted(o['name'] for o in request(op='list')['outputs']) ==

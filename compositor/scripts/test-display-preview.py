@@ -171,6 +171,9 @@ with tempfile.TemporaryDirectory(prefix='aq-preview-') as tmp:
         lease=begin(c,x=125)
         token=lease['token']; wait(lambda: status(token)['state']=='previewing')
         assert model()['outputs'][0]['actual']['x']==125
+        assert query.capabilities['capabilities']['virtual_outputs_v1']
+        assert query.call('display.virtual_output.create',dict(name='PREVIEW-VIRTUAL'),ok=False)['error']['code']=='display_preview_busy'
+        assert query.call('display.virtual_output.remove',dict(name=model()['outputs'][0]['connector']),ok=False)['error']['code']=='display_preview_busy'
         evidence=query.call('display.preview.evidence',dict(token=token))['result'];VALIDATOR.validate(evidence)
         assert all(o['observed']['target_matches'] and o['observed']['color_matches'] and o['observed']['presented'] for o in evidence['outputs'])
         assert helper_call('preview-features',flags=('--token',token))['preview_evidence']==evidence

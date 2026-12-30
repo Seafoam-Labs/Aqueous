@@ -44,12 +44,14 @@ pub const VirtualOutputError = error{
     TooManyOutputs,
     HeadlessBackendUnavailable,
     OutputCreationFailed,
+    DisplayPreviewBusy,
     OutOfMemory,
 };
 
 pub const RemoveVirtualOutputError = error{
     OutputNotFound,
     NotVirtualOutput,
+    DisplayPreviewBusy,
 };
 
 /// Synchronous context for a headless output requested through
@@ -186,7 +188,7 @@ pub fn findHeadlessBackend(backend: *wlr.Backend) ?*wlr.Backend {
     return search.found;
 }
 
-fn validVirtualOutputName(name: []const u8) bool {
+pub fn validVirtualOutputName(name: []const u8) bool {
     if (name.len == 0 or name.len > 64) return false;
     for (name) |char| {
         if (char <= 0x20 or char == 0x7f or char == '*' or char == '?') return false;
@@ -204,6 +206,17 @@ fn hasLiveOutputName(name: []const u8) bool {
 }
 
 pub fn createHeadlessOutput(options: VirtualOutputCreateOptions) VirtualOutputError!*Output {
+    if (@import("DisplayPreview.zig").active()) return error.DisplayPreviewBusy;
+    return createHeadlessOutputInternal(options);
+}
+
+/// Test-only fault injection bypasses the display-preview guard so preview
+/// rollback can be exercised against real hotplug events.
+pub fn createHeadlessOutputForTest(options: VirtualOutputCreateOptions) VirtualOutputError!*Output {
+    return createHeadlessOutputInternal(options);
+}
+
+fn createHeadlessOutputInternal(options: VirtualOutputCreateOptions) VirtualOutputError!*Output {
     if (pending_virtual_create != null) return error.OutputCreationFailed;
     if (options.width <= 0 or options.height <= 0) return error.InvalidMode;
 
@@ -249,11 +262,22 @@ pub fn createHeadlessOutput(options: VirtualOutputCreateOptions) VirtualOutputEr
 }
 
 pub fn removeHeadlessOutput(name: []const u8) RemoveVirtualOutputError!void {
+    if (@import("DisplayPreview.zig").active()) return error.DisplayPreviewBusy;
+    return removeHeadlessOutputNamed(name, true);
+}
+
+/// Test-only fault injection can remove backend-native headless outputs during
+/// an active preview so partial rollback and recovery paths stay testable.
+pub fn removeHeadlessOutputForTest(name: []const u8) RemoveVirtualOutputError!void {
+    return removeHeadlessOutputNamed(name, false);
+}
+
+fn removeHeadlessOutputNamed(name: []const u8, require_virtual: bool) RemoveVirtualOutputError!void {
     var it = server.om.outputs.iterator(.forward);
     while (it.next()) |output| {
         const wlr_output = output.wlr_output orelse continue;
         if (!std.mem.eql(u8, name, std.mem.span(wlr_output.name))) continue;
-        if (!wlr_output.isHeadless()) return error.NotVirtualOutput;
+        if (!wlr_output.isHeadless() or (require_virtual and !output.virtual)) return error.NotVirtualOutput;
         wlr_output.destroy();
         return;
     }
@@ -301,7 +325,10 @@ fn handleNewOutput(_: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) void {
         return;
     };
     if (pending) |request| {
-        if (wlr_output.isHeadless()) request.output = output;
+        if (wlr_output.isHeadless()) {
+            output.virtual = true;
+            request.output = output;
+        }
     }
     server.aqueous.output_service.outputsChanged(true);
 }

@@ -114,10 +114,11 @@ aqueous_shell_manager_v1 protocol for live state and typed policy actions.
 	outputs.
 
 *virtual-output remove NAME [--json]*
-	Remove the live headless output with the exact name NAME. Workspaces
-	migrate through normal hotplug cleanup. Physical outputs are never
-	removed. Virtual outputs belong to the compositor, not to the client
-	connection that created them, and remain until removed or the
+	Remove the runtime-created virtual output with the exact name NAME.
+	Workspaces migrate through normal hotplug cleanup. Physical outputs and
+	backend-native headless outputs (such as startup WLR_HEADLESS_OUTPUTS)
+	are never removed. Virtual outputs belong to the compositor, not to the
+	client connection that created them, and remain until removed or the
 	compositor exits.
 
 *outputs*
