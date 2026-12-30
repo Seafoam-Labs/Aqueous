@@ -124,6 +124,14 @@ wait_marker() {
     die "timed out waiting for $marker"
 }
 
+# The fixture reads the file as soon as it exists, so it must not appear empty.
+send_pointer_command() {
+    local path=$1
+    shift
+    printf '%s\n' "$*" >"$path.tmp"
+    mv "$path.tmp" "$path"
+}
+
 window_json() {
     local app_id=$1
     XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY="$socket" \
@@ -220,9 +228,9 @@ run_case() {
             die "$app_id unexpectedly started floating"
     fi
 
-    printf '%d %d %d %d\n' \
+    send_pointer_command "$sync_dir/move" \
         $((initial_x + 40)) $((initial_y + 40)) \
-        $((initial_x + 100)) $((initial_y + 80)) >"$sync_dir/move"
+        $((initial_x + 100)) $((initial_y + 80))
     wait_marker "$sync_dir" move-done
     local moved_json moved_x moved_y moved_w moved_h
     moved_json=$(window_json "$app_id")
@@ -235,9 +243,9 @@ run_case() {
             die "client move changed non-floating geometry"
     fi
 
-    printf '%d %d %d %d\n' \
+    send_pointer_command "$sync_dir/resize" \
         $((moved_x + 10)) $((moved_y + 10)) \
-        $((moved_x - 10)) $((moved_y - 5)) >"$sync_dir/resize"
+        $((moved_x - 10)) $((moved_y - 5))
     wait_marker "$sync_dir" resize-done
     local resized_json resized_x resized_y resized_w resized_h
     resized_json=$(window_json "$app_id")
@@ -340,9 +348,8 @@ STACK_CLICK_INDEX=0
 stack_click_at() {
     local x=$1 y=$2
     STACK_CLICK_INDEX=$((STACK_CLICK_INDEX + 1))
-    printf '%d %d %d %d %d %d\n' \
-        "$x" "$y" "$x" "$y" 1280 720 \
-        >"$STACK_ONE_SYNC/click-$STACK_CLICK_INDEX"
+    send_pointer_command "$STACK_ONE_SYNC/click-$STACK_CLICK_INDEX" \
+        "$x" "$y" "$x" "$y" 1280 720
     wait_stack_marker \
         "${STACK_PIDS[0]}" \
         "$STACK_ONE_SYNC" \
