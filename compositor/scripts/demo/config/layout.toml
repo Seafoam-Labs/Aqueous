@@ -1,0 +1,41 @@
+[layout]
+default = "tile"
+gaps_outer = 16
+gaps_inner = 12
+master_ratio = 0.56
+master_count = 1
+border_width = 2
+border_focused = 0xFF7DD3FC
+border_normal = 0xFF2A3350
+border_urgent = 0xFFF472B6
+
+[layout.options.scrolling]
+column_fraction = 0.58
+center_focused = true
+follow_new_windows = true
+snap_to_columns = true
+allow_overscroll = false
+
+[layout.options.game-mode]
+gaps_inner = 4
+
+[layout.composable.a]
+layout = "tile"
+p1 = [0.0, 0.0]
+p2 = [0.56, 0.0]
+p3 = [0.56, 1.0]
+p4 = [0.0, 1.0]
+
+[layout.composable.b]
+layout = "rows"
+p1 = [0.56, 0.0]
+p2 = [1.0, 0.0]
+p3 = [1.0, 0.5]
+p4 = [0.56, 0.5]
+
+[layout.composable.c]
+layout = "scrolling"
+p1 = [0.56, 0.5]
+p2 = [1.0, 0.5]
+p3 = [1.0, 1.0]
+p4 = [0.56, 1.0]

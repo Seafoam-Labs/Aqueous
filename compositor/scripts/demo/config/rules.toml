@@ -1,0 +1,70 @@
+[game_mode]
+remainder_layout = "rows"
+fallback_layout = "grid"
+gaps_inner = 6
+
+[[window]]
+app_id = "aqueous.demo.game"
+layout = "game-mode"
+workspace = 2
+anchor = "center"
+size = "0.56x0.82"
+scale = 1.0
+blur = false
+opacity = 1.0
+
+[[window]]
+app_id = "aqueous.demo.media"
+layout = "float"
+floating = true
+workspace = 3
+width = 640
+height = 410
+x = 320
+y = 140
+blur = true
+opacity = 0.97
+
+[[window]]
+title = "info"
+workspace = 1
+
+[[window]]
+title = "monitor"
+workspace = 1
+
+[[window]]
+title = "code"
+workspace = 1
+
+[[window]]
+title = "logs"
+workspace = 1
+
+[[window]]
+title = "left1"
+workspace = 2
+
+[[window]]
+title = "left2"
+workspace = 2
+
+[[window]]
+title = "right1"
+workspace = 2
+
+[[window]]
+title = "right2"
+workspace = 2
+
+[[window]]
+title = "shell"
+layout = "float"
+floating = true
+workspace = 3
+width = 420
+height = 260
+x = 800
+y = 360
+blur = true
+opacity = 0.94

@@ -1,0 +1,81 @@
+[layout]
+default = "tile"
+force_ssd = false
+
+[decoration]
+corner_radius = 16
+renderer = "compositor"
+
+[blur]
+enabled = true
+radius = 16
+passes = 10
+noise = 0.0
+contrast = 1.0
+brightness = 1.0
+vibrancy = 0.12
+vibrancy_darkness = 0.0
+max_luminance = 0.0
+
+[opacity]
+enabled = true
+value = 1.0
+focus_sensitive = true
+focused = 1.0
+unfocused = 0.80
+
+[workspace_transition]
+enabled = true
+axis = "horizontal"
+rate = 10.0
+
+[accessibility]
+screen_reader = "disabled"
+color_filter = "off"
+color_filter_strength = 1.0
+
+[struts]
+top = 0
+bottom = 80
+left = 0
+right = 0
+
+[input]
+focus_follows_mouse = false
+focus_new_windows = true
+
+[keybinds]
+toggle_overview = "Super+W"
+toggle_pinboard = "Super+F1"
+pin_focused_window = "Super+Shift+F1"
+focus_workspace_1 = "Super+1"
+focus_workspace_2 = "Super+2"
+focus_workspace_3 = "Super+3"
+focus_workspace_4 = "Super+4"
+move_to_workspace_1 = "Super+Shift+1"
+move_to_workspace_2 = "Super+Shift+2"
+move_to_workspace_3 = "Super+Shift+3"
+focus_left = "Super+H"
+focus_right = "Super+L"
+focus_up = "Super+K"
+focus_down = "Super+J"
+toggle_fullscreen = "Super+Shift+F"
+toggle_floating = "Super+Shift+Space"
+toggle_minimize = "Super+N"
+unminimize_last = "Super+Shift+N"
+set_layout_primary = "Super+T"
+set_layout_secondary = "Super+F"
+set_layout_tertiary = "Super+M"
+set_layout_quaternary = "Super+G"
+reload_config = "Super+R"
+
+[keybinds.custom]
+"Super+Alt+R" = "set_layout:rows"
+"Super+Alt+D" = "set_layout:dwindle"
+"Super+Alt+Shift+D" = "set_layout:reverse-dwindle"
+"Super+Alt+C" = "set_layout:composable"
+"Super+Alt+V" = "set_layout:game-mode"
+"Super+Alt+1" = "builtin:move_to_composable:a"
+"Super+Alt+2" = "builtin:move_to_composable:b"
+"Super+Alt+3" = "builtin:move_to_composable:c"
+"Super+Alt+4" = "builtin:move_to_composable:d"
