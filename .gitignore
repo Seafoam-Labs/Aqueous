@@ -38,3 +38,4 @@ opencode.json
 .pi/
 .run/
 compositor/.cache/zig/
+.cache/
