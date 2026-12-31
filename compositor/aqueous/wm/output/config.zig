@@ -154,6 +154,87 @@ pub fn configuredSpecs(legacy: *const Snapshot, preferred: *const Snapshot, dest
     return destination[0..count];
 }
 
+/// True when a declaration changes output state (as opposed to only selecting
+/// the preferred primary output, which is resolved dynamically from config).
+pub fn hasStateField(spec: *const Spec) bool {
+    return spec.mirror_of != null or spec.enabled != null or spec.mode != null or spec.scale != null or spec.transform != null or spec.x != null or spec.adaptive_sync != null or spec.fullscreen_only_adaptive_sync != null or spec.tearing != null or spec.vrr_cursor_hz != null or spec.hdr != null or spec.hdr_level != null or spec.sdr_white_level != null or spec.auto_hdr != null or spec.auto_hdr_boost != null or spec.color_filter != null or spec.color_filter_strength != null;
+}
+
+const state_fields = .{
+    "enabled",
+    "mode",
+    "scale",
+    "transform",
+    "adaptive_sync",
+    "fullscreen_only_adaptive_sync",
+    "tearing",
+    "vrr_cursor_hz",
+    "hdr",
+    "hdr_level",
+    "sdr_white_level",
+    "auto_hdr",
+    "auto_hdr_boost",
+    "color_filter",
+    "color_filter_strength",
+};
+
+/// Fold one matching declaration into the accumulated per-output policy.
+/// Later matching declarations override earlier ones, preserving the
+/// configuredSpecs wildcard-then-specific order.
+pub fn mergeResolved(resolved: *Spec, spec: *const Spec) void {
+    if (spec.mirror_of) |value| resolved.mirror_of = value;
+    inline for (state_fields) |field| {
+        if (@field(spec, field)) |value| @field(resolved, field) = value;
+    }
+    if (spec.x) |x| {
+        resolved.x = x;
+        resolved.y = spec.y;
+    }
+}
+
+fn optionalTextEql(a: ?Text, b: ?Text) bool {
+    if ((a == null) != (b == null)) return false;
+    const left = a orelse return true;
+    const right = b.?;
+    if (left.len != right.len) return false;
+    if (left.len == 0) return true;
+    return std.mem.eql(u8, left.bytes[0..left.len], right.bytes[0..right.len]);
+}
+
+/// Return only the fields a reload changed from `previous` to `next`.
+/// Removed declarations return null fields (runtime state is retained); an
+/// explicit new value wins. Primary selection is handled dynamically and is
+/// intentionally not part of the state diff.
+pub fn changedSpec(previous: ?Spec, next: ?Spec) ?Spec {
+    var old: Spec = .{};
+    if (previous) |value| old = value;
+    const new = next orelse return null;
+    var diff: Spec = .{};
+    var changed = false;
+    if (!optionalTextEql(old.mirror_of, new.mirror_of)) {
+        if (new.mirror_of) |value| {
+            diff.mirror_of = value;
+            changed = true;
+        }
+    }
+    inline for (state_fields) |field| {
+        if (!std.meta.eql(@field(old, field), @field(new, field))) {
+            if (@field(new, field)) |value| {
+                @field(diff, field) = value;
+                changed = true;
+            }
+        }
+    }
+    if (old.x != new.x or old.y != new.y) {
+        if (new.x) |x| {
+            diff.x = x;
+            diff.y = new.y;
+            changed = true;
+        }
+    }
+    return if (changed) diff else null;
+}
+
 fn defaultIdentifyBy() Text {
     var value: Text = .{};
     _ = value.set("edid");
@@ -779,4 +860,47 @@ test "vrr cursor hz parses positive finite values, inherits and rejects invalid"
         try std.testing.expectEqual(@as(u8, 0), invalid.output_count);
         try std.testing.expect(invalid.rejected_declarations > 0);
     }
+}
+
+test "changedSpec applies only fields whose declaration changed" {
+    const before = parse("[[output]]\nname = \"DP-1\"\nenabled = true\nmode = \"1920x1080@60\"\nscale = 1.5\nposition = [0, 0]\n");
+    const same = parse("[[output]]\nname = \"DP-1\"\nenabled = true\nmode = \"1920x1080@60\"\nscale = 1.5\nposition = [0, 0]\n");
+    try std.testing.expect(changedSpec(before.outputs[0], same.outputs[0]) == null);
+
+    const position_changed = parse("[[output]]\nname = \"DP-1\"\nenabled = true\nmode = \"1920x1080@60\"\nscale = 1.5\nposition = [10, 0]\n");
+    const pos = changedSpec(before.outputs[0], position_changed.outputs[0]).?;
+    try std.testing.expect(pos.enabled == null and pos.mode == null and pos.scale == null);
+    try std.testing.expectEqual(@as(?i32, 10), pos.x);
+    try std.testing.expectEqual(@as(?i32, 0), pos.y);
+
+    const scale_changed = parse("[[output]]\nname = \"DP-1\"\nenabled = true\nmode = \"1920x1080@60\"\nscale = 1.25\nposition = [0, 0]\n");
+    const scale = changedSpec(before.outputs[0], scale_changed.outputs[0]).?;
+    try std.testing.expectEqual(@as(?f32, 1.25), scale.scale);
+    try std.testing.expect(scale.enabled == null and scale.x == null);
+
+    const disabled = parse("[[output]]\nname = \"DP-1\"\nenabled = false\nmode = \"1920x1080@60\"\nscale = 1.5\nposition = [0, 0]\n");
+    const enabled = changedSpec(before.outputs[0], disabled.outputs[0]).?;
+    try std.testing.expectEqual(@as(?bool, false), enabled.enabled);
+    try std.testing.expect(enabled.mode == null and enabled.scale == null);
+
+    // Removing a declaration retains runtime state instead of synthesizing a reset.
+    const removed = parse("[[output]]\nname = \"DP-1\"\n");
+    try std.testing.expect(changedSpec(before.outputs[0], removed.outputs[0]) == null);
+    try std.testing.expect(changedSpec(null, removed.outputs[0]) == null);
+}
+
+test "changedSpec folds matching declarations and ignores primary-only edits" {
+    const legacy = parse("[[output]]\nname = \"*\"\nscale = 1.0\nenabled = true\n");
+    const preferred = parse("[[output]]\nname = \"DP-*\"\nscale = 1.25\n[[output]]\nname = \"DP-1\"\nadaptive_sync = true\n");
+    var storage: [max_outputs * 2]Spec = undefined;
+    const before = configuredSpecs(&legacy, &preferred, &storage);
+    var folded: Spec = .{};
+    for (before) |*spec| mergeResolved(&folded, spec);
+    try std.testing.expectEqual(@as(?f32, 1.25), folded.scale);
+    try std.testing.expectEqual(@as(?bool, true), folded.enabled);
+    try std.testing.expectEqual(@as(?bool, true), folded.adaptive_sync);
+
+    const only_primary = parse("[[output]]\nname = \"DP-1\"\nprimary = true\n");
+    try std.testing.expect(!hasStateField(&only_primary.outputs[0]));
+    try std.testing.expect(changedSpec(null, only_primary.outputs[0]) == null);
 }
