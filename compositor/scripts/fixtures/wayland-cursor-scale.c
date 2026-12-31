@@ -43,6 +43,7 @@ struct state {
 	struct xdg_toplevel *toplevel;
 	struct buffer *window_buffer;
 	uint32_t preferred_scale;
+	uint32_t cursor_pixel;
 	int configured;
 	int cursor_entered;
 	unsigned int buffer_serial;
@@ -103,7 +104,7 @@ static struct buffer *create_buffer(struct state *state, int width, int height,
 static int redraw_cursor(struct state *state, uint32_t scale) {
 	const uint64_t scaled = (uint64_t)cursor_logical_size * scale;
 	const int pixels = (int)((scaled + 119) / 120);
-	struct buffer *buffer = create_buffer(state, pixels, pixels, 0xffffffffu);
+	struct buffer *buffer = create_buffer(state, pixels, pixels, state->cursor_pixel);
 	if (buffer == NULL) return -1;
 	wp_viewport_set_destination(state->cursor_viewport,
 		cursor_logical_size, cursor_logical_size);
@@ -326,8 +327,17 @@ static const struct wl_registry_listener registry_listener = {
 	.global_remove = registry_remove,
 };
 
-int main(void) {
-	struct state state = {0};
+int main(int argc, char **argv) {
+	struct state state = { .cursor_pixel = 0xffffffffu };
+	if (argc > 1) {
+		char *end = NULL;
+		const unsigned long parsed = strtoul(argv[1], &end, 0);
+		if (end == argv[1] || *end != '\0' || parsed > 0xfffffffful) {
+			fprintf(stderr, "invalid cursor pixel: %s\n", argv[1]);
+			return 1;
+		}
+		state.cursor_pixel = (uint32_t)parsed;
+	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	state.display = wl_display_connect(NULL);
 	if (state.display == NULL) {

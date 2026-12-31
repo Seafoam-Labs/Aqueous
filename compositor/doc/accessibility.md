@@ -109,6 +109,16 @@ that protocol for dock/bar accessible names and commands, so no additional
 shell semantic-state fields are published; snap, drag and bell overlays remain
 input-inert and absent from accessible semantics.
 
+## Cursor color inversion
+
+`[accessibility] cursor_invert = true` in `wm.toml` inverts the cursor sprite's
+own straight RGB colors while preserving its alpha, shape and hotspot. It
+applies to XCursor theme images, animated frames, client cursor surfaces and
+buffer cursors on every seat and tablet tool, and changes live on config
+reload. Transparent pixels and the desktop behind the cursor are unchanged.
+The hardware cursor path stays enabled: inversion is baked into the rendered
+cursor buffer, with the same operation applied by the software cursor path.
+
 ## Policy, sessions, and status
 
 `[accessibility] screen_reader` accepts `auto`, `enabled`, and `disabled` in

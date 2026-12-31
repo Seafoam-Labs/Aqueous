@@ -283,6 +283,7 @@ unfocused       = 0.9    # unfocused-window opacity when focus_sensitive = true
 screen_reader         = "disabled" # auto | enabled | disabled; auto follows the session screen-reader state
 color_filter          = "off" # off | protanopia | deuteranopia | tritanopia | monochrome
 color_filter_strength = 1.0   # correction strength, 0.0–1.0; 0.0 = none, 1.0 = full
+cursor_invert         = false # invert the cursor's own RGB colors while preserving transparency
 
 # Client buffer scaling. `native` advertises the exact fractional output scale
 # and is the default. `integer-ceil` asks fractional-aware clients for the next

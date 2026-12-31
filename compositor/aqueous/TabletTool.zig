@@ -10,6 +10,7 @@ const wl = wayland.server.wl;
 
 const server = &@import("main.zig").server;
 const util = @import("util.zig");
+const c = @import("c");
 
 const Tablet = @import("Tablet.zig");
 const Mapping = @import("TabletMapping.zig");
@@ -71,6 +72,7 @@ fn create(wlr_seat: *wlr.Seat, wlr_tool: *wlr.TabletTool) error{OutOfMemory}!*Ta
         .wp_tool = try tablet_manager.createTabletV2TabletTool(wlr_seat, wlr_tool),
         .wlr_cursor = wlr_cursor,
     };
+    tool.setColorInverted(server.input_manager.cursor_invert);
 
     server.input_manager.tablet_tools.append(tool);
     wlr_tool.data = tool;
@@ -107,6 +109,10 @@ pub fn allowSetCursor(tool: *TabletTool, seat_client: *wlr.Seat.Client, serial: 
         return false;
     }
     return true;
+}
+
+pub fn setColorInverted(tool: *TabletTool, inverted: bool) void {
+    c.wlr_cursor_set_invert_color(@ptrCast(tool.wlr_cursor), inverted);
 }
 
 fn handleSetCursor(

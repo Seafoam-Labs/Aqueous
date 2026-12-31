@@ -134,6 +134,7 @@ pub const fields = [_]Field{
     s("accessibility.color_filter", .appearance, "Colorblind filter", "Daltonization remaps confused hues; monochrome desaturates to grayscale. Applied at the display output, not to screenshots.", .wm, "accessibility", "color_filter", "off", &.{ "off", "protanopia", "deuteranopia", "tritanopia", "monochrome" }),
     f("accessibility.color_filter_strength", .appearance, "Colorblind filter strength", "0 is no correction, 1 is full correction.", .wm, "accessibility", "color_filter_strength", .double, "1.0", 0, 1),
     s("accessibility.screen_reader", .appearance, "Screen reader", "Defaults to disabled. Automatic follows the session accessibility state; enabled monitors regardless of external status; disabled stops monitoring and the owned screen reader.", .wm, "accessibility", "screen_reader", "disabled", &.{ "auto", "enabled", "disabled" }),
+    b("accessibility.cursor_invert", .appearance, "Invert cursor colors", "Invert the cursor sprite's own RGB colors while preserving transparency. Does not invert the desktop or disable hardware cursors.", .wm, "accessibility", "cursor_invert", false),
 
     s("bell.mode", .appearance, "System bell", "Visual feedback, custom sound, both, or off.", .wm, "bell", "mode", "visual", &.{ "visual", "sound", "both", "off" }),
     t("bell.sound_file", .appearance, "Bell sound file", "WAV or supported Ogg file; absolute or relative to wm.toml. Empty disables audio; playback is capped at 2 seconds.", .wm, "bell", "sound_file", ""),
@@ -482,6 +483,16 @@ test "workspace transition axis schema defaults horizontal and offers both axes"
     for (expected_options, spec.options) |expected, actual| {
         try std.testing.expectEqualStrings(expected, actual);
     }
+}
+
+test "accessibility cursor inversion schema is a wm boolean defaulting off" {
+    const spec = find("accessibility.cursor_invert").?;
+    try std.testing.expectEqual(Category.appearance, spec.category);
+    try std.testing.expectEqual(FileId.wm, spec.file);
+    try std.testing.expectEqual(Kind.boolean, spec.kind);
+    try std.testing.expectEqualStrings("accessibility", spec.section);
+    try std.testing.expectEqualStrings("cursor_invert", spec.key);
+    try std.testing.expectEqualStrings("false", spec.default_raw);
 }
 
 test "accessibility screen reader schema declares a valid default" {

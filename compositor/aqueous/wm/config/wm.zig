@@ -251,6 +251,9 @@ pub const Snapshot = struct {
     /// Screen-reader policy. Disabled by default; `auto` follows the session
     /// accessibility state only when explicitly selected.
     screen_reader: ScreenReaderPolicy = .disabled,
+    /// Invert the cursor sprite's own RGB colors while preserving alpha.
+    /// Live-reloadable; does not affect the desktop or force software cursors.
+    cursor_invert: bool = false,
     /// Startup-only diagnostic flip/fence trace (wlroots AQUEOUS_TRACE_FLIP).
     /// Logs slow page-flips plus color-pipeline and image-description changes.
     trace_flip: bool = false,
@@ -375,6 +378,8 @@ pub fn apply(snapshot: *Snapshot, layout_snapshot: *layout.Snapshot, source: []c
                     snapshot.color_filter_strength = parseUnit(value) orelse snapshot.color_filter_strength;
                 } else if (std.mem.eql(u8, key, "screen_reader")) {
                     snapshot.screen_reader = std.meta.stringToEnum(ScreenReaderPolicy, value) orelse snapshot.screen_reader;
+                } else if (std.mem.eql(u8, key, "cursor_invert")) {
+                    snapshot.cursor_invert = parseBool(value) orelse snapshot.cursor_invert;
                 }
             },
             .input => {
@@ -707,6 +712,19 @@ test "accessibility screen reader policy parses and preserves invalid values" {
     try std.testing.expectEqual(ScreenReaderPolicy.enabled, snapshot.screen_reader);
     apply(&snapshot, &layout_snapshot, "[accessibility]\nscreen_reader = \"disabled\"");
     try std.testing.expectEqual(ScreenReaderPolicy.disabled, snapshot.screen_reader);
+}
+
+test "accessibility cursor inversion parses and preserves invalid values" {
+    var snapshot: Snapshot = .{};
+    var layout_snapshot: layout.Snapshot = .{};
+    try std.testing.expect(!snapshot.cursor_invert);
+    apply(&snapshot, &layout_snapshot, "[accessibility]\ncursor_invert = true");
+    try std.testing.expect(snapshot.cursor_invert);
+    apply(&snapshot, &layout_snapshot, "[accessibility]\ncursor_invert = false");
+    try std.testing.expect(!snapshot.cursor_invert);
+    apply(&snapshot, &layout_snapshot, "[accessibility]\ncursor_invert = true");
+    apply(&snapshot, &layout_snapshot, "[accessibility]\ncursor_invert = invalid");
+    try std.testing.expect(snapshot.cursor_invert);
 }
 
 test "render trace_flip defaults off and parses bool overrides" {

@@ -3733,7 +3733,10 @@ pub fn clientMinimizeAllowed(
 }
 
 fn applyInputConfig(aqueous: *Aqueous) void {
-    if (aqueous.started and aqueous.mode.runsInternal()) aqueous.api.applyInputConfig(&aqueous.config.wm.input);
+    if (aqueous.started and aqueous.mode.runsInternal()) {
+        aqueous.api.applyInputConfig(&aqueous.config.wm.input);
+        aqueous.api.applyCursorInvert(aqueous.config.wm.cursor_invert);
+    }
 }
 
 fn runExec(aqueous: *Aqueous, when: action_config.ExecWhen) void {

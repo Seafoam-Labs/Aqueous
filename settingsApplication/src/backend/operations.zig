@@ -2622,6 +2622,20 @@ test "schema ids are unique and defaults validate" {
     }
 }
 
+test "accessibility cursor inversion boolean round trips and rejects invalid values" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const spec = schema.find("accessibility.cursor_invert").?;
+    try std.testing.expectEqualStrings("true", try encodeTomlValue(allocator, spec, .{ .bool = true }));
+    try std.testing.expectEqualStrings("false", try encodeTomlValue(allocator, spec, .{ .bool = false }));
+    try std.testing.expectEqualStrings("true", try encodeTomlValue(allocator, spec, .{ .string = "true" }));
+    try validateFieldRaw(spec, "true");
+    try validateFieldRaw(spec, "false");
+    try std.testing.expectError(error.InvalidBoolean, encodeTomlValue(allocator, spec, .{ .string = "yes" }));
+    try std.testing.expectError(error.InvalidBoolean, validateFieldRaw(spec, "yes"));
+}
+
 test "accessibility screen reader select round trips and rejects unknown values" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

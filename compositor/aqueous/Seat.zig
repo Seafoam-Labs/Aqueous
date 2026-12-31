@@ -379,6 +379,7 @@ pub fn create(name: [*:0]const u8) !void {
     seat.pointer_bindings.init();
 
     try seat.cursor.init(seat);
+    seat.cursor.setColorInverted(server.input_manager.cursor_invert);
     seat.relay.init();
 
     seat.keyboard_groups.init();

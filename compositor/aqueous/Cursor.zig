@@ -362,6 +362,11 @@ pub fn reloadScales(cursor: *Cursor) void {
     }
 }
 
+/// Invert the cursor sprite's straight RGB while preserving alpha.
+pub fn setColorInverted(cursor: *Cursor, inverted: bool) void {
+    c.wlr_cursor_set_invert_color(@ptrCast(cursor.wlr_cursor), inverted);
+}
+
 /// Apply hot-reloaded shake-to-grow policy. Disabling snaps any in-flight
 /// growth back to the natural size.
 pub fn setShakeConfig(cursor: *Cursor, config: cursor_shake.Config) void {

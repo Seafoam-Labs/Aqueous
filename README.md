@@ -199,12 +199,14 @@ scale_filter = "high-quality"
 The area downscale runs in the Vulkan effects pipeline (the default build) and
 adds no cost for surfaces that are already pixel-matched.
 
-Colorblind accessibility filters are configured under `[accessibility]`:
+Colorblind and cursor accessibility options are configured under
+`[accessibility]`:
 
 ```toml
 [accessibility]
 color_filter = "deuteranopia" # off | protanopia | deuteranopia | tritanopia | monochrome; default off
 color_filter_strength = 1.0   # 0.0–1.0; 0.0 is no correction, 1.0 is full
+cursor_invert = false         # invert cursor colors while preserving transparency
 ```
 
 The filter remaps confused hues across the whole display at the output, using
@@ -213,6 +215,11 @@ otherwise. It applies live on config reload, and per-output overrides in
 `outputs.toml` use the same keys. See the
 [colorblind filter guide](docs/colorblind-filter.md) for capture behavior and
 limitations.
+
+`cursor_invert` inverts the cursor sprite's own RGB colors while preserving its
+alpha, shape and hotspot. It applies live on config reload to compositor and
+client-provided cursors, does not change the desktop behind the cursor, and
+keeps hardware cursor planes enabled when the output supports them.
 
 See the [layout guide](docs/layout.md), [rules reference](docs/rules.md), and
 [compositor interaction guide](docs/compositor-interactions.md) for the full
@@ -357,6 +364,7 @@ python3 scripts/test-output-focus.py
 python3 scripts/test-focus-across-workspaces.py
 scripts/test-scaling.sh
 scripts/test-cursor-theme.sh
+scripts/test-cursor-invert.sh
 ```
 
 The xdg fullscreen harness covers application-originated `xdg_toplevel`

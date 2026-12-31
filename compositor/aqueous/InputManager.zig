@@ -58,6 +58,8 @@ devices: wl.list.Head(InputDevice, .link),
 seats: wl.list.Head(Seat, .link),
 
 cursor_config: CursorConfig.Config,
+/// Invert cursor sprite RGB while preserving alpha (assistive setting).
+cursor_invert: bool = false,
 tablet_tools: wl.list.Head(@import("TabletTool.zig"), .link),
 
 new_virtual_pointer: wl.Listener(*wlr.VirtualPointerManagerV1.event.NewPointer) = .init(handleNewVirtualPointer),
@@ -118,6 +120,15 @@ pub fn init(input_manager: *InputManager) !void {
     input_manager.pointer_constraints.events.new_constraint.add(&input_manager.new_constraint);
     input_manager.input_method_manager.events.new_input_method.add(&input_manager.new_input_method);
     input_manager.text_input_manager.events.new_text_input.add(&input_manager.new_text_input);
+}
+
+/// Apply cursor color inversion to all seats and tablet tools.
+pub fn setCursorInvert(input_manager: *InputManager, invert: bool) void {
+    input_manager.cursor_invert = invert;
+    var seats = input_manager.seats.iterator(.forward);
+    while (seats.next()) |seat| seat.cursor.setColorInverted(invert);
+    var tools = input_manager.tablet_tools.iterator(.forward);
+    while (tools.next()) |tool| tool.setColorInverted(invert);
 }
 
 /// Apply a validated cursor theme to all seats and publish the new values to

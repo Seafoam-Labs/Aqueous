@@ -822,6 +822,10 @@ pub fn windowConstraints(_: CompositorApi, handle: layout.Handle) geometry.Const
     };
 }
 
+pub fn applyCursorInvert(_: CompositorApi, invert: bool) void {
+    server.input_manager.setCursorInvert(invert);
+}
+
 pub fn applyInputConfig(_: CompositorApi, input: *const wm_config.Input) void {
     @import("../TabletMapping.zig").refresh();
     var devices = server.libinput_config.devices.iterator(.forward);
