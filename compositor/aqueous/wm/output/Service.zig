@@ -49,6 +49,11 @@ const Client = struct {
     subscribed: bool = false,
 };
 
+const ResolvedOutput = struct {
+    output: *wlr.Output,
+    spec: ?Config.Spec,
+};
+
 pub fn init(service: *Service) void {
     service.* = .{};
     for (&service.clients) |*client| client.* = .{ .service = service };
@@ -87,6 +92,9 @@ pub fn reload(service: *Service, apply: bool) ?OutputManager.ApplyReport {
     const lock = tx.Lock.acquire(util.gpa, io, false) catch return null;
     defer lock.release();
     _ = tx.recover(util.gpa, io) catch return null;
+    const adopted = @import("../../DisplayPreview.zig").consumeAdoptedGeneration(server.aqueous.config.canonical_generation);
+    var previous_resolved: [Config.max_outputs]ResolvedOutput = undefined;
+    const previous = if (apply and !adopted) service.captureConfiguredResolved(&previous_resolved) else &[_]ResolvedOutput{};
     service.config = loadWmConfig();
     service.preview_config = null;
     service.preview_persisted = null;
@@ -94,9 +102,9 @@ pub fn reload(service: *Service, apply: bool) ?OutputManager.ApplyReport {
     service.wm_fingerprint = configFingerprint(true);
     service.persisted_fingerprint = configFingerprint(false);
     service.primary_ambiguity_logged = false;
-    const adopted = @import("../../DisplayPreview.zig").consumeAdoptedGeneration(server.aqueous.config.canonical_generation);
     server.om.display_revision += 1;
-    return if (apply and service.applyOnReload() and !adopted) service.applyConfigured() else null;
+    if (!(apply and service.applyOnReload() and !adopted)) return null;
+    return service.applyConfiguredChanges(previous);
 }
 
 fn outputsPreferred(service: *const Service) bool {
@@ -243,22 +251,106 @@ pub fn prepareConfigured(legacy: *const Config.Snapshot, preferred: *const Confi
     return .{ .plan = prepared };
 }
 
-fn applyConfigured(service: *Service) OutputManager.ApplyReport {
-    var selected: [Config.max_outputs * 2]Config.Spec = undefined;
-    const specs = Config.configuredSpecs(&service.config, &service.persisted, &selected);
+fn applyConfiguredSpecs(service: *Service, specs: []const Config.Spec, allow_fallback: bool) OutputManager.ApplyReport {
     if (specs.len == 0) return .{};
     const report = server.om.applySpecs(specs) catch |err| {
         log.warn("configured output transaction rejected: {}", .{err});
-        const fallback = service.fallbackProfile();
-        if (fallback.len != 0) _ = service.applyProfile(fallback) catch .{};
+        if (allow_fallback) {
+            const fallback = service.fallbackProfile();
+            if (fallback.len != 0) _ = service.applyProfile(fallback) catch .{};
+        }
         return .{};
     };
     logApplyReport("configured output", &report);
-    const fallback = service.fallbackProfile();
-    if (report.applied == 0 and report.total_rejections != 0 and fallback.len != 0) {
-        return service.applyProfile(fallback) catch report;
+    if (allow_fallback) {
+        const fallback = service.fallbackProfile();
+        if (report.applied == 0 and report.total_rejections != 0 and fallback.len != 0) {
+            return service.applyProfile(fallback) catch report;
+        }
     }
     return report;
+}
+
+fn applyConfigured(service: *Service) OutputManager.ApplyReport {
+    var selected: [Config.max_outputs * 2]Config.Spec = undefined;
+    const specs = Config.configuredSpecs(&service.config, &service.persisted, &selected);
+    return service.applyConfiguredSpecs(specs, true);
+}
+
+fn resolveConfiguredOutputs(specs: []const Config.Spec, destination: []ResolvedOutput) []ResolvedOutput {
+    var count: usize = 0;
+    var outputs = server.om.outputs.iterator(.forward);
+    while (outputs.next()) |output| {
+        const wlr_output = output.wlr_output orelse continue;
+        if (count == destination.len) break;
+        var resolved: Config.Spec = .{};
+        for (specs) |*spec| if (OutputManager.matchesSpec(spec, wlr_output)) Config.mergeResolved(&resolved, spec);
+        destination[count] = .{ .output = wlr_output, .spec = if (Config.hasStateField(&resolved)) resolved else null };
+        count += 1;
+    }
+    return destination[0..count];
+}
+
+fn captureConfiguredResolved(service: *const Service, destination: []ResolvedOutput) []ResolvedOutput {
+    var selected: [Config.max_outputs * 2]Config.Spec = undefined;
+    const specs = Config.configuredSpecs(&service.config, &service.persisted, &selected);
+    return resolveConfiguredOutputs(specs, destination);
+}
+
+/// Reconcile a config reload by applying only fields whose effective declaration
+/// changed. Unchanged declarations leave runtime edits (for example a stream
+/// session disabling an output while outputs.toml still says enabled = true) intact.
+fn applyConfiguredChanges(service: *Service, previous: []const ResolvedOutput) ?OutputManager.ApplyReport {
+    var selected: [Config.max_outputs * 2]Config.Spec = undefined;
+    const specs = Config.configuredSpecs(&service.config, &service.persisted, &selected);
+    var changes: [Config.max_outputs]Config.Spec = undefined;
+    var change_count: usize = 0;
+    var outputs = server.om.outputs.iterator(.forward);
+    while (outputs.next()) |output| {
+        const wlr_output = output.wlr_output orelse continue;
+        var next: Config.Spec = .{};
+        for (specs) |*spec| if (OutputManager.matchesSpec(spec, wlr_output)) Config.mergeResolved(&next, spec);
+        const next_spec: ?Config.Spec = if (Config.hasStateField(&next)) next else null;
+        var old_spec: ?Config.Spec = null;
+        for (previous) |entry| if (entry.output == wlr_output) {
+            old_spec = entry.spec;
+            break;
+        };
+        const diff = Config.changedSpec(old_spec, next_spec) orelse continue;
+        if (change_count == changes.len) break;
+        var targeted = diff;
+        if (!targeted.name.set(std.mem.span(wlr_output.name))) continue;
+        changes[change_count] = targeted;
+        change_count += 1;
+    }
+    if (change_count == 0) return null;
+    // A global fallback profile is a full application, which would overwrite
+    // runtime state on outputs this incremental reload did not touch.
+    const report = service.applyConfiguredSpecs(changes[0..change_count], false);
+    return report;
+}
+
+/// Apply the configured policy to one newly connected output only. Existing
+/// outputs keep any runtime state established by output-management, power
+/// management or stream-session clients.
+fn applyConfiguredToOutput(service: *Service, output: *Output) void {
+    const wlr_output = output.wlr_output orelse return;
+    var selected: [Config.max_outputs * 2]Config.Spec = undefined;
+    const specs = Config.configuredSpecs(&service.config, &service.persisted, &selected);
+    var matching: [Config.max_outputs * 2]Config.Spec = undefined;
+    var count: usize = 0;
+    for (specs) |spec| {
+        if (!Config.hasStateField(&spec)) continue;
+        if (!OutputManager.matchesSpec(&spec, wlr_output)) continue;
+        if (count == matching.len) break;
+        var targeted = spec;
+        targeted.edid = .{};
+        if (!targeted.name.set(std.mem.span(wlr_output.name))) continue;
+        matching[count] = targeted;
+        count += 1;
+    }
+    if (count == 0) return;
+    _ = service.applyConfiguredSpecs(matching[0..count], false);
 }
 
 /// Apply a runtime-only clockwise quarter turn to one exact output. The
@@ -294,14 +386,23 @@ fn applyProfile(service: *Service, name: []const u8) !OutputManager.ApplyReport 
     return report;
 }
 
+fn noteHotplug(service: *Service) void {
+    @import("../../DisplayPreview.zig").hotplug();
+    service.broadcastHotplug();
+    service.captureOutputNames();
+}
+
+pub fn outputAdded(service: *Service, output: *Output) void {
+    if (!service.started) return;
+    service.noteHotplug();
+    service.applyConfiguredToOutput(output);
+    service.output_fingerprint = outputFingerprint();
+    service.broadcastOutputChanged();
+}
+
 pub fn outputsChanged(service: *Service, hotplug: bool) void {
     if (!service.started) return;
-    if (hotplug) {
-        @import("../../DisplayPreview.zig").hotplug();
-        service.broadcastHotplug();
-        service.captureOutputNames();
-        _ = service.applyConfigured();
-    }
+    if (hotplug) service.noteHotplug();
     const fingerprint = outputFingerprint();
     if (!hotplug and fingerprint == service.output_fingerprint) return;
     service.output_fingerprint = fingerprint;

@@ -330,7 +330,7 @@ fn handleNewOutput(_: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) void {
             request.output = output;
         }
     }
-    server.aqueous.output_service.outputsChanged(true);
+    server.aqueous.output_service.outputAdded(output);
 }
 
 /// Returns null if there are no outputs in the output layout

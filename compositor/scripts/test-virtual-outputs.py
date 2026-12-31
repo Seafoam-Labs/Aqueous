@@ -249,6 +249,38 @@ def main():
         assert request(op='remove_virtual', name=added['name'])['ok']
         wait(lambda: [o['name'] for o in request(op='list')['outputs']] == initial,
              'existing output changed after virtual removal')
+
+        # Reload and hotplug reconcile only changed declarations, so a stream
+        # session's runtime disable survives unchanged config and virtual
+        # output lifecycle events.
+        primary = initial[0]
+        outputs_path = work / 'outputs.toml'
+        outputs_path.write_text('[display]\napply_on_reload = true\n[[output]]\nname = "' +
+                                primary + '"\nenabled = true\nscale = 1.0\n')
+        assert request(op='reload')['ok']
+        wait(lambda: output_named(primary)['enabled'] is True, 'configured output not enabled')
+        request(op='set', changes=[{'name': primary, 'enabled': False}])
+        wait(lambda: output_named(primary)['enabled'] is False, 'runtime disable failed')
+        assert request(op='create_virtual', name='POLICY-VIRTUAL')['ok']
+        wait(lambda: output_named('POLICY-VIRTUAL') is not None, 'policy virtual output missing')
+        assert output_named(primary)['enabled'] is False, 'hotplug create re-enabled output'
+        assert request(op='remove_virtual', name='POLICY-VIRTUAL')['ok']
+        wait(lambda: output_named('POLICY-VIRTUAL') is None, 'policy virtual output not removed')
+        assert output_named(primary)['enabled'] is False, 'hotplug destroy re-enabled output'
+        outputs_path.write_text('[display]\napply_on_reload = true\n[[output]]\nname = "' +
+                                primary + '"\nenabled = true\nscale = 1.25\n')
+        assert request(op='reload')['ok']
+        wait(lambda: abs(output_named(primary)['scale'] - 1.25) < 0.01, 'changed scale not applied')
+        assert output_named(primary)['enabled'] is False, 'reload re-enabled unchanged declaration'
+        outputs_path.write_text('[display]\napply_on_reload = true\n[[output]]\nname = "' +
+                                primary + '"\nenabled = false\nscale = 1.25\n')
+        assert request(op='reload')['ok']
+        wait(lambda: output_named(primary)['enabled'] is False, 'explicit disable failed')
+        outputs_path.write_text('[display]\napply_on_reload = true\n[[output]]\nname = "' +
+                                primary + '"\nenabled = true\nscale = 1.25\n')
+        assert request(op='reload')['ok']
+        wait(lambda: output_named(primary)['enabled'] is True, 'explicit enable failed')
+        outputs_path.write_text('')
         stop(compositor, 'reuse-headless')
 
         # A Wayland-only backend has no headless subbackend; startup must attach
