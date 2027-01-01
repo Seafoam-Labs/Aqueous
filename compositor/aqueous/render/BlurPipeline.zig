@@ -267,6 +267,15 @@ pub const OutputCache = struct {
         cache.clear(pipeline);
         cache.entries.deinit(util.gpa);
     }
+
+    /// Drop CPU ownership without touching a stalled device's Vulkan objects.
+    /// Used only when a renderer is abandoned during recovery.
+    pub fn abandon(cache: *OutputCache) void {
+        for (cache.entries.items) |*entry| {
+            c.pixman_region32_fini(&entry.pending_damage);
+        }
+        cache.entries.clearRetainingCapacity();
+    }
 };
 
 const CachedOffscreenCall = struct {

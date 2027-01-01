@@ -79,6 +79,7 @@ patch_files=(
     "$here/patches/wlroots/0076-pointer-warp.patch"
     "$here/patches/wlroots/0077-dmabuf-reject-unsupported-modifiers.patch"
     "$here/patches/wlroots/0078-cursor-color-invert.patch"
+    "$here/patches/wlroots/0079-vulkan-recovery-teardown.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
@@ -256,6 +257,8 @@ for symbol in \
     wlr_vk_renderer_candidates_next \
     wlr_vk_renderer_candidates_destroy \
     wlr_vk_renderer_recreate \
+    wlr_vk_renderer_wait_idle_bounded \
+    wlr_vk_renderer_abandon \
     wlr_output_allow_presentation_copy \
     wlr_output_try_presentation_copy \
     wlr_output_uses_presentation_copy \
@@ -370,6 +373,7 @@ python3 "$here/scripts/test-overlay-backend.py" "$source_dir" "$prefix"
 python3 "$here/scripts/test-color-pipeline.py" "$source_dir" "$prefix"
 python3 "$here/scripts/test-drm-sync.py" "$source_dir" "$prefix"
 python3 "$here/scripts/test-vulkan-sync.py" "$source_dir" "$prefix"
+python3 "$here/scripts/test-vulkan-recovery.py" "$source_dir" "$prefix"
 python3 "$here/scripts/test-vulkan-selection.py" "$source_dir"
 python3 "$here/scripts/test-xwayland-size-hints.py" "$source_dir"
 python3 "$here/scripts/test-drm-lease-protocol.py" "$source_dir" "$prefix"

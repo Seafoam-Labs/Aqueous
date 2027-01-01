@@ -440,6 +440,12 @@ fn removeDirtyIdle(wm: *WindowManager) void {
 fn dirtyIdle(wm: *WindowManager) void {
     assert(wm.scheduled.dirty or wm.scheduled.dirty_lazy or wm.rendering_scheduled.dirty);
     wm.dirty_idle = null;
+    if (server.rendererRecoveryPending()) {
+        // A renderer recovery idle is queued; do not manage or commit outputs
+        // against the stale renderer. Recovery re-dirties outputs on completion.
+        wm.addDirtyIdle();
+        return;
+    }
     switch (wm.state) {
         .idle => {
             if (wm.rendering_scheduled.dirty) {

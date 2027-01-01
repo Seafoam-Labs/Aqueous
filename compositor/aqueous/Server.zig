@@ -110,8 +110,10 @@ overlay_planes_enabled: bool,
 security_context_manager: *wlr.SecurityContextManagerV1,
 
 shm: *wlr.Shm,
+/// The session-lifetime linux-dmabuf global and scene binding. Renderer
+/// recovery on the same device keeps these; wlroots' scene setter is
+/// single-assignment and a replacement global would drop client bindings.
 linux_dmabuf: ?*wlr.LinuxDmabufV1 = null,
-creating_linux_dmabuf_global: bool = false,
 linux_drm_syncobj_manager: ?*wlr.LinuxDrmSyncobjManagerV1 = null,
 single_pixel_buffer_manager: *wlr.SinglePixelBufferManagerV1,
 alpha_modifier: *wlr.AlphaModifierV1,
@@ -683,11 +685,6 @@ fn globalFilter(client: *const wl.Client, global: *const wl.Global, server: *Ser
 
 /// Returns true if the global is allowlisted for security contexts
 fn allowlist(server: *Server, global: *const wl.Global) bool {
-    if (global_filter.temporarilyAllowlistedInterface(
-        server.creating_linux_dmabuf_global,
-        global.getInterface().name,
-    )) return true;
-
     if (server.background_effect_manager.global) |background_global| {
         if (global == background_global) return true;
     }
@@ -896,6 +893,11 @@ fn handleRendererLost(listener: *wl.Listener(void)) void {
 fn gpuResetRecoverIdle(server: *Server) void {
     server.gpu_reset_recover = null;
     server.gpuResetRecover() catch |err| {
+        if (server.fatal_error != null) {
+            server.recover_nonfatal = false;
+            server.resume_recover_attempts = 0;
+            return;
+        }
         // A resume-triggered refresh is non-fatal. Any error returned here is
         // pre-swap (renderer recreation or capability renegotiation), so the
         // old renderer is still intact and the session can keep running while
@@ -920,6 +922,93 @@ fn gpuResetRecoverIdle(server: *Server) void {
     server.resume_recover_attempts = 0;
 }
 
+fn testRecoveryPreflightFail(name: []const u8) bool {
+    if (comptime !build_options.output_retry_testing) return false;
+    const raw = std.c.getenv("AQUEOUS_TEST_RECOVERY_PREFLIGHT_FAIL") orelse return false;
+    return std.mem.eql(u8, std.mem.span(raw), name);
+}
+
+fn testRecoveryRollbackFail(name: []const u8) bool {
+    if (comptime !build_options.output_retry_testing) return false;
+    const raw = std.c.getenv("AQUEOUS_TEST_RECOVERY_ROLLBACK_FAIL") orelse return false;
+    return std.mem.eql(u8, std.mem.span(raw), name);
+}
+
+fn restoreOutputRenderer(server: *Server, output: *Output) bool {
+    const wlr_output = output.wlr_output orelse return true;
+    if (testRecoveryRollbackFail(std.mem.span(wlr_output.name))) {
+        log.warn("output {s}: injected rollback failure after rejected recovery", .{wlr_output.name});
+        return false;
+    }
+    if (!wlr_output.initRender(server.allocator, server.renderer)) {
+        log.err("output {s}: failed to restore previous renderer after rejected recovery", .{wlr_output.name});
+        return false;
+    }
+    @import("render/Presentation.zig").configure(wlr_output) catch |err| {
+        log.err("output {s}: failed to restore presentation after rejected recovery: {s}", .{ wlr_output.name, @errorName(err) });
+        return false;
+    };
+    return true;
+}
+
+fn restoreSwitchedOutputs(server: *Server, switched: []const *Output) bool {
+    var restored = true;
+    for (switched) |output| {
+        if (!restoreOutputRenderer(server, output)) restored = false;
+    }
+    return restored;
+}
+
+fn outputReferencesRenderer(server: *Server, renderer: *wlr.Renderer) bool {
+    var it = server.om.outputs.iterator(.forward);
+    while (it.next()) |output| {
+        const wlr_output = output.wlr_output orelse continue;
+        if (wlr_output.renderer == renderer) return true;
+    }
+    return false;
+}
+
+/// Validate a recovered renderer/allocator against every live output before
+/// changing server state. All outputs return to the old renderer on failure so
+/// a non-fatal resume refresh can retry instead of terminating the session.
+fn applyRecoveredOutputRenderers(
+    server: *Server,
+    allocator: *wlr.Allocator,
+    renderer: *wlr.Renderer,
+) !void {
+    var switched: std.ArrayList(*Output) = .empty;
+    defer switched.deinit(util.gpa);
+
+    var it = server.om.outputs.iterator(.forward);
+    while (it.next()) |output| {
+        const wlr_output = output.wlr_output orelse continue;
+        if (testRecoveryPreflightFail(std.mem.span(wlr_output.name))) {
+            log.warn("output {s}: injected recovery preflight failure", .{wlr_output.name});
+            if (!restoreSwitchedOutputs(server, switched.items)) return error.OutputRecoveryRollbackFailed;
+            return error.OutputPresentationRecoveryRejectedForTest;
+        }
+        if (!wlr_output.initRender(allocator, renderer)) {
+            if (!restoreSwitchedOutputs(server, switched.items)) return error.OutputRecoveryRollbackFailed;
+            return error.OutputRenderInitializationFailed;
+        }
+        switched.append(util.gpa, output) catch |err| {
+            var restored = restoreOutputRenderer(server, output);
+            if (!restoreSwitchedOutputs(server, switched.items)) restored = false;
+            if (!restored) return error.OutputRecoveryRollbackFailed;
+            return err;
+        };
+        @import("render/Presentation.zig").configure(wlr_output) catch |err| {
+            log.warn("output {s}: recovered renderer rejected during presentation initialization: {s}", .{ wlr_output.name, @errorName(err) });
+            if (!restoreSwitchedOutputs(server, switched.items)) return error.OutputRecoveryRollbackFailed;
+            return err;
+        };
+    }
+}
+
+pub fn rendererRecoveryPending(server: *const Server) bool {
+    return server.gpu_reset_recover != null;
+}
+
 fn gpuResetRecover(server: *Server) !void {
     var warming_outputs = server.om.outputs.iterator(.forward);
     while (warming_outputs.next()) |output| {
@@ -933,48 +1022,75 @@ fn gpuResetRecover(server: *Server) !void {
     errdefer server.fd_reserve.fill();
     const resources = try RendererSelection.recover(server.backend, server.renderer);
     const new_renderer = resources.renderer;
-    errdefer new_renderer.destroy();
+    var cleanup_new_renderer = true;
+    errdefer if (cleanup_new_renderer) {
+        assert(!outputReferencesRenderer(server, new_renderer));
+        new_renderer.destroy();
+    };
 
     var new_vulkan_context = resources.context;
-    errdefer if (comptime build_options.vulkan_effects) new_vulkan_context.deinit();
+    var cleanup_new_vulkan_context = true;
+    errdefer if (comptime build_options.vulkan_effects) {
+        if (cleanup_new_vulkan_context) new_vulkan_context.deinit();
+    };
 
     const new_allocator = resources.allocator;
+    var cleanup_new_allocator = true;
+    errdefer if (cleanup_new_allocator) new_allocator.destroy();
     if ((server.renderer.getDrmFd() >= 0) != (new_renderer.getDrmFd() >= 0) or
         server.renderer.features.timeline != new_renderer.features.timeline)
     {
         // Existing clients may own buffers and sync objects from the old device.
         // End the session until migration of those resources is qualified.
-        new_allocator.destroy();
         return error.RendererCapabilitiesChanged;
     }
-    errdefer comptime unreachable; // no failure allowed after this point
+
+    // Same-device recovery only: the linux-dmabuf global and scene binding are
+    // session-lifetime objects and remain valid for the recreated physical
+    // device. Never recreate the global or call wlr_scene_set_linux_dmabuf_v1()
+    // after startup (the wlroots setter is single-assignment).
+    var old_device_stalled = false;
+    if (comptime build_options.vulkan_effects) {
+        if (c.wlr_renderer_is_vk(@ptrCast(server.renderer))) {
+            // Probe without blocking first: an already-idle old device adds no
+            // latency to resume. Only spend a short bounded budget otherwise.
+            const wait_budget_ns: u64 = 50 * std.time.ns_per_ms;
+            if (!c.wlr_vk_renderer_wait_idle_bounded(@ptrCast(server.renderer), 0) and
+                !c.wlr_vk_renderer_wait_idle_bounded(@ptrCast(server.renderer), wait_budget_ns))
+            {
+                old_device_stalled = true;
+                log.warn("old Vulkan renderer did not become idle within {d} ms; abandoning it during recovery", .{wait_budget_ns / std.time.ns_per_ms});
+            }
+        }
+    }
+
+    applyRecoveredOutputRenderers(server, new_allocator, new_renderer) catch |err| {
+        if (err == error.OutputRecoveryRollbackFailed) {
+            // Some outputs may still reference the candidate renderer and
+            // allocator. Retain them rather than freeing referenced state and
+            // terminate cleanly.
+            cleanup_new_renderer = false;
+            cleanup_new_vulkan_context = false;
+            cleanup_new_allocator = false;
+            server.fatal_error = error.PresentationRecoveryFailed;
+            server.wl_server.terminate();
+            log.err("renderer recovery rollback failed; retaining candidate renderer and ending session", .{});
+        }
+        return err;
+    };
 
     server.renderer_lost.link.remove();
     new_renderer.events.lost.add(&server.renderer_lost);
-
     server.compositor.setRenderer(new_renderer);
 
     {
         var it = server.om.outputs.iterator(.forward);
         while (it.next()) |output| {
             if (output.wlr_output) |wlr_output| {
-                // This should never fail here as failure with this combination of
-                // renderer, allocator, and backend should have prevented creating
-                // the output in the first place.
-                if (!wlr_output.initRender(new_allocator, new_renderer)) {
-                    server.fatal_error = error.PresentationRecoveryFailed;
-                    server.wl_server.terminate();
-                } else {
-                    output.retry.copy_failures = 0;
-                    output.retry.scene_build_failures = 0;
-                    @import("render/Presentation.zig").configure(wlr_output) catch |err| {
-                        log.err("output presentation recovery failed: {s}", .{@errorName(err)});
-                        server.fatal_error = error.PresentationRecoveryFailed;
-                        server.wl_server.terminate();
-                    };
-                    if (output.scene_output) |scene_output| scene_output.damage_ring.addWhole();
-                    if (!output.retry.pending) wlr_output.scheduleFrame();
-                }
+                output.retry.copy_failures = 0;
+                output.retry.scene_build_failures = 0;
+                if (output.scene_output) |scene_output| scene_output.damage_ring.addWhole();
+                if (!output.retry.pending) wlr_output.scheduleFrame();
                 output.invalidateOverlayCapabilities();
             }
         }
@@ -982,8 +1098,13 @@ fn gpuResetRecover(server: *Server) !void {
 
     if (comptime build_options.vulkan_effects) {
         var output_it = server.om.outputs.iterator(.forward);
-        while (output_it.next()) |output| output.releaseVulkanBlurCache();
-        server.vulkan_context.deinit();
+        if (old_device_stalled) {
+            while (output_it.next()) |output| output.abandonVulkanBlurCache();
+            c.wlr_vk_renderer_abandon(@ptrCast(server.renderer));
+        } else {
+            while (output_it.next()) |output| output.releaseVulkanBlurCache();
+            server.vulkan_context.deinit();
+        }
     }
     server.renderer.destroy();
     server.renderer = new_renderer;
@@ -996,28 +1117,7 @@ fn gpuResetRecover(server: *Server) !void {
     server.allocator.destroy();
     server.allocator = new_allocator;
     server.fd_reserve.fill();
-
-    if (server.linux_dmabuf) |old_dmabuf| {
-        if (new_renderer.getDrmFd() >= 0 and new_renderer.getTextureFormats(@backingInt(wlr.BufferCap.dmabuf)) != null) {
-            const new_dmabuf_result = blk: {
-                server.creating_linux_dmabuf_global = true;
-                defer server.creating_linux_dmabuf_global = false;
-                break :blk wlr.LinuxDmabufV1.createWithRenderer(
-                    server.wl_server,
-                    6,
-                    new_renderer,
-                );
-            };
-            if (new_dmabuf_result) |new_dmabuf| {
-                old_dmabuf.global.destroy();
-                server.linux_dmabuf = new_dmabuf;
-                server.scene.wlr_scene.setLinuxDmabufV1(new_dmabuf);
-                log.info("re-advertised linux-dmabuf feedback after GPU reset", .{});
-            } else |err| {
-                log.err("failed to re-advertise linux-dmabuf after GPU reset: {s}", .{@errorName(err)});
-            }
-        }
-    }
+    log.info("renderer recovery complete (same device, old device abandoned={})", .{old_device_stalled});
 }
 
 fn handleNewXdgToplevel(_: *wl.Listener(*wlr.XdgToplevel), xdg_toplevel: *wlr.XdgToplevel) void {

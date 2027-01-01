@@ -533,6 +533,15 @@ pub fn releaseVulkanBlurCache(output: *Output) void {
     }
 }
 
+/// Drop output blur cache ownership when the old device is abandoned. Does not
+/// issue driver destruction on the stalled device.
+pub fn abandonVulkanBlurCache(output: *Output) void {
+    if (comptime build_options.vulkan_effects) {
+        output.blur_cache.abandon();
+        output.blur_box = null;
+    }
+}
+
 /// Scene-order changes alter which previously rendered windows are present at
 /// each blur checkpoint even when every blur box is unchanged. Advance the
 /// shared source generation so a focus-driven restack cannot reuse a cache
@@ -2566,6 +2575,13 @@ fn handleFrame(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) voi
     const output: *Output = @fieldParentPtr("frame", listener);
     if (!output.retryEnabled()) {
         output.cancelRetry();
+        return;
+    }
+    if (server.rendererRecoveryPending()) {
+        // Renderer recovery is queued; do not render or commit with the stale
+        // renderer. Recovery damages outputs and schedules fresh frames.
+        if (output.current.mirror_of.empty()) output.paceClients(false, true);
+        wlr_output.scheduleFrame();
         return;
     }
     const recovering = output.retry.pending and !output.retryDisabledForTest();

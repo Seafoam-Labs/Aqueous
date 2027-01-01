@@ -608,6 +608,16 @@ fn handleRetryTest(service: *Service, client: *Client, request: std.json.ObjectM
         });
         return service.sendStatic(client, "{\"ok\":true}\n");
     }
+    if (std.mem.eql(u8, action, "recover_renderer")) {
+        if (comptime !build_options.vulkan_effects) return service.sendError(client, "Vulkan effects disabled");
+        server.requestRendererRecovery("test harness");
+        return service.sendStatic(client, "{\"ok\":true}\n");
+    }
+    if (std.mem.eql(u8, action, "recover_renderer_resume")) {
+        if (comptime !build_options.vulkan_effects) return service.sendError(client, "Vulkan effects disabled");
+        server.requestResumeRendererRecovery();
+        return service.sendStatic(client, "{\"ok\":true}\n");
+    }
     const name = jsonString(request.get("name")) orelse return service.sendError(client, "missing name");
     var outputs = server.om.outputs.iterator(.forward);
     while (outputs.next()) |output| {

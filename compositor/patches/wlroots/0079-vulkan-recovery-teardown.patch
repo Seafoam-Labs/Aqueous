@@ -1,0 +1,136 @@
+--- a/include/render/vulkan.h
++++ b/include/render/vulkan.h
+@@ -363,6 +363,7 @@
+ 	struct wlr_drm_format_set copy_formats;
+ 	bool offscreen_enabled;
+ 	bool sync_failed;
++	bool abandoned;
+ 	uint32_t acquire_fail_streak;
+ 	uint64_t last_submitted_point;
+ 	struct wlr_vk_render_pass *failed_passes;
+--- a/include/wlr/render/vulkan.h
++++ b/include/wlr/render/vulkan.h
+@@ -22,6 +22,7 @@
+ #define WLR_AQUEOUS_RENDER_HOOK_VERSION 12
+ 
+ #define WLR_AQUEOUS_VULKAN_SELECTION_VERSION 1
++#define WLR_AQUEOUS_VULKAN_RECOVERY_VERSION 1
+ struct wlr_backend;
+ struct wlr_vk_renderer_candidates;
+ /**
+@@ -38,6 +39,18 @@
+ void wlr_vk_renderer_candidates_destroy(struct wlr_vk_renderer_candidates *candidates);
+ /** Recreate this exact physical device for recovery without migrating clients. */
+ struct wlr_renderer *wlr_vk_renderer_recreate(struct wlr_renderer *renderer);
++/**
++ * Wait for all submitted work on this Vulkan renderer to complete within
++ * timeout_ns. Returns true when completion is proven (VK_ERROR_DEVICE_LOST also
++ * establishes completion) and normal wlr_renderer_destroy() is safe.
++ */
++bool wlr_vk_renderer_wait_idle_bounded(struct wlr_renderer *renderer, uint64_t timeout_ns);
++/**
++ * Abandon a stalled renderer before wlr_renderer_destroy(). Destroy still emits
++ * destroy listeners so clients can rebuild state on a replacement renderer,
++ * but driver teardown on the stalled device is skipped.
++ */
++void wlr_vk_renderer_abandon(struct wlr_renderer *renderer);
+ 
+ struct wlr_vk_image_attribs {
+ 	VkImage image;
+--- a/render/vulkan/renderer.c
++++ b/render/vulkan/renderer.c
+@@ -732,6 +732,51 @@
+ 	return false;
+ }
+ 
++bool wlr_vk_renderer_wait_idle_bounded(struct wlr_renderer *wlr_renderer,
++		uint64_t timeout_ns) {
++	if (!wlr_renderer || !wlr_renderer_is_vk(wlr_renderer)) {
++		return false;
++	}
++	struct wlr_vk_renderer *renderer = vulkan_get_renderer(wlr_renderer);
++	if (renderer->abandoned) {
++		return false;
++	}
++	if (renderer->last_submitted_point == 0) {
++		return true;
++	}
++	VkSemaphoreWaitInfoKHR wait = {
++		.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO_KHR,
++		.semaphoreCount = 1,
++		.pSemaphores = &renderer->timeline_semaphore,
++		.pValues = &renderer->last_submitted_point,
++	};
++	uint64_t remaining_ns = timeout_ns;
++	for (;;) {
++		const uint64_t slice_ns = remaining_ns < 250000000ULL ? remaining_ns : 250000000ULL;
++		VkResult res = renderer->dev->api.vkWaitSemaphoresKHR(renderer->dev->dev,
++			&wait, slice_ns);
++		if (res == VK_SUCCESS || res == VK_ERROR_DEVICE_LOST) {
++			return true;
++		}
++		if (res != VK_TIMEOUT) {
++			wlr_vk_error("bounded teardown wait", res);
++			return false;
++		}
++		if (slice_ns >= remaining_ns) {
++			return false;
++		}
++		remaining_ns -= slice_ns;
++	}
++}
++
++void wlr_vk_renderer_abandon(struct wlr_renderer *wlr_renderer) {
++	if (!wlr_renderer || !wlr_renderer_is_vk(wlr_renderer)) {
++		return;
++	}
++	struct wlr_vk_renderer *renderer = vulkan_get_renderer(wlr_renderer);
++	renderer->abandoned = true;
++}
++
+ static bool signal_failed_pass(struct wlr_vk_render_pass *pass) {
+ 	// Scene sampling may already have promised this release point. All earlier
+ 	// submissions have completed; this pass is either cancelled or completed.
+@@ -1405,14 +1450,21 @@
+ 		free(renderer);
+ 		return;
+ 	}
++	if (renderer->abandoned) {
++		wlr_log(WLR_INFO, "Leaving abandoned Vulkan device resources for process teardown");
++		return;
++	}
+ 
+ 	VkResult res = vkDeviceWaitIdle(renderer->dev->dev);
+ 	if (res != VK_SUCCESS) {
+ 		wlr_vk_error("vkDeviceWaitIdle", res);
+ 		if (res != VK_ERROR_DEVICE_LOST) {
+ 			// Do not return to application teardown with live GPU work: it may
+-			// free resources referenced by our completion callbacks.
+-			abort();
++			// free resources referenced by our completion callbacks. Leave the
++			// stalled device's resources for process teardown instead of aborting
++			// the compositor during recovery.
++			wlr_log(WLR_ERROR, "Vulkan device did not become idle; abandoning renderer resources");
++			return;
+ 		}
+ 	}
+ 
+--- a/render/vulkan/texture.c
++++ b/render/vulkan/texture.c
+@@ -188,6 +188,16 @@
+ 	if (texture->buffer != NULL) {
+ 		wlr_addon_finish(&texture->buffer_addon);
+ 		texture->buffer = NULL;
++	}
++
++	if (texture->renderer->abandoned) {
++		wl_list_remove(&texture->link);
++		struct wlr_vk_texture_view *view, *tmp_view;
++		wl_list_for_each_safe(view, tmp_view, &texture->views, link) {
++			free(view);
++		}
++		free(texture);
++		return;
+ 	}
+ 
+ 	// when we recorded a command to fill this image _this_ frame,

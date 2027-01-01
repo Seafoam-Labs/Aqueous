@@ -179,6 +179,7 @@ let
     "${src}/compositor/patches/wlroots/0076-pointer-warp.patch"
     "${src}/compositor/patches/wlroots/0077-dmabuf-reject-unsupported-modifiers.patch"
     "${src}/compositor/patches/wlroots/0078-cursor-color-invert.patch"
+    "${src}/compositor/patches/wlroots/0079-vulkan-recovery-teardown.patch"
   ];
 
   aqueousWlroots = wlroots_0_20.overrideAttrs (old: {

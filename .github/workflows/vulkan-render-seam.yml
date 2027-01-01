@@ -28,8 +28,10 @@ on:
       - 'compositor/scripts/test-presentation-policy.py'
       - 'compositor/scripts/test-vulkan-selection.py'
       - 'compositor/scripts/test-renderer-candidates.py'
+      - 'compositor/scripts/test-renderer-recovery.py'
       - 'compositor/scripts/test-scene-capture.py'
       - 'compositor/scripts/test-vulkan-sync.py'
+      - 'compositor/scripts/test-vulkan-recovery.py'
       - 'compositor/scripts/test-workspace-output-clip.sh'
   pull_request:
     branches:
@@ -58,8 +60,10 @@ on:
       - 'compositor/scripts/test-presentation-policy.py'
       - 'compositor/scripts/test-vulkan-selection.py'
       - 'compositor/scripts/test-renderer-candidates.py'
+      - 'compositor/scripts/test-renderer-recovery.py'
       - 'compositor/scripts/test-scene-capture.py'
       - 'compositor/scripts/test-vulkan-sync.py'
+      - 'compositor/scripts/test-vulkan-recovery.py'
       - 'compositor/scripts/test-workspace-output-clip.sh'
   workflow_dispatch:
 
@@ -203,6 +207,7 @@ jobs:
           export VK_DRIVER_FILES="${icds[0]}"
           export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
           python3 scripts/test-renderer-candidates.py "$RUNNER_TEMP/aqueous-presentation-test/bin/aqueous" --xwayland
+          python3 scripts/test-renderer-recovery.py --compositor "$RUNNER_TEMP/aqueous-presentation-test/bin/aqueous"
           bash scripts/test-vulkan-presentation.sh "$GITHUB_WORKSPACE/.deps/wlroots-render-hook"
           python3 scripts/test-scene-capture.py --renderer vulkan \
             --compositor "$RUNNER_TEMP/aqueous-presentation-test/bin/aqueous" \

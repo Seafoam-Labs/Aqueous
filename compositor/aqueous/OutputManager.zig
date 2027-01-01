@@ -156,11 +156,14 @@ fn handleSessionActive(listener: *wl.Listener(void)) void {
     if (resumed) server.aqueous.handleSessionResumed();
     var outputs = om.outputs.iterator(.forward);
     while (outputs.next()) |output| output.adaptive_sync_policy.reset();
-    server.wm.dirtyWindowing();
+    // Queue the resume refresh before the windowing transaction. Any dirty idles
+    // already queued by outputs re-created during backend resume are deferred by
+    // WindowManager.dirtyIdle until the renderer recovery completes.
     // wlroots re-creates outputs on resume, but the persistent Vulkan renderer
     // can be stale after suspend without a device-loss event, leaving the fresh
     // render black. Refresh it (non-fatal, capability-gated inside Server).
     if (resumed) server.requestResumeRendererRecovery();
+    server.wm.dirtyWindowing();
 }
 
 fn handleSessionDestroy(listener: *wl.Listener(*wlr.Session), _: *wlr.Session) void {
