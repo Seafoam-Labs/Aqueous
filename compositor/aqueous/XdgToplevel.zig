@@ -423,6 +423,7 @@ fn handleCommit(listener: *wl.Listener(*wlr.Surface), _: *wlr.Surface) void {
         // and receives its required initial configure.
         if (window.state == .closing) window.finishUnmap();
         assert(window.state == .init);
+        window.policy_state.needs_normal_size = server.aqueous.mode.runsInternal();
         window.state = .ready;
         server.aqueous.noteWindowAdmission(@bitCast(window.ref));
         server.wm.dirtyWindowing();
@@ -492,6 +493,18 @@ fn handleCommit(listener: *wl.Listener(*wlr.Surface), _: *wlr.Surface) void {
         },
     }
 
+    // The client may answer a 0x0 configure after the transaction timed out.
+    // Use the configure applied to this buffer. A newer request may already
+    // have been sent, and the previous buffer may still be maximized.
+    const current = &toplevel.wlr_toplevel.current;
+    if (window.policy_state.needs_normal_size and toplevel.configure_state != .inflight and
+        current.width == 0 and current.height == 0 and
+        toplevel.wlr_toplevel.base.surface.current.committed.buffer and !toplevel.geometry.empty())
+    {
+        window.policy_state.needs_normal_size = false;
+        server.wm.dirtyWindowing();
+    }
+
     // A surface commit may create or replace scene buffers. Restore the
     // compositor-owned opacity and corner metadata after wlroots updates them.
     if (mapped) window.applySurfaceVisualState();
@@ -527,6 +540,9 @@ fn handleRequestFullscreen(listener: *wl.Listener(void)) void {
 
 fn handleRequestMaximize(listener: *wl.Listener(void)) void {
     const toplevel: *XdgToplevel = @fieldParentPtr("request_maximize", listener);
+    // Initial placement reads the latest request once the workspace is known.
+    if (server.aqueous.mode.runsInternal() and toplevel.window.state != .initialized and
+        toplevel.window.state != .mapped) return;
     if (toplevel.wlr_toplevel.requested.maximized) {
         toplevel.window.wm_scheduled.maximize_requested = .maximize;
     } else {

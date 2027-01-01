@@ -560,17 +560,30 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
                 output_layout.layoutOptions(.floating).border,
                 rule,
             );
+            const rule_layout = if (rule != null and !aqueous.overflow_layout_owned.contains(layout_key)) rule.?.layout else null;
+            const stacking_layout = if (rule_layout) |id| id == .floating else output_layout.default == .floating;
+            if (window.initial_maximized) {
+                _ = aqueous.window_states.setClientMaximized(window.handle, true, stacking_layout);
+            }
             var window_drag_seats = server.input_manager.seats.iterator(.forward);
             while (window_drag_seats.next()) |seat| seat.toplevel_drag.syncWindow(window.handle);
             if (!effect.workspace_visible) {
                 aqueous.api.hideTransferredWindow(window.handle, output, usable_area);
                 continue;
             }
-            // Keep admission focus pending until the dialog has a visible
+            // A rule, session restore or resize can supply a normal rectangle.
+            // Persistent floats keep it on the window, while the stacking
+            // layout keeps a separate rectangle on each workspace.
+            const waiting_for_size = !effect.fullscreen and switch (state.kind()) {
+                .floating => !state.hasFloatingGeometry() and (state.needs_normal_size or
+                    (transient.waitingForNaturalSize(state, window.parent) and
+                        (window.preferred_width <= 0 or window.preferred_height <= 0))),
+                .tiled => stacking_layout and state.needs_normal_size and
+                    !aqueous.hasStackingGeometry(layout_key, window.handle),
+                else => false,
+            };
+            // Keep admission focus pending until the window has a visible
             // placement. Otherwise focus recovery immediately undoes it.
-            const waiting_for_size = !effect.fullscreen and state.kind() == .floating and
-                transient.waitingForNaturalSize(state, window.parent) and
-                (window.preferred_width <= 0 or window.preferred_height <= 0);
             if (pending_new_focus != 0 and window.handle == pending_new_focus) {
                 pending_new_focus_seen = true;
                 if (!admissionFocusEligible(window.accepts_focus and state.focus_allowed, state.kind(), effect.workspace_visible) or
@@ -632,31 +645,36 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
                 if (effect.workspace_visible and window.accepts_focus and state.focus_allowed) focusable.appendAssumeCapacity(window);
                 continue;
             }
-            if (state.kind() == .floating) {
+            if (state.kind() == .floating or waiting_for_size) {
                 suspended.appendAssumeCapacity(window.handle);
-                // Keep a newly parented XDG transient out of ordinary floating
-                // placement while its initial 0x0 configure asks the client for
-                // a natural size. Otherwise the generic floating fallback would
-                // become the client's apparent natural size.
+                // Keep the window out of ordinary floating placement while
+                // the 0x0 configure asks the client for a natural size.
+                // Otherwise the generic floating fallback or the previous
+                // maximized size would become the client's apparent normal size.
                 if (waiting_for_size) {
+                    // A window being restored already has a buffer. Keep it
+                    // visible and focused until the replacement arrives.
+                    const current = aqueous.api.windowGeometry(window.handle);
+                    if (current != null and window.accepts_focus and state.focus_allowed) focusable.appendAssumeCapacity(window);
                     // Keep the window in the compositor's requested list even
-                    // though it has no visible placement yet. manageFinish()
+                    // when it has no visible placement yet. manageFinish()
                     // only configures windows in this list, so omitting it
-                    // would also omit the 0x0 natural-size configure and leave
-                    // Qt dialogs waiting indefinitely.
+                    // would also omit the 0x0 configure and leave Qt dialogs
+                    // waiting indefinitely.
                     requested.appendAssumeCapacity(.{
                         .handle = window.handle,
-                        .geometry = .empty,
+                        .geometry = current orelse .empty,
                         .z_order = stacking.floating_band,
                         .stack_order = 0,
-                        .visible = false,
-                        .border = .none,
+                        .visible = current != null,
+                        .border = if (current != null) output_layout.layoutOptions(.floating).border else .none,
                         .tiling = .untiled,
+                        .natural_size = true,
                     });
                     continue;
                 }
                 var floating_rect = state.floating_geometry;
-                if (floating_rect.width <= 0 or floating_rect.height <= 0) floating_rect = aqueous.initialFloatingGeometry(
+                if (!state.hasFloatingGeometry()) floating_rect = aqueous.initialFloatingGeometry(
                     output.windows,
                     window,
                     usable_area,
@@ -682,9 +700,7 @@ pub fn applyManageCycle(aqueous: *Aqueous) !void {
                 continue;
             }
             if (rule) |matched| {
-                if (!aqueous.overflow_layout_owned.contains(layout_key)) {
-                    if (matched.layout) |id| output_layout.default = ruleLayout(id);
-                }
+                if (rule_layout) |id| output_layout.default = ruleLayout(id);
                 if (matched.layout == .game_mode and (game_anchor == null or cycle_focus == window.handle)) {
                     game_anchor = .{ .handle = window.handle, .rule = matched };
                 }
@@ -3689,6 +3705,11 @@ fn setLayoutId(aqueous: *Aqueous, id: layout_config.LayoutId) void {
     aqueous.api.requestManageCycle();
 }
 
+fn hasStackingGeometry(aqueous: *const Aqueous, key: LayoutStateKey, handle: layout_types.Handle) bool {
+    const state = aqueous.layout_states.getPtr(key) orelse return false;
+    return layout_engine.floatingGeometry(state, handle) != null;
+}
+
 fn layoutIsFloating(aqueous: *const Aqueous, key: LayoutStateKey) bool {
     if (aqueous.layout_overrides.get(key)) |id| return id == .floating;
     if (aqueous.layout_states.get(key)) |state| return state.active_layout == .floating;
@@ -4305,6 +4326,7 @@ fn reconcileWindowRule(
     if (matched.placement.floating != state.rule_floating_requested or
         (matched.placement.floating and floating_signature != state.rule_floating_signature))
     {
+        state.rule_floating_requested = matched.placement.floating;
         if (matched.placement.floating) {
             if (!state.rule_floating_overridden) {
                 const area = if (matched.ignore_struts) output_area else usable_area;
@@ -4323,6 +4345,15 @@ fn reconcileWindowRule(
                         rule_placement.height = @intFromFloat(@as(f64, @floatFromInt(area.height)) * size.height);
                     },
                 }
+                // Claim the floating presentation now so it takes precedence
+                // over tiling. Leave the rule pending until we can position
+                // the window using the dimensions the rule did not specify.
+                if (state.needs_normal_size and !state.hasFloatingGeometry() and
+                    (rule_placement.width <= 0 or rule_placement.height <= 0))
+                {
+                    _ = aqueous.window_states.setRuleFloating(window.handle, .empty);
+                    return effect;
+                }
                 if (rule_placement.width > 0) preferred.preferred_width = rule_placement.width;
                 if (rule_placement.height > 0) preferred.preferred_height = rule_placement.height;
                 var resolved = if (rule_placement.x == 0 and rule_placement.y == 0)
@@ -4339,7 +4370,6 @@ fn reconcileWindowRule(
             _ = aqueous.window_states.restoreRuleFloating(window.handle);
             state.rule_floating_overridden = false;
         }
-        state.rule_floating_requested = matched.placement.floating;
         state.rule_floating_signature = floating_signature;
     }
     return effect;

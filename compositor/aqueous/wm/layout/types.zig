@@ -105,6 +105,8 @@ pub const Window = struct {
     /// over a compositor-chosen fraction when it is usable.
     preferred_width: i32 = 0,
     preferred_height: i32 = 0,
+    /// Apply the initial XDG maximize request after resolving placement rules.
+    initial_maximized: bool = false,
     floating: bool = false,
     fullscreen: bool = false,
     scrolling_full_width: bool = false,
@@ -195,6 +197,8 @@ pub const Placement = struct {
     /// floating raise order. This does not change their geometry ownership.
     tiling: enum { untiled, tiled, snapped } = .tiled,
     maximized: bool = false,
+    /// Keep the current placement while the client chooses its normal size.
+    natural_size: bool = false,
 };
 
 pub const Size = struct { width: i32, height: i32 };

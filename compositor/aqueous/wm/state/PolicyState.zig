@@ -49,6 +49,10 @@ snap_zone_id: layout_config.SnapId = .{},
 /// compositor/keybinding-owned maximize.
 client_maximize_origin: ClientMaximizeOrigin = .none,
 floating_geometry: types.Rect = .empty,
+/// An XDG window can spend its entire first mapping maximized or fullscreen
+/// without ever providing a normal size. Keep this pending across configure
+/// timeouts until a normal buffer arrives or policy supplies a rectangle.
+needs_normal_size: bool = false,
 /// Set when the last output vanished without an available recovery target.
 /// The next output which admits this window clamps it back into usable space.
 needs_output_recovery: bool = false,
@@ -152,6 +156,10 @@ pub fn isTiled(state: *const PolicyState) bool {
 
 pub fn isFloating(state: *const PolicyState) bool {
     return state.presentation == .floating;
+}
+
+pub fn hasFloatingGeometry(state: *const PolicyState) bool {
+    return state.floating_geometry.width > 0 and state.floating_geometry.height > 0;
 }
 
 pub fn isVisible(state: *const PolicyState) bool {
