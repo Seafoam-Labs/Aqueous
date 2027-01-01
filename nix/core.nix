@@ -178,6 +178,7 @@ let
     "${src}/compositor/patches/wlroots/0075-liftoff-register-planes-in-id-order.patch"
     "${src}/compositor/patches/wlroots/0076-pointer-warp.patch"
     "${src}/compositor/patches/wlroots/0077-dmabuf-reject-unsupported-modifiers.patch"
+    "${src}/compositor/patches/wlroots/0078-cursor-color-invert.patch"
   ];
 
   aqueousWlroots = wlroots_0_20.overrideAttrs (old: {
