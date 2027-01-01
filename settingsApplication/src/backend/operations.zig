@@ -915,6 +915,13 @@ fn handleRequest(allocator: Allocator, io: std.Io, writer: *std.Io.Writer, sourc
         }
     }
 
+    if (do_apply) {
+        const state = control.current.?;
+        // An unchanged Apply can retry a failed reload.
+        if (!state.saved) try control.beginCommit();
+        @import("reload.zig").afterSave(allocator, io, state);
+    }
+
     try writeSnapshot(
         io,
         writer,
