@@ -78,6 +78,20 @@ def main():
     def window(label):
         return next((w for w in ctl('windows') if w.get('app_id') == label), None)
 
+    def size(value):
+        return value['width'], value['height']
+
+    def wait_normal(label):
+        return wait(lambda: (w := window(label)) and size(w['geometry']) == (400, 300) and w,
+                    f'{label}: client size')
+
+    def close_client(child):
+        child.stdin.write(b'q'); child.stdin.flush()
+        assert child.wait(timeout=5) == 0
+
+    def timeouts():
+        return (work / 'compositor.log').read_text().count('timeout occurred')
+
     def output_request(**data):
         with socket.socket(socket.AF_UNIX) as client:
             client.settimeout(3); client.connect(str(runtime / 'aqueous/outputd.sock'))
@@ -145,7 +159,7 @@ def main():
         (work / 'config.toml').write_text('[layout]\ndefault = "floating"\n[blur]\nenabled = false\n[workspace_transition]\nenabled = false\n[input]\nfocus_follows_mouse = false\n')
         (work / 'rules.toml').write_text(''.join(
             f'[[window]]\napp_id = "xdg-states-v{v}"\nfloating = true\nwidth = 400\nheight = 300\n'
-            for v in (1, 5, 6, 7)))
+            for v in (1, 5, 6, 7)) + '[[window]]\napp_id = "xdg-rule-float"\nfloating = true\n')
         compositor = launch([args.compositor.resolve(), '-no-xwayland', '-log-level', 'debug', '-c', 'true'], 'compositor')
         env['WAYLAND_DISPLAY'] = wait(lambda: next((p.name for p in runtime.glob('wayland-*') if p.is_socket()), None), 'no display')
         wait(lambda: (runtime / 'aqueous/outputd.sock').exists(), 'no output service')
@@ -155,6 +169,7 @@ def main():
             w = wait(lambda: window(label), f'{label}: no window')
             wait(lambda: events(label, 'draw'), 'initial draw')
             assert events(label, 'global')[0]['version'] == 7
+            assert size(events(label, 'configure')[0]) == (400, 300), 'explicit rule size ignored'
             if version >= 5:
                 # Rule-floating windows advertise maximize/minimize from the
                 # first configure.
@@ -220,9 +235,10 @@ def main():
                 # Delay a geometry acknowledgement, then ensure newer state is
                 # delivered and the transaction eventually converges.
                 command(child, label, 'l')
+                before = timeouts()
                 command(child, label, 'f')
                 expect_state(label, 1 << 2, True)
-                wait(lambda: 'timeout occurred' in (work / 'compositor.log').read_text(), 'deliberately late size acknowledgement')
+                wait(lambda: timeouts() > before, 'deliberately late size acknowledgement')
                 records = ctl('shell', 'snapshot')['upsert']
                 owner = next(r['id'] for r in records if r['kind'] == 'output' and r['name'] == window(label)['output'])
                 other_workspace = next(r['id'] for r in records if r['kind'] == 'workspace' and
@@ -251,12 +267,70 @@ def main():
                     assert not value['states'] & SUSPENDED, value
                 if version < 7:
                     assert not value['states'] & CONSTRAINED, value
-            child.stdin.write(b'q'); child.stdin.flush()
-            assert child.wait(timeout=5) == 0
+            close_client(child)
             print(f'PASS v{version}: version filtering, fullscreen, minimize/resume, remap', flush=True)
+
+        for mode, bit, leave in [('maximized', 1 << 1, 'X'), ('fullscreen', 1 << 2, 'F')]:
+            label = f'xdg-start-{mode}'
+            child = launch([work / 'client', 7, label, f'--{mode}'], label)
+            wait(lambda: window(label), f'{label}: map')
+            initial = events(label, 'configure')[0]
+            assert initial['states'] & bit, initial
+            assert initial['width'] > 400 and initial['height'] > 300, initial
+            command(child, label, leave)
+            expect_state(label, bit, False)
+            wait_normal(label)
+            close_client(child)
+
+        # Hold the reply past the transaction timeout. Admitting another
+        # window must not turn the old maximized buffer into a restore size.
+        label = 'xdg-slow-restore'
+        child = launch([work / 'client', 7, label, '--maximized'], label)
+        wait(lambda: window(label), 'slow client map')
+        command(child, label, 'l')
+        before = timeouts()
+        command(child, label, 'X')
+        assert size(expect_state(label, 1 << 1, False)) == (0, 0)
+        wait(lambda: timeouts() > before, 'restore timeout')
+        peer = 'xdg-rule-float'
+        other = launch([work / 'client', 7, peer], peer)
+        assert 'floating' in wait_normal(peer)['states']
+        assert size(events(peer, 'configure')[0]) == (0, 0), 'rule supplied a fallback size'
+        command(child, label, 's')
+        assert size(state(label)) == (0, 0), 'lost the pending size request'
+        command(child, label, 'L')
+        w = wait_normal(label)
+        close_client(other)
+
+        # A different workspace may have no saved placement for this window.
+        command(child, label, 'x')
+        expect_state(label, 1 << 1, True)
+        records = ctl('shell', 'snapshot')['upsert']
+        owner = next(r['id'] for r in records if r['kind'] == 'output' and r['name'] == w['output'])
+        target = next(r for r in records if r['kind'] == 'workspace' and
+                      r['output'] == owner and r['name'] != str(w['workspace']))
+        ctl('window', 'move', '--id', str(w['id']), '--workspace-id', str(target['id']))
+        ctl('window', 'activate', '--id', str(w['id']))
+        wait(lambda: str(window(label)['workspace']) == target['name'], 'workspace move')
+        command(child, label, 'X')
+        expect_state(label, 1 << 1, False)
+        wait_normal(label)
+        close_client(child)
+        print('PASS initial maximize and fullscreen, delayed restore, floating rule and workspace move', flush=True)
+
+        ctl('layout', '--output', w['output'], '--set', 'tile')
+        label = 'xdg-start-tiled'
+        child = launch([work / 'client', 7, label, '--maximized'], label)
+        wait(lambda: window(label), 'tiled window map')
+        initial = wait(lambda: events(label, 'configure'), 'first tiled configure')[0]
+        assert not initial['states'] & (1 << 1), initial
+        close_client(child)
+        ctl('layout', '--output', w['output'], '--set', 'floating')
+        print('PASS tiled admission', flush=True)
+
         label = 'xdg-layout'
         child = launch([work / 'client', 7, label], label)
-        w = wait(lambda: window(label), 'layout window map')
+        w = wait_normal(label)
         for layout, constrained in [('tile', True), ('scrolling', True), ('floating', False)]:
             ctl('layout', '--output', w['output'], '--set', layout)
             expect_state(label, CONSTRAINED, constrained)

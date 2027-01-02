@@ -91,13 +91,16 @@ static void acknowledge(void) {
 static void configured(void *data, struct xdg_surface *object, uint32_t value) {
     (void)data; (void)object; serial = value;
     printf("{\"event\":\"configure\",\"serial\":%u,\"states\":%u,\"width\":%d,\"height\":%d}\n", serial, states, width, height);
+    // Log the compositor's request before choosing our normal buffer size.
+    if (width == 0) width = 400;
+    if (height == 0) height = 300;
     if (!delay_ack) acknowledge();
 }
 static const struct xdg_surface_listener surface_listener = {.configure = configured};
 static void top_configure(void *data, struct xdg_toplevel *object, int32_t w, int32_t h, struct wl_array *values) {
     (void)data; (void)object;
-    if (w > 0) width = w;
-    if (h > 0) height = h;
+    width = w;
+    height = h;
     states = 0;
     uint32_t *value;
     wl_array_for_each(value, values) { assert(*value < 32); states |= 1u << *value; }
@@ -141,7 +144,8 @@ static void global(void *data, struct wl_registry *registry, uint32_t id, const 
 static void removed(void *data, struct wl_registry *registry, uint32_t id) { (void)data; (void)registry; (void)id; }
 static const struct wl_registry_listener registry_listener = {.global = global, .global_remove = removed};
 int main(int argc, char **argv) {
-    assert(argc == 3); bind_version = (unsigned)atoi(argv[1]);
+    assert(argc == 3 || (argc == 4 && (!strcmp(argv[3], "--maximized") || !strcmp(argv[3], "--fullscreen"))));
+    bind_version = (unsigned)atoi(argv[1]);
     app_id = argv[2];
     setvbuf(stdout, NULL, _IOLBF, 0);
     display = wl_display_connect(NULL); assert(display);
@@ -155,6 +159,8 @@ int main(int argc, char **argv) {
     xdg_toplevel_add_listener(top, &top_listener, NULL);
     xdg_toplevel_set_app_id(top, argv[2]);
     xdg_toplevel_set_title(top, argv[2]);
+    if (argc == 4 && !strcmp(argv[3], "--maximized")) xdg_toplevel_set_maximized(top);
+    if (argc == 4 && !strcmp(argv[3], "--fullscreen")) xdg_toplevel_set_fullscreen(top, NULL);
     wl_surface_commit(surface);
     for (;;) {
         while (wl_display_prepare_read(display) != 0) assert(wl_display_dispatch_pending(display) >= 0);

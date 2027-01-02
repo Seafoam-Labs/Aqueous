@@ -1020,6 +1020,8 @@ fn snapshotWindows(allocator: std.mem.Allocator, include_inactive: bool) !Policy
                 .max_aspect_den = window_snapshot.max_aspect_den,
                 .preferred_width = window_snapshot.preferred_width,
                 .preferred_height = window_snapshot.preferred_height,
+                .initial_maximized = window.state == .ready and window.impl == .toplevel and
+                    window.impl.toplevel.wlr_toplevel.requested.maximized,
             });
         }
         const identity = output.policyIdentity();
@@ -1468,4 +1470,11 @@ pub fn applyPlacement(
         placement.tiling != .untiled,
         placement.maximized,
     );
+    if (placement.natural_size) {
+        window.wm_requested.dimensions = .{ .width = 0, .height = 0 };
+    } else if (window.impl == .toplevel and placement.visible and placement.tiling == .untiled) {
+        // Maximized and fullscreen sizes belong to the output. If the window
+        // moves to a workspace without a restore rectangle, ask the client there.
+        window.policy_state.needs_normal_size = placement.maximized or window.wm_requested.fullscreen != null;
+    }
 }
