@@ -1,0 +1,20 @@
+--- a/render/allocator/allocator.c
++++ b/render/allocator/allocator.c
+@@ -100,10 +100,14 @@
+ 	uint32_t backend_caps = backend->buffer_caps;
+ 	uint32_t renderer_caps = renderer->render_buffer_caps;
+ 
+-	// Note, drm_fd may be negative if unavailable
+-	int drm_fd = wlr_backend_get_drm_fd(backend);
++	// Prefer the renderer's device. On a multi-GPU backend
++	// wlr_backend_get_drm_fd() returns the first DRM device (usually the
++	// boot_vga GPU), which may not be the renderer selected for this session;
++	// GBM buffers from that device can carry modifiers the renderer cannot
++	// allocate or share. Note, drm_fd may be negative if unavailable.
++	int drm_fd = wlr_renderer_get_drm_fd(renderer);
+ 	if (drm_fd < 0) {
+-		drm_fd = wlr_renderer_get_drm_fd(renderer);
++		drm_fd = wlr_backend_get_drm_fd(backend);
+ 	}
+ 
+ 	struct wlr_allocator *alloc = NULL;

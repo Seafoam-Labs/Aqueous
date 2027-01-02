@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory(prefix='aqueous-candidates-') as directory:
         path.write_text('')
         env[f'AQUEOUS_{name}'] = str(path)
 
-    def run(label, failures='', expected=1, success=True, extra=None, copy=False, xwayland=False):
+    def run(label, failures='', expected=1, success=True, extra=None, copy=False, xwayland=False, linger=0.0):
         marker = work / 'desktop-started'
         marker.unlink(missing_ok=True)
         log_path = work / 'compositor.log'
@@ -55,6 +55,9 @@ with tempfile.TemporaryDirectory(prefix='aqueous-candidates-') as directory:
                 assert marker.exists() == success, (label, text)
                 if success:
                     assert child.poll() is None, (label, text)
+                    if linger:
+                        time.sleep(linger)
+                        assert child.poll() is None, (label, log_path.read_text())
                 else:
                     assert child.wait(timeout=5) != 0, (label, text)
                     assert 'VulkanRendererUnavailable' in text, (label, text)
@@ -72,6 +75,7 @@ with tempfile.TemporaryDirectory(prefix='aqueous-candidates-') as directory:
                     os.killpg(child.pid, signal.SIGTERM)
                     assert child.wait(timeout=10) == 0, (label, log_path.read_text())
                 text = log_path.read_text()
+                assert 'teardown stalled' not in text, (label, text)
                 assert 'VUID-' not in text and 'Validation Error' not in text and 'panic:' not in text, (label, text)
                 print(f'PASS: {label}')
             finally:
@@ -90,6 +94,11 @@ with tempfile.TemporaryDirectory(prefix='aqueous-candidates-') as directory:
             run(f'{phase}: reject {rejected}, then retry or exhaust', failures,
                 expected=min(rejected + 1, total), success=rejected < total,
                 copy=rejected == args.hardware_count)
+    if total > 1:
+        # A trial teardown must disarm its watchdog, else the accepted retry is
+        # killed eight seconds later with 'teardown stalled at stage done'.
+        run('rejected candidate does not kill accepted retry', '1:commit', expected=2,
+            copy=args.hardware_count == 1, linger=8.5)
     run('force software respects restriction', extra={'WLR_RENDERER_FORCE_SOFTWARE': '1'}, copy=True)
     if args.xwayland:
         run('Xwayland starts only for accepted candidate', '1:commit' if total > 1 else '',

@@ -507,8 +507,17 @@ pub fn startBackend(server: *Server) !void {
     }
 }
 
+pub const DeinitMode = enum {
+    /// A rejected startup candidate. Cleanup is bounded by the teardown guard,
+    /// but the guard is disarmed once cleanup completes so it cannot kill the
+    /// next candidate's session.
+    trial,
+    /// Final process teardown; the guard stays armed to release the session.
+    final,
+};
+
 /// Free allocated memory and clean up. Note: order is important here
-pub fn deinit(server: *Server) void {
+pub fn deinit(server: *Server, mode: DeinitMode) void {
     process.armTeardownGuard();
     // Test-only stall injection: exercises the guard's bounded exit and signal
     // response without needing a real driver or renderer hang.
@@ -609,6 +618,7 @@ pub fn deinit(server: *Server) void {
     server.gpu_pin.deinit(util.gpa);
     _ = server.fd_reserve.release();
     process.noteStage("done");
+    if (mode == .trial) process.disarmTeardownGuard();
 }
 
 const WlrOutputClientProjection = extern struct {

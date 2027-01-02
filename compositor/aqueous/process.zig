@@ -43,6 +43,10 @@ pub fn setup() void {
 /// responsive to stop signals and must be bounded - exiting is the only
 /// guaranteed way to release those resources and hand the session back.
 pub fn armTeardownGuard() void {
+    armTeardownGuardWithDeadline(teardown_deadline_ms);
+}
+
+fn armTeardownGuardWithDeadline(deadline_ms: u64) void {
     noteStage("entry");
     const act = posix.Sigaction{
         .handler = .{ .handler = teardownSignal },
@@ -58,8 +62,56 @@ pub fn armTeardownGuard() void {
     posix.sigaddset(&mask, posix.SIG.TERM);
     posix.sigaddset(&mask, posix.SIG.INT);
     _ = posix.system.sigprocmask(posix.SIG.UNBLOCK, &mask, null);
-    const thread = std.Thread.spawn(.{}, teardownWatchdog, .{}) catch return;
+    const generation = beginGuardGeneration();
+    const thread = std.Thread.spawn(.{}, teardownWatchdog, .{ generation, deadline_ms }) catch {
+        cancelGuardGeneration(generation);
+        return;
+    };
     thread.detach();
+}
+
+/// Cancel the active teardown deadline. Used after a trial Server teardown
+/// completes so its watchdog cannot terminate the next startup candidate.
+/// The idle guard thread observes cancellation, and a later arm replaces the
+/// generation so older watchdogs can never fire.
+pub fn disarmTeardownGuard() void {
+    guardLock();
+    guard_active = false;
+    guardUnlock();
+}
+
+fn guardLock() void {
+    _ = std.c.pthread_mutex_lock(&guard_mutex);
+}
+
+fn guardUnlock() void {
+    _ = std.c.pthread_mutex_unlock(&guard_mutex);
+}
+
+var guard_mutex: std.c.pthread_mutex_t = std.c.PTHREAD_MUTEX_INITIALIZER;
+var guard_generation: u64 = 0;
+var guard_active: bool = false;
+
+fn beginGuardGeneration() u64 {
+    guardLock();
+    guard_generation +%= 1;
+    const generation = guard_generation;
+    guard_active = true;
+    guardUnlock();
+    return generation;
+}
+
+fn cancelGuardGeneration(generation: u64) void {
+    guardLock();
+    if (guard_generation == generation) guard_active = false;
+    guardUnlock();
+}
+
+fn guardIsActive(generation: u64) bool {
+    guardLock();
+    const active = guard_active and guard_generation == generation;
+    guardUnlock();
+    return active;
 }
 
 fn teardownSignal(_: posix.SIG) callconv(.c) void {
@@ -68,11 +120,23 @@ fn teardownSignal(_: posix.SIG) callconv(.c) void {
     std.c._exit(0);
 }
 
-fn teardownWatchdog() void {
-    stall(teardown_deadline_ms);
+fn teardownWatchdog(generation: u64, deadline_ms: u64) void {
+    // Poll for cancellation so disarm does not have to wait for the deadline.
+    var remaining_ms = deadline_ms;
+    while (remaining_ms > 0) {
+        const slice_ms = @min(teardown_poll_ms, remaining_ms);
+        stall(slice_ms);
+        remaining_ms -= slice_ms;
+        if (!guardIsActive(generation)) return;
+    }
+    guardLock();
+    if (!guard_active or guard_generation != generation) {
+        guardUnlock();
+        return;
+    }
     const ptr = current_stage.load(.monotonic);
     const stage: []const u8 = if (ptr == 0) "unknown" else std.mem.span(@as([*:0]const u8, @ptrFromInt(ptr)));
-    std.log.err("teardown stalled at stage '{s}' for {d}ms; exiting to release the session", .{ stage, teardown_deadline_ms });
+    std.log.err("teardown stalled at stage '{s}' for {d}ms; exiting to release the session", .{ stage, deadline_ms });
     // The blocked thread cannot be unwound safely; exit is what releases the
     // session resources held on behalf of the process.
     std.c._exit(1);
@@ -96,6 +160,7 @@ pub fn stall(ms: u64) void {
 
 /// Past this bound, releasing the session matters more than finishing cleanup.
 const teardown_deadline_ms: u64 = 8000;
+const teardown_poll_ms: u64 = 25;
 
 pub fn cleanupChild() void {
     if (std.c.setsid() < 0) unreachable;
@@ -114,4 +179,17 @@ pub fn cleanupChild() void {
                 "child process, setrlimit failed", .{});
         };
     }
+}
+
+test "teardown guard cancellation and rearming" {
+    armTeardownGuardWithDeadline(60);
+    noteStage("test");
+    disarmTeardownGuard();
+    stall(180);
+
+    armTeardownGuardWithDeadline(60);
+    disarmTeardownGuard();
+    armTeardownGuardWithDeadline(5000);
+    stall(180);
+    disarmTeardownGuard();
 }

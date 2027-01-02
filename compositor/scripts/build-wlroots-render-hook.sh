@@ -80,6 +80,7 @@ patch_files=(
     "$here/patches/wlroots/0077-dmabuf-reject-unsupported-modifiers.patch"
     "$here/patches/wlroots/0078-cursor-color-invert.patch"
     "$here/patches/wlroots/0079-vulkan-recovery-teardown.patch"
+    "$here/patches/wlroots/0080-allocator-renderer-device.patch"
 )
 prefix=${1:-"$here/.deps/wlroots-render-hook"}
 cache_dir=${AQUEOUS_WLROOTS_CACHE_DIR:-"$here/.deps/downloads"}
@@ -375,6 +376,8 @@ python3 "$here/scripts/test-drm-sync.py" "$source_dir" "$prefix"
 python3 "$here/scripts/test-vulkan-sync.py" "$source_dir" "$prefix"
 python3 "$here/scripts/test-vulkan-recovery.py" "$source_dir" "$prefix"
 python3 "$here/scripts/test-vulkan-selection.py" "$source_dir"
+python3 "$here/scripts/test-allocator-device.py" "$source_dir" ||
+    die "allocator device selection regression"
 python3 "$here/scripts/test-xwayland-size-hints.py" "$source_dir"
 python3 "$here/scripts/test-drm-lease-protocol.py" "$source_dir" "$prefix"
 python3 "$here/scripts/test-drm-lease-backend.py" "$source_dir" "$prefix"

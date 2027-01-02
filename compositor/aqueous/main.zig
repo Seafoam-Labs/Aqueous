@@ -247,18 +247,19 @@ pub fn main(init: std.process.Init.Minimal) anyerror!void {
             !result.flags.@"no-a11y-manager",
         );
         server.startBackend() catch |err| {
-            server.deinit();
             if (comptime build_options.vulkan_effects) {
                 if (err == error.PresentationUnavailable) {
+                    server.deinit(.trial);
                     log.warn("Vulkan candidate rejected by initial presentation; trying next candidate", .{});
                     continue;
                 }
             }
+            server.deinit(.final);
             return err;
         };
         break;
     }
-    defer server.deinit();
+    defer server.deinit(.final);
 
     // Xwayland is a graphics client too. Apply the renderer's GPU selection
     // before its first fork, so initial startup and automatic restarts inherit

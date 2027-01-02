@@ -31,6 +31,19 @@ pub fn build(b: *Build) !void {
     const run_gpu_pin_tests = b.addRunArtifact(gpu_pin_tests);
     b.step("test-gpu-pin", "Verify GPU identity policy and stale selector cleanup").dependOn(&run_gpu_pin_tests.step);
 
+    const process_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("aqueous/process.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    const run_process_tests = b.addRunArtifact(process_tests);
+    b.step("test-process", "Verify teardown guard cancellation and rearming").dependOn(&run_process_tests.step);
+
     const mouse_rotation_test = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("aqueous/MouseRotation.zig"),
@@ -1078,6 +1091,7 @@ pub fn build(b: *Build) !void {
 
         const test_step = b.step("test", "Run the tests");
         test_step.dependOn(&run_gpu_pin_tests.step);
+        test_step.dependOn(&run_process_tests.step);
         test_step.dependOn(&run_a11y_test.step);
         test_step.dependOn(&run_mouse_rotation_test.step);
         if (run_dpi_worker_test) |run| test_step.dependOn(&run.step);
