@@ -62,7 +62,7 @@ run_helper snapshot --json >"$snapshot"
 jq -e '
   .ok == true and
   .protocol == 1 and
-  .helper_version == "1.8.1" and
+  .helper_version == "1.8.2" and
   (.fields | length) >= 145 and
   (.fields[] | select(.id == "decoration.corner_radius") | .value == 15 and .type == "integer" and .file == "wm") and
   (.fields[] | select(.id == "workspace_transition.axis") | .value == "horizontal" and .default == "horizontal" and .type == "select" and .options == ["horizontal", "vertical"] and .file == "wm") and

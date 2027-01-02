@@ -102,7 +102,7 @@ with Fixture() as f:
     assert parsed(r)['output'][0] == dict(name='DP-1')
 
 with Fixture() as f:
-    v=f.call('version');assert v['version']=='1.8.1' and 'display_declaration_mutations_v1' in v['capabilities']
+    v=f.call('version');assert v['version']=='1.8.2' and 'display_declaration_mutations_v1' in v['capabilities']
     s=f.call('snapshot');ds=declarations(s);policy,first,second,desk,member,travel,other=ds
     assert len({d['id'] for d in s['display_declarations']})==len(s['display_declarations'])
     assert member['parent_id']==desk['id'] and other['parent_id']==travel['id']
